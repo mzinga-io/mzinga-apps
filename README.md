@@ -285,7 +285,7 @@ Environment variable subscriptions and UI subscriptions are combined. When both 
 
 - `BEFOREVALIDATE`, `BEFORECHANGE`, `AFTERCHANGE`, `AFTERREAD` (field-level)
 - `BEFOREOPERATION`, `BEFOREVALIDATE`, `BEFORECHANGE`, `AFTERCHANGE`, `BEFOREREAD`, `AFTERREAD`, `BEFOREDELETE`, `AFTERDELETE`, `AFTERERROR`, `BEFORELOGIN`, `AFTERLOGIN`, `AFTERLOGOUT`, `AFTERME`, `AFTERREFRESH`, `AFTERFORGOTPASSWORD` (collection-level)
-- `AFTERERROR` needs a Mzinga core version that accepts `afterError` hooks on collections; core 1.0.5 and earlier reject it, and the subscription is then ignored. It fires for errors returned by the REST API (not GraphQL), and its payload contains the error name and message.
+- `AFTERERROR` needs Mzinga core 1.1.0 or later (this app uses 1.2.0); core 1.0.5 and earlier reject `afterError` hooks on collections and ignore the subscription. It fires for errors returned by the REST API (not GraphQL), and its payload contains the error name and message.
 - Read hooks (`BEFOREREAD`, `AFTERREAD`) fire on every read, so use them sparingly.
 
 ---
