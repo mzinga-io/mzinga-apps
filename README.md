@@ -251,6 +251,20 @@ Operations a definition doesn't set depend on `CUSTOM_ENTITIES_DEFAULT_ACCESS`:
 | `open` (default) | Previous behaviour: any logged-in user when the definition has no `accessByRoles`; **nobody, admins included,** when it has. |
 | `closed` | Staff only (`PAYLOAD_PUBLIC_CONTENT_WRITE_ROLES`). Recommended; it will become the default in a future release. |
 
+The JSON editor offers templates that set every operation explicitly ("staff" means `admin` and `editor`):
+
+| Template | Access |
+|---|---|
+| Simple | Logged-in users read; staff create and update; admins delete. |
+| Simple Public | Same, but anyone reads, anonymous users included. |
+| Advanced: versioning | Version history that staff can view and restore; no draft or published status. |
+| Advanced: versioning and published status | Drafts and publishing; non-staff see published records only. |
+| Advanced: versioning, published status and private flag | Anonymous users see published, non-private records; logged-in users see all published records; staff see everything. |
+| Field permissions: staff-only fields | Public records; some fields returned to and writable by staff only. |
+| Field permissions: members-only fields | Public records; one field returned to logged-in users only. |
+| Field permissions: owner field | Users create records and see only their own; the owner is set automatically. |
+| Extension entity | Adds fields and rules to an existing collection. |
+
 **Forms:** anonymous users read published, non-private forms whose publish date has passed; other logged-in users read published forms. Anyone can submit a form. Only staff (`PAYLOAD_PUBLIC_CONTENT_WRITE_ROLES`) can read or delete submissions, and nobody can change them. Extension definitions on `forms` or `form-submissions` still override these rules.
 
 ## Webhook Notifications in MZinga

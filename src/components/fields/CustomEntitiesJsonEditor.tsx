@@ -8,9 +8,8 @@ import { json } from "mzinga/dist/fields/validations";
 import React, { useCallback, useEffect, useState } from "react";
 import { Slugs } from "../../collections/Slugs";
 import {
-  AdvancedEntity,
-  ExtensionEntity,
-  SimpleEntity,
+  CustomEntityTemplates,
+  GetCustomEntityTemplate,
 } from "../../statics/custom-entities";
 const baseClass = "json-field";
 const CustomEntitiesJsonEditorCell = function ({ cellData }) {
@@ -29,7 +28,9 @@ declare type JSONDefinition = {
   json: any;
 };
 const CustomEntitiesJsonEditorField = function (props) {
-  const toJSON = (value) => value;
+  // Deep copy, so edits (e.g. choosing the collection to extend) never change
+  // the shared template objects.
+  const toJSON = (value) => JSON.parse(JSON.stringify(value));
   const config = useConfig();
   const getExtensionCollection = (kind, extensionCollection) => {
     return kind?.toLowerCase() === "extensionentity"
@@ -88,18 +89,10 @@ const CustomEntitiesJsonEditorField = function (props) {
   const onSelectChange = useCallback(
     (option) => {
       const { value: val } = option;
-      let editorValue = fallbackEditorValue.json;
-      switch (val?.toLowerCase()) {
-        case "simpleentity":
-          editorValue = toJSON(SimpleEntity);
-          break;
-        case "advancedentity":
-          editorValue = toJSON(AdvancedEntity);
-          break;
-        case "extensionentity":
-          editorValue = toJSON(ExtensionEntity);
-          break;
-      }
+      const template = GetCustomEntityTemplate(val);
+      const editorValue = template
+        ? toJSON(template.definition)
+        : fallbackEditorValue.json;
       setKind(val);
       const _extensionCollection = getExtensionCollection(
         val,
@@ -148,22 +141,18 @@ const CustomEntitiesJsonEditorField = function (props) {
           isSortable: false,
           value: kind,
           onChange: onSelectChange,
-          options: [
-            {
-              label: "Simple entity",
-              value: "SimpleEntity",
-            },
-            {
-              label: "Advanced entity",
-              value: "AdvancedEntity",
-            },
-            {
-              label: "Extension entity",
-              value: "ExtensionEntity",
-            },
-          ],
+          options: CustomEntityTemplates.map(({ label, value }) => ({
+            label,
+            value,
+          })),
         }}
       ></SelectInput>
+      {GetCustomEntityTemplate(kind) ? (
+        <div className="field-description">
+          {GetCustomEntityTemplate(kind).description} Staff means the admin
+          and editor roles.
+        </div>
+      ) : null}
       {kind === "ExtensionEntity" ? (
         <SelectInput
           {...{

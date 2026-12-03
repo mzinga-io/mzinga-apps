@@ -1,30 +1,20 @@
 import { CollectionConfigWithExtends } from "../../types";
+import {
+  contentField,
+  customAdmin,
+  SafeFns,
+  staffWrites,
+  titleField,
+} from "./shared";
 
+/** Simple: logged-in users read; staff write; no versions. */
 const SimpleEntity = {
-  admin: {
-    useAsTitle: "title",
-    defaultColumns: ["title", "isPrivate"],
-    group: "Custom",
+  admin: customAdmin,
+  safeAccess: {
+    read: SafeFns.loggedIn,
   },
-  fields: [
-    {
-      name: "content",
-      type: "textarea",
-      maxLength: 150,
-      localized: true,
-      required: true,
-    },
-    {
-      name: "isPrivate",
-      type: "checkbox",
-      defaultValue: false,
-      admin: {
-        position: "sidebar",
-        description:
-          "Private filters it from being visible to non-logged users",
-      },
-    },
-  ],
+  accessByRoles: staffWrites,
+  fields: [titleField, contentField],
 } as CollectionConfigWithExtends;
 
 export default SimpleEntity;
