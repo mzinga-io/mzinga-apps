@@ -217,6 +217,26 @@ Use this method for quick tests where you do not need to keep your data.
 - If you change ports or credentials, update your `.env` and `docker-compose.yml` accordingly.
 - For advanced configuration, see the comments in `docker-compose.yml` and `src/mzinga.config.ts`.
 
+## Roles and Access
+
+Users have one or more roles. Built-in roles:
+
+| Role | Can do | Admin panel |
+|---|---|---|
+| `admin` | Everything, including administration: users, custom entity definitions, webhooks, DB indexes, admin operations, scheduled tasks, communications. | Yes |
+| `editor` | Create, read, update and delete resources: content (stories, tags, media, files, videos, media galleries, collections), alerts and alert types, forms and form submissions. No administration. | Yes |
+| `mzinga-owner` | On the control-plane instance: create organizations, projects, environments and assets, and manage the ones it owns. Elsewhere, same as `public`. | Yes (Owners only) |
+| `public` | Frontend users, and the default for new users (including users created by SSO). Read, through the API, what isn't available to anonymous users; write nothing. Can't use the backoffice: logging in to the admin panel is refused. | No |
+
+Add more roles with `PAYLOAD_PUBLIC_ADDITIONAL_ROLES` (comma-separated). Only admins can change a user's roles, and only admins can issue API keys.
+
+| Key | Description | Default |
+|---|---|---|
+| `PAYLOAD_PUBLIC_ADMIN_PANEL_ROLES` | Roles that can open the admin panel. | `admin,editor,mzinga-owner` |
+| `PAYLOAD_PUBLIC_CONTENT_WRITE_ROLES` | Roles that can write resources and read drafts, form submissions and version history. Don't add `public`: it's the frontend role. | `admin,editor` |
+
+**Forms:** anonymous users read published, non-private forms whose publish date has passed; other logged-in users read published forms. Anyone can submit a form. Only staff (`PAYLOAD_PUBLIC_CONTENT_WRITE_ROLES`) can read or delete submissions, and nobody can change them. Extension definitions on `forms` or `form-submissions` still override these rules.
+
 ## Webhook Notifications in MZinga
 
 In the MZinga domain, the term **webhook notification** refers to both traditional HTTP webhooks (HTTP POST requests to external URLs) and events published to RabbitMQ. This is a broader definition than in most software projects, where "webhook" typically means only HTTP callbacks. In MZinga, both mechanisms are configured and triggered in the same way, allowing you to integrate with external systems using either HTTP or RabbitMQ.
