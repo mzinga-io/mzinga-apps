@@ -42,9 +42,10 @@ import type {
   InstanceConfig,
   SafeAccess,
 } from "../types";
-import { AccessUtils } from "./AccessUtils";
+import { AccessUtils, Roles } from "./AccessUtils";
 import { EnvUtils } from "./EnvUtils";
 import { MZingaLogger } from "./MZingaLogger";
+import { RolesUtils } from "./RolesUtils";
 import { SlugUtils } from "./SlugUtils";
 import { CloudStoragePlugin } from "../storage/CloudStoragePlugin";
 import { TextUtils } from "./TextUtils";
@@ -58,6 +59,16 @@ const CollectionGraphKeys = {
   CustomEntity: "100",
 };
 const noOp = function () {}.toString();
+// Collection operations that get a staff-only default when
+// CUSTOM_ENTITIES_DEFAULT_ACCESS=closed and the definition doesn't set them.
+const CUSTOM_ENTITY_OPERATIONS = [
+  "create",
+  "read",
+  "update",
+  "delete",
+  "readVersions",
+  "unlock",
+];
 const evaluateSafeFn = (safeFn: string) => {
   return eval(`(${safeFn || noOp})`);
 };
@@ -231,9 +242,11 @@ export class ConfigUtils {
       if (!roles) {
         return null;
       }
+      // JSON.stringify quotes and escapes the role name, so names containing
+      // quotes can't break (or inject into) the generated function.
       const rolesAsCondition = roles
         .filter((r) => Boolean(r))
-        .map((r) => `args.req?.user?.roles?.includes('${r}')`);
+        .map((r) => `args.req?.user?.roles?.includes(${JSON.stringify(r)})`);
       return `(args) => {
         return ${rolesAsCondition.join(" || ")}
       }`;
@@ -298,6 +311,47 @@ export class ConfigUtils {
     });
     return collections;
   }
+  /**
+   * `CUSTOM_ENTITIES_DEFAULT_ACCESS=closed` gives operations that a custom
+   * entity definition doesn't set to staff only. `open` (the default for now)
+   * keeps the previous behaviour: core's default (any logged-in user) when
+   * the definition has no `accessByRoles`, nobody when it has.
+   */
+  IsCustomEntitiesDefaultAccessClosed(): boolean {
+    const value =
+      this.config?.Env?.CUSTOM_ENTITIES_DEFAULT_ACCESS ??
+      process.env.CUSTOM_ENTITIES_DEFAULT_ACCESS;
+    return (value || "").trim().toLowerCase() === "closed";
+  }
+  /** Operations a definition sets through `safeAccess` or `accessByRoles`. */
+  static GetExplicitAccessOperations(
+    collection: CollectionConfigWithExtends,
+  ): string[] {
+    const fromSafeAccess = Object.keys(collection.safeAccess || {}).filter(
+      (k) => Boolean(collection.safeAccess[k]),
+    );
+    const fromRoles = Object.keys(collection.accessByRoles || {}).filter((k) =>
+      Array.isArray(collection.accessByRoles[k]),
+    );
+    return Array.from(new Set([...fromSafeAccess, ...fromRoles]));
+  }
+  /**
+   * Role names used in `accessByRoles` (entity or `extends`) that aren't
+   * among the configured user roles. They would silently match nobody.
+   */
+  GetUnknownRoles(collection: CollectionConfigWithExtends): string[] {
+    const knownRoles = RolesUtils.GetRolesFieldOptions(
+      this.config?.Env,
+      Object.values(Roles),
+    );
+    const used = [collection.accessByRoles, collection.extends?.accessByRoles]
+      .filter(Boolean)
+      .flatMap((byRoles) => Object.values(byRoles))
+      .filter(Array.isArray)
+      .flat()
+      .filter(Boolean);
+    return Array.from(new Set(used)).filter((r) => !knownRoles.includes(r));
+  }
   TransformCollection(
     config: Config | SanitizedConfig,
     collection: CollectionConfigWithExtends,
@@ -338,10 +392,13 @@ export class ConfigUtils {
         extendBaseCollection.fields = this.ToggleHiddenFields(
           extendBaseCollection.fields,
           _extends.hiddenFields,
-        ).concat(_extends.fields || []);
+        ).concat(
+          (_extends.fields || []).map((f) => this.TransformToField(f as Field)),
+        );
       }
       return extendBaseCollection;
     }
+    const explicitOperations = ConfigUtils.GetExplicitAccessOperations(result);
     result.access = this.TransformToAccess(result.safeAccess);
     if (result.accessByRoles) {
       result.access = this.TransformToAccess(
@@ -351,6 +408,16 @@ export class ConfigUtils {
       delete result.accessByRoles;
     }
     delete result.safeAccess;
+    if (this.IsCustomEntitiesDefaultAccessClosed()) {
+      // Operations the definition doesn't set go to staff only, instead of
+      // core's default (any logged-in user) or, with accessByRoles, nobody.
+      const staffOnly = new AccessUtils().GetIsStaff;
+      for (const operation of CUSTOM_ENTITY_OPERATIONS) {
+        if (!explicitOperations.includes(operation)) {
+          result.access[operation] = staffOnly;
+        }
+      }
+    }
     result.fields
       .filter((f) => f.type === "richText")
       .map((f) => {
