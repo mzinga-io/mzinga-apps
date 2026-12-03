@@ -14,6 +14,7 @@ import { PayloadRequest } from "mzinga/types";
 import net from "net";
 import path from "path";
 import vm from "vm";
+import { GetCustomCollections } from "./customizations/CustomCollections";
 import { CustomEntities } from "./customizations/CustomEntities";
 import { webHooksSync } from "./hooks/WebHooksSync";
 import { messageBusService } from "./messageBusService";
@@ -77,24 +78,7 @@ const debugHooks = (req, res) => {
 app.use("/debug/hooks/:collection/:field/:hook", debugHooks);
 app.use("/debug/hooks/:collection/:hook", debugHooks);
 app.get("/configs/custom-collections", async (_, res) => {
-  const results = [];
-  try {
-    results.push(await customEntities.GetAll());
-  } catch {
-    // No custom entities available: return an empty list.
-  }
-  const json = results
-    .flat()
-    .map((r) => {
-      if (!r.result) {
-        MZingaLogger.Instance?.info(r.cause);
-        return null;
-      }
-      return r.data;
-    })
-    .filter(Boolean)
-    .flat();
-  res.json(json);
+  res.json(await GetCustomCollections(customEntities));
 });
 const start = async () => {
   if (process.env.RABBITMQ_URL) {
@@ -229,9 +213,9 @@ const start = async () => {
   });
 
   app.get("/probes/startup", (req: PayloadRequest, res) => {
-    if (
-      !(req.payload.collections && Object.keys(req.payload.collections).length)
-    ) {
+    if (!(
+      req.payload.collections && Object.keys(req.payload.collections).length
+    )) {
       res.sendStatus(500);
       return;
     }

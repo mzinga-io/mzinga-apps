@@ -285,8 +285,103 @@ Environment variable subscriptions and UI subscriptions are combined. When both 
 
 - `BEFOREVALIDATE`, `BEFORECHANGE`, `AFTERCHANGE`, `AFTERREAD` (field-level)
 - `BEFOREOPERATION`, `BEFOREVALIDATE`, `BEFORECHANGE`, `AFTERCHANGE`, `BEFOREREAD`, `AFTERREAD`, `BEFOREDELETE`, `AFTERDELETE`, `AFTERERROR`, `BEFORELOGIN`, `AFTERLOGIN`, `AFTERLOGOUT`, `AFTERME`, `AFTERREFRESH`, `AFTERFORGOTPASSWORD` (collection-level)
-- `AFTERERROR` needs a Mzinga core version that accepts `afterError` hooks on collections; core 1.0.5 and earlier reject it, and the subscription is then ignored. It fires for errors returned by the REST API (not GraphQL), and its payload contains the error name and message.
+- `AFTERERROR` needs Mzinga core 1.1.0 or later (this app uses 1.2.0); core 1.0.5 and earlier reject `afterError` hooks on collections and ignore the subscription. It fires for errors returned by the REST API (not GraphQL), and its payload contains the error name and message.
 - Read hooks (`BEFOREREAD`, `AFTERREAD`) fire on every read, so use them sparingly.
+
+---
+
+## File Storage
+
+Upload collections (`files`, `media`, `videos`, `assets`, and custom entities with `upload`) store files on the local file system by default, under `<TENANT>/uploads/<collection>`. Set `STORAGE_PROVIDER` to store them in Amazon S3 (or an S3-compatible service), Azure Blob Storage or Google Cloud Storage instead.
+
+Uploading works the same way for every provider: send a `multipart/form-data` `POST` to `/api/<collection>` with the file in the `file` part. Downloads work in two ways:
+
+1. **Through the Mzinga API:** `GET /uploads/<collection>/<filename>` (the document's `url` field). Mzinga checks the collection's read access, then streams the file from storage.
+2. **Directly from storage with a signed URL:** `GET /api/<collection>/<id>/signed-url`. Mzinga checks the caller's read access to the document. If the check passes, it returns a short-lived, read-only URL that downloads the file straight from the bucket or container, without going through Mzinga.
+
+   ```bash
+   curl -H "Authorization: JWT $TOKEN" \
+     "https://api.example.com/api/files/<id>/signed-url?disposition=attachment&expiresIn=300"
+   # {"url":"https://...","expiresAt":"...","expiresIn":300,"filename":"report.pdf"}
+   ```
+
+   Query parameters: `expiresIn` (seconds, up to `STORAGE_SIGNED_URL_MAX_EXPIRES_SECONDS`), `disposition` (`attachment` or `inline`), `size` (an image size name), and `redirect=true` to get a `302` redirect instead of JSON.
+
+The buckets and containers can stay private. Files are only reachable through the API or a signed URL.
+
+### Configuration
+
+None of these keys may start with `PAYLOAD_PUBLIC_`, so they are never sent to the admin UI. Put credentials in a Kubernetes Secret or your secret manager, not in a ConfigMap.
+
+| Key | Description | Default |
+| --- | --- | --- |
+| `STORAGE_PROVIDER` | `local`, `s3`, `azure` or `gcs`. | `local` |
+| `STORAGE_COLLECTIONS` | Comma-separated upload collection slugs to move to cloud storage. | all upload collections |
+| `STORAGE_PREFIX` | Root folder in the bucket or container. Each collection gets its own subfolder (`<prefix>/<collection>/<filename>`). | value of `TENANT` |
+| `STORAGE_SIGNED_URLS_ENABLED` | Enable the `signed-url` endpoint (`true` or `false`). | `true` |
+| `STORAGE_SIGNED_URL_EXPIRES_SECONDS` | Default lifetime of a signed URL. | `900` |
+| `STORAGE_SIGNED_URL_MAX_EXPIRES_SECONDS` | Largest lifetime a caller may request (at most 604800). | `3600` |
+
+**Amazon S3 and S3-compatible services** (`STORAGE_PROVIDER=s3`)
+
+| Key | Description | Required |
+| --- | --- | --- |
+| `S3_BUCKET` | Bucket name. | Yes |
+| `S3_REGION` | Region. `AWS_REGION` is used if this is not set. | Yes |
+| `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` | Static credentials. Leave both empty to use the default AWS credential chain (IAM role, IRSA, environment). | No |
+| `S3_ENDPOINT` | Custom endpoint for S3-compatible services. | No |
+| `S3_FORCE_PATH_STYLE` | `true` for services that need path-style URLs. | No |
+
+**Azure Blob Storage** (`STORAGE_PROVIDER=azure`)
+
+| Key | Description | Required |
+| --- | --- | --- |
+| `AZURE_STORAGE_CONTAINER_NAME` | Container name. | Yes |
+| `AZURE_STORAGE_CONNECTION_STRING` | Connection string with `AccountKey`. | Yes\* |
+| `AZURE_STORAGE_ACCOUNT_NAME`, `AZURE_STORAGE_ACCOUNT_KEY` | Alternative to the connection string. | Yes\* |
+| `AZURE_STORAGE_USE_DEFAULT_CREDENTIAL` | `true` to sign in without a key, with `DefaultAzureCredential` (AKS workload identity, managed identity, or a service principal in `AZURE_CLIENT_ID`/`AZURE_TENANT_ID`/`AZURE_CLIENT_SECRET`). Needs `AZURE_STORAGE_ACCOUNT_NAME` or `AZURE_STORAGE_ACCOUNT_URL`; can't be combined with a key or connection string. | Yes\* |
+| `AZURE_STORAGE_ACCOUNT_URL` | Blob endpoint, if it isn't `https://<account>.blob.core.windows.net` (for example a private endpoint). | No |
+| `AZURE_STORAGE_ALLOW_CONTAINER_CREATE` | `true` to create the container at startup. It is created private. | No |
+
+\*Use one of the three ways to sign in.
+
+**Google Cloud Storage** (`STORAGE_PROVIDER=gcs`)
+
+| Key | Description | Required |
+| --- | --- | --- |
+| `GCS_BUCKET` | Bucket name. | Yes |
+| `GCS_PROJECT_ID` | Project ID. | No |
+| `GCS_CREDENTIALS` | Service account key as JSON. Alternatively, use `GCS_KEY_FILENAME` (path to the key file). Leave both empty to use Application Default Credentials (for example GKE Workload Identity). | No |
+| `GCS_ENDPOINT` | Custom API endpoint, for example an emulator or a Private Service Connect endpoint. Signed URLs use it too. | No |
+
+The Mzinga API needs read, write and delete permissions on the bucket or container. To sign URLs without a key, it also needs these:
+
+- **GCS with Application Default Credentials:** `roles/iam.serviceAccountTokenCreator` on its own service account.
+- **Azure with `AZURE_STORAGE_USE_DEFAULT_CREDENTIAL`:** the Storage Blob Delegator role, besides Storage Blob Data Contributor. URLs are then user delegation SAS.
+
+### Things to know
+
+- **Signed URLs are bearer links:** anyone who has one can download the file until it expires. Keep lifetimes short. Revoking a user's access doesn't invalidate URLs already given to them.
+- **Existing files aren't moved automatically:** see [Moving existing files](#moving-existing-files).
+- **Upload size:** `UPLOADS_FILE_SIZE_BYTES` (default 5 MB) still applies to uploads through the API.
+
+### Moving existing files
+
+Files uploaded while Mzinga used local storage stay on the volume when you change `STORAGE_PROVIDER`. Their documents have no `prefix`, so Mzinga can't find them in the bucket until they are moved. The migration script copies them and updates the documents:
+
+1. Set the cloud storage variables, exactly as the app will use them.
+2. Make the old upload folders readable at the same path the app used (`<TENANT>/uploads/<collection>`), for example by running the script in a pod that mounts the tenant volume.
+3. Check what would happen, without changing anything:
+
+   ```bash
+   npm run storage:migrate -- --dry-run
+   # in the container image:
+   PAYLOAD_CONFIG_PATH=dist/mzinga.config.js node dist/scripts/migrateUploadsToCloudStorage.js --dry-run
+   ```
+
+4. Run it without `--dry-run`. Use `--collections=files,media` to limit it to some collections.
+
+For each document without a `prefix`, the script uploads the file and all its image sizes, and then sets the `prefix`. If a file is missing or an upload fails, the document is left as it was and reported; the script exits with code 1. Documents are updated directly in the database, so no hooks or webhooks run. You can run it again safely: documents that already have a `prefix` are skipped. The local files are not deleted.
 
 ---
 

@@ -45,6 +45,7 @@ import type {
 import { EnvUtils } from "./EnvUtils";
 import { MZingaLogger } from "./MZingaLogger";
 import { SlugUtils } from "./SlugUtils";
+import { CloudStoragePlugin } from "../storage/CloudStoragePlugin";
 import { TextUtils } from "./TextUtils";
 
 declare type CollectionGraph = {
@@ -796,6 +797,7 @@ export class ConfigUtils {
     ) {
       plugins.push(zitadelPlugin);
     }
+    plugins.push(CloudStoragePlugin.Get(this.config.Env));
     return plugins;
   }
 }

@@ -159,6 +159,11 @@ const config = {
             redis: false,
             "rabbitmq-client": false,
             "node-fetch": false,
+            // Server-only storage adapters and their cloud SDKs (see src/storage).
+            "@mzinga/plugin-cloud-storage/s3": false,
+            "@mzinga/plugin-cloud-storage/azure": false,
+            "@mzinga/plugin-cloud-storage/gcs": false,
+            "@azure/identity": false,
             payload: path.resolve("./node_modules/mzinga"),
           },
         },
