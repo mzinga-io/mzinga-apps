@@ -24,7 +24,7 @@ describe("access control", () => {
       expect(Users.access.admin(withRoles(["public"]))).toBe(false);
       expect(Users.access.admin(withRoles())).toBe(false);
     });
-    it.each(["enableAPIKey", "apiKey"])(
+    it.each(["enableAPIKey", "apiKey", "apiKeyIndex"])(
       "lets only admins create or update %s",
       (name) => {
         const field = findField(Users.fields, name) as FieldBase;
@@ -32,8 +32,48 @@ describe("access control", () => {
         expect(field.access.update(withRoles(["admin"]))).toBe(true);
         expect(field.access.create(withRoles(["editor"]))).toBeFalsy();
         expect(field.access.update(withRoles(["public"]))).toBeFalsy();
+        // Not even their own key, unless self-service is configured.
+        expect(
+          field.access.update({ ...withRoles(["editor"]), id: "user-1" }),
+        ).toBeFalsy();
       },
     );
+
+    describe("PAYLOAD_PUBLIC_API_KEY_SELF_SERVICE_ROLES", () => {
+      const originalEnv = { ...process.env };
+      const access = (name: string, roles: string[], id?: string) =>
+        (findField(Users.fields, name) as FieldBase).access.update({
+          ...withRoles(roles),
+          id,
+        });
+
+      beforeEach(() => {
+        process.env.PAYLOAD_PUBLIC_API_KEY_SELF_SERVICE_ROLES = "editor";
+      });
+      afterEach(() => {
+        process.env = { ...originalEnv };
+      });
+
+      it.each(["enableAPIKey", "apiKey", "apiKeyIndex"])(
+        "lets a listed role update its own %s",
+        (name) => {
+          expect(access(name, ["editor"], "user-1")).toBe(true);
+        },
+      );
+      it("doesn't let a listed role update another user's key", () => {
+        expect(access("apiKey", ["editor"], "user-2")).toBe(false);
+      });
+      it("doesn't let a listed role set a key when creating a user", () => {
+        const field = findField(Users.fields, "apiKey") as FieldBase;
+        expect(field.access.create(withRoles(["editor"]))).toBe(false);
+      });
+      it("doesn't apply to roles that aren't listed", () => {
+        expect(access("apiKey", ["public"], "user-1")).toBe(false);
+      });
+      it("still lets admins update any user's key", () => {
+        expect(access("apiKey", ["admin"], "user-2")).toBe(true);
+      });
+    });
   });
 
   describe("Owners collections", () => {
@@ -100,7 +140,9 @@ describe("access control", () => {
             fields: [
               {
                 type: "row",
-                fields: [{ name: "cost", type: "number", safeAccess: staffOnly }],
+                fields: [
+                  { name: "cost", type: "number", safeAccess: staffOnly },
+                ],
               },
             ],
           },

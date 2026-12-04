@@ -15,6 +15,7 @@ import UnauthorizedUploadField from "./components/fields/UnauthorizedUploadField
 import Icon from "./components/graphics/Icon";
 import Logo from "./components/graphics/Logo";
 import { ConfigLoader } from "./configs/ConfigLoader";
+import { APIKeyUtils } from "./utils/APIKeyUtils";
 import { ConfigUtils } from "./utils/ConfigUtils";
 import { EnvUtils } from "./utils/EnvUtils";
 import { MZingaLogger } from "./utils/MZingaLogger";
@@ -177,6 +178,10 @@ const config = {
   rateLimit: {
     max: 10000,
     window: 10000,
+  },
+  express: {
+    // Runs after authentication, before every REST and GraphQL route.
+    postMiddleware: [APIKeyUtils.RequireEnabledAPIKey],
   },
   upload: {
     limits: {

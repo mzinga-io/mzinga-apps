@@ -228,12 +228,15 @@ Users have one or more roles. Built-in roles:
 | `mzinga-owner` | On the control-plane instance: create organizations, projects, environments and assets, and manage the ones it owns. Elsewhere, same as `public`. | Yes (Owners only) |
 | `public` | Frontend users, and the default for new users (including users created by SSO). Read, through the API, what isn't available to anonymous users; write nothing. Can't use the backoffice: logging in to the admin panel is refused. | No |
 
-Add more roles with `PAYLOAD_PUBLIC_ADDITIONAL_ROLES` (comma-separated). Only admins can change a user's roles, and only admins can issue API keys.
+Add more roles with `PAYLOAD_PUBLIC_ADDITIONAL_ROLES` (comma-separated). Only admins can change a user's roles.
+
+API keys (`Authorization: users API-Key <key>`) authenticate as the user that owns them, with that user's roles, and work only while the user's **Enable API Key** is ticked. Only admins can issue, change or disable keys, unless `PAYLOAD_PUBLIC_API_KEY_SELF_SERVICE_ROLES` lets users with those roles manage their own key. For an application that calls the API, create a dedicated user with the roles it needs and give it a key.
 
 | Key | Description | Default |
 |---|---|---|
 | `PAYLOAD_PUBLIC_ADMIN_PANEL_ROLES` | Roles that can open the admin panel. | `admin,editor,mzinga-owner` |
 | `PAYLOAD_PUBLIC_CONTENT_WRITE_ROLES` | Roles that can write resources and read drafts, form submissions and version history. Don't add `public`: it's the frontend role. | `admin,editor` |
+| `PAYLOAD_PUBLIC_API_KEY_SELF_SERVICE_ROLES` | Roles whose users can enable, disable and change their own API key, for example `editor`. Admins can always manage every user's key. | none (admins only) |
 
 ### Custom entity access
 
