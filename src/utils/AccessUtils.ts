@@ -58,6 +58,18 @@ export class AccessUtils {
     );
   }
 
+  /**
+   * Roles whose users can enable, disable and change their own API key
+   * (`PAYLOAD_PUBLIC_API_KEY_SELF_SERVICE_ROLES`). Empty by default: only
+   * admins manage API keys.
+   */
+  static GetAPIKeySelfServiceRoles(): string[] {
+    return AccessUtils.ParseRoles(
+      loadEnv().PAYLOAD_PUBLIC_API_KEY_SELF_SERVICE_ROLES,
+      [],
+    );
+  }
+
   /** Roles that can open the admin panel (`PAYLOAD_PUBLIC_ADMIN_PANEL_ROLES`). */
   static GetAdminPanelRoles(): string[] {
     return AccessUtils.ParseRoles(
@@ -89,6 +101,24 @@ export class AccessUtils {
     req: { user },
   }) => {
     return user?.roles?.includes("admin");
+  };
+
+  /**
+   * API key fields: admins for any user; users with a self-service role
+   * (`PAYLOAD_PUBLIC_API_KEY_SELF_SERVICE_ROLES`) for their own user only.
+   */
+  GetCanManageAPIKeyFieldLevelAccess: FieldAccess<
+    { id: string },
+    unknown,
+    User
+  > = ({ req: { user }, id }) => {
+    if (user?.roles?.includes(Roles.Admin)) {
+      return true;
+    }
+    if (!user || id === undefined || String(user.id) !== String(id)) {
+      return false;
+    }
+    return hasAnyRole(user, AccessUtils.GetAPIKeySelfServiceRoles());
   };
 
   GetIsAdminOrSelfAccess({ req: { user } }) {

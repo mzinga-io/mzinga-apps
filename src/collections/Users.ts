@@ -34,32 +34,35 @@ const Users: CollectionConfig = {
   },
   fields: [
     // API keys are credentials that bypass SSO and never expire: only admins
-    // can issue or change them. Merged with core's built-in API key fields.
+    // can issue or change them, plus users with a role listed in
+    // PAYLOAD_PUBLIC_API_KEY_SELF_SERVICE_ROLES for their own key. Merged with
+    // core's built-in API key fields. A key also works only while
+    // `enableAPIKey` is true (see APIKeyUtils.RequireEnabledAPIKey).
     {
       name: "enableAPIKey",
       type: "checkbox",
       access: {
-        create: access.GetIsAdminFieldLevelAccess,
-        update: access.GetIsAdminFieldLevelAccess,
+        create: access.GetCanManageAPIKeyFieldLevelAccess,
+        update: access.GetCanManageAPIKeyFieldLevelAccess,
       },
     },
     {
       name: "apiKey",
       type: "text",
       access: {
-        create: access.GetIsAdminFieldLevelAccess,
-        update: access.GetIsAdminFieldLevelAccess,
+        create: access.GetCanManageAPIKeyFieldLevelAccess,
+        update: access.GetCanManageAPIKeyFieldLevelAccess,
       },
     },
     // Core computes the key's lookup hash from the raw request data, before
-    // the access check above drops `apiKey`, and authenticates on that hash
-    // alone. Restrict it the same way, or a user could still set their own key.
+    // the access check above drops `apiKey`, and authenticates on that hash.
+    // Restrict it the same way, or a user could still set their own key.
     {
       name: "apiKeyIndex",
       type: "text",
       access: {
-        create: access.GetIsAdminFieldLevelAccess,
-        update: access.GetIsAdminFieldLevelAccess,
+        create: access.GetCanManageAPIKeyFieldLevelAccess,
+        update: access.GetCanManageAPIKeyFieldLevelAccess,
       },
     },
     {
