@@ -1,43 +1,31 @@
 import { CollectionConfigWithExtends } from "../../types";
+import {
+  contentField,
+  customAdmin,
+  isPrivateField,
+  SafeFns,
+  STAFF_ROLES,
+  staffWrites,
+  titleField,
+} from "./shared";
 
+/**
+ * Advanced, versioning, published status and private flag:
+ * - anonymous users see published records that aren't private;
+ * - logged-in users see all published records;
+ * - staff see everything, drafts included.
+ */
 const AdvancedEntity = {
-  admin: {
-    useAsTitle: "title",
-    defaultColumns: ["title", "isPrivate"],
-    group: "Custom",
-  },
+  admin: { ...customAdmin, defaultColumns: ["title", "isPrivate", "_status"] },
+  versions: { drafts: true, maxPerDoc: 20 },
   safeAccess: {
-    create: `function (args) {
-      const { req } = args;
-      if (!(req && req.user)) {
-        return false;
-      }
-      return true;
-    }`,
+    read: SafeFns.publishedPublicOrStaff,
   },
   accessByRoles: {
-    create: ["admin", "managers"],
-    delete: ["admin"],
+    ...staffWrites,
+    readVersions: STAFF_ROLES,
   },
-  fields: [
-    {
-      name: "content",
-      type: "textarea",
-      maxLength: 150,
-      localized: true,
-      required: true,
-    },
-    {
-      name: "isPrivate",
-      type: "checkbox",
-      defaultValue: false,
-      admin: {
-        position: "sidebar",
-        description:
-          "Private filters it from being visible to non-logged users",
-      },
-    },
-  ],
+  fields: [titleField, contentField, isPrivateField],
 } as CollectionConfigWithExtends;
 
 export default AdvancedEntity;

@@ -7,9 +7,82 @@ import type {
 } from "mzinga/types";
 import { User } from "../collections/Users";
 
+/**
+ * Built-in roles. `editor` manages resources (content, forms, custom entity
+ * records) but not administration. `mzinga-owner` manages its own tenants
+ * through the Owners collections on the control-plane instance.
+ */
+export const Roles = {
+  Admin: "admin",
+  Editor: "editor",
+  Public: "public",
+  MzingaOwner: "mzinga-owner",
+};
+
+const DEFAULT_CONTENT_WRITE_ROLES = [Roles.Admin, Roles.Editor];
+const DEFAULT_ADMIN_PANEL_ROLES = [
+  Roles.Admin,
+  Roles.Editor,
+  Roles.MzingaOwner,
+];
+
+// Same lookup as ConfigLoader.LoadEnv, which can't be imported here without a
+// circular import through utils/index.
+const loadEnv = (): { [key: string]: string } => {
+  const _w = typeof window !== "undefined" ? window : process;
+  return (_w as any)._env_ || (_w as any).env || {};
+};
+
+const hasAnyRole = (user: Partial<User> | undefined, roles: string[]) => {
+  return Boolean(user?.roles?.some((r) => roles.includes(r)));
+};
+
 export class AccessUtils {
+  /**
+   * Parses a comma-separated role list: trims values, drops empty ones and
+   * duplicates. Returns `fallback` when the value is missing or empty.
+   */
+  static ParseRoles(value: string | undefined, fallback: string[]): string[] {
+    const roles = (value || "")
+      .split(",")
+      .map((r) => r.trim())
+      .filter(Boolean);
+    return roles.length ? Array.from(new Set(roles)) : fallback;
+  }
+
+  /** Roles that can write resources (`PAYLOAD_PUBLIC_CONTENT_WRITE_ROLES`). */
+  static GetContentWriteRoles(): string[] {
+    return AccessUtils.ParseRoles(
+      loadEnv().PAYLOAD_PUBLIC_CONTENT_WRITE_ROLES,
+      DEFAULT_CONTENT_WRITE_ROLES,
+    );
+  }
+
+  /** Roles that can open the admin panel (`PAYLOAD_PUBLIC_ADMIN_PANEL_ROLES`). */
+  static GetAdminPanelRoles(): string[] {
+    return AccessUtils.ParseRoles(
+      loadEnv().PAYLOAD_PUBLIC_ADMIN_PANEL_ROLES,
+      DEFAULT_ADMIN_PANEL_ROLES,
+    );
+  }
+
   GetIsAdmin: Access<any, User> = ({ req: { user } }) => {
     return user?.roles?.includes("admin");
+  };
+
+  /** Staff: any of the content write roles (by default `admin`, `editor`). */
+  GetIsStaff: Access<any, User> = ({ req: { user } }) => {
+    return hasAnyRole(user, AccessUtils.GetContentWriteRoles());
+  };
+
+  GetIsStaffFieldLevelAccess: FieldAccess<{ id: string }, unknown, User> = ({
+    req: { user },
+  }) => {
+    return hasAnyRole(user, AccessUtils.GetContentWriteRoles());
+  };
+
+  GetCanAccessAdminPanel = ({ req: { user } }): boolean => {
+    return hasAnyRole(user, AccessUtils.GetAdminPanelRoles());
   };
 
   GetIsAdminFieldLevelAccess: FieldAccess<{ id: string }, unknown, User> = ({
@@ -89,6 +162,42 @@ export class AccessUtils {
       ...customAccessIsAdminOrBy,
     };
   }
+  /**
+   * Owners collections: admins see everything, `mzinga-owner` users see the
+   * records they own (`by`), everyone else nothing.
+   */
+  GetIsAdminOrOwnerByAccess({ req: { user } }) {
+    if (!user) {
+      return false;
+    }
+    if (user.roles?.includes(Roles.Admin)) {
+      return true;
+    }
+    if (!user.roles?.includes(Roles.MzingaOwner)) {
+      return false;
+    }
+    return {
+      by: {
+        equals: user.id,
+      },
+    };
+  }
+  GetIsAdminOrOwner: Access<any, User> = ({ req: { user } }) => {
+    return hasAnyRole(user, [Roles.Admin, Roles.MzingaOwner]);
+  };
+  GetIsAdminOrOwnerBy(
+    customAccessIsAdminOrOwnerBy?: CollectionConfig["access"],
+  ): CollectionConfig["access"] {
+    return {
+      create: this.GetIsAdminOrOwner,
+      read: this.GetIsAdminOrOwnerByAccess,
+      readVersions: this.GetIsAdminOrOwnerByAccess,
+      update: this.GetIsAdminOrOwnerByAccess,
+      delete: this.GetIsAdminOrOwnerByAccess,
+      unlock: this.GetIsAdmin,
+      ...customAccessIsAdminOrOwnerBy,
+    };
+  }
   GetIsAdminOrSelfFieldLevel(
     customAccessIsAdminOrSelfFieldLevel?: FieldBase["access"]
   ): FieldBase["access"] {
@@ -102,14 +211,48 @@ export class AccessUtils {
   IsEnabledIfAuth(user?: User | Partial<User>): boolean {
     return Boolean(user);
   }
+  /**
+   * Writes on resources: staff only (`PAYLOAD_PUBLIC_CONTENT_WRITE_ROLES`,
+   * default `admin,editor`). `public` is the frontend role: it reads through
+   * the API and never writes resources.
+   */
   GetEdit(
     customAccessEdit?: CollectionConfig["access"]
   ): CollectionConfig["access"] {
     return {
-      create: ({ req: { user } }) => this.IsEnabledIfAuth(user),
-      update: ({ req: { user } }) => this.IsEnabledIfAuth(user),
-      delete: ({ req: { user } }) => this.IsEnabledIfAuth(user),
+      create: this.GetIsStaff,
+      update: this.GetIsStaff,
+      delete: this.GetIsStaff,
       ...customAccessEdit,
+    };
+  }
+  /**
+   * Read access for collections with drafts: staff see everything (drafts
+   * included), other logged-in users see published records, anonymous users
+   * see published records that also match `anonymousWheres`.
+   */
+  GetReadPublished(
+    anonymousWheres: (Where | Function)[] = [],
+    customAccess?: CollectionConfig["access"],
+  ): CollectionConfig["access"] {
+    return {
+      read: (args) => {
+        const { user } = args.req;
+        if (hasAnyRole(user, AccessUtils.GetContentWriteRoles())) {
+          return true;
+        }
+        const published = this.GetPublishedStatusWhere();
+        if (user) {
+          return published;
+        }
+        return {
+          and: [published].concat(
+            anonymousWheres.map((w) => (typeof w === "function" ? w() : w)),
+          ),
+        };
+      },
+      readVersions: this.GetIsStaff,
+      ...customAccess,
     };
   }
   GetReadAll(): CollectionConfig["access"] {

@@ -217,6 +217,56 @@ Use this method for quick tests where you do not need to keep your data.
 - If you change ports or credentials, update your `.env` and `docker-compose.yml` accordingly.
 - For advanced configuration, see the comments in `docker-compose.yml` and `src/mzinga.config.ts`.
 
+## Roles and Access
+
+Users have one or more roles. Built-in roles:
+
+| Role | Can do | Admin panel |
+|---|---|---|
+| `admin` | Everything, including administration: users, custom entity definitions, webhooks, DB indexes, admin operations, scheduled tasks, communications. | Yes |
+| `editor` | Create, read, update and delete resources: content (stories, tags, media, files, videos, media galleries, collections), alerts and alert types, forms and form submissions. No administration. | Yes |
+| `mzinga-owner` | On the control-plane instance: create organizations, projects, environments and assets, and manage the ones it owns. Elsewhere, same as `public`. | Yes (Owners only) |
+| `public` | Frontend users, and the default for new users (including users created by SSO). Read, through the API, what isn't available to anonymous users; write nothing. Can't use the backoffice: logging in to the admin panel is refused. | No |
+
+Add more roles with `PAYLOAD_PUBLIC_ADDITIONAL_ROLES` (comma-separated). Only admins can change a user's roles, and only admins can issue API keys.
+
+| Key | Description | Default |
+|---|---|---|
+| `PAYLOAD_PUBLIC_ADMIN_PANEL_ROLES` | Roles that can open the admin panel. | `admin,editor,mzinga-owner` |
+| `PAYLOAD_PUBLIC_CONTENT_WRITE_ROLES` | Roles that can write resources and read drafts, form submissions and version history. Don't add `public`: it's the frontend role. | `admin,editor` |
+
+### Custom entity access
+
+A custom entity definition sets access per operation (`create`, `read`, `update`, `delete`, `readVersions`, `unlock`) with:
+
+- `accessByRoles`: a list of roles per operation, for example `"update": ["admin", "editor"]`. Admins aren't added automatically. Saving a definition with a role that isn't configured fails.
+- `safeAccess`: a function written as a string, for example `"read": "({ req }) => Boolean(req.user)"`. It can return a query to filter records. If both set the same operation, `accessByRoles` wins.
+
+Fields accept `safeAccess` with `read`, `create` and `update`, including fields inside groups, arrays, rows and tabs, and fields added with `extends`. Admin panel conditions (`safeAdminCondition`, `admin.hidden`) only hide things in the admin panel; they don't protect data on the API.
+
+Operations a definition doesn't set depend on `CUSTOM_ENTITIES_DEFAULT_ACCESS`:
+
+| Value | Unset operations |
+|---|---|
+| `open` (default) | Previous behaviour: any logged-in user when the definition has no `accessByRoles`; **nobody, admins included,** when it has. |
+| `closed` | Staff only (`PAYLOAD_PUBLIC_CONTENT_WRITE_ROLES`). Recommended; it will become the default in a future release. |
+
+The JSON editor offers templates that set every operation explicitly ("staff" means `admin` and `editor`):
+
+| Template | Access |
+|---|---|
+| Simple | Logged-in users read; staff create and update; admins delete. |
+| Simple Public | Same, but anyone reads, anonymous users included. |
+| Advanced: versioning | Version history that staff can view and restore; no draft or published status. |
+| Advanced: versioning and published status | Drafts and publishing; non-staff see published records only. |
+| Advanced: versioning, published status and private flag | Anonymous users see published, non-private records; logged-in users see all published records; staff see everything. |
+| Field permissions: staff-only fields | Public records; some fields returned to and writable by staff only. |
+| Field permissions: members-only fields | Public records; one field returned to logged-in users only. |
+| Field permissions: owner field | Users create records and see only their own; the owner is set automatically. |
+| Extension entity | Adds fields and rules to an existing collection. |
+
+**Forms:** anonymous users read published, non-private forms whose publish date has passed; other logged-in users read published forms. Anyone can submit a form. Only staff (`PAYLOAD_PUBLIC_CONTENT_WRITE_ROLES`) can read or delete submissions, and nobody can change them. Extension definitions on `forms` or `form-submissions` still override these rules.
+
 ## Webhook Notifications in MZinga
 
 In the MZinga domain, the term **webhook notification** refers to both traditional HTTP webhooks (HTTP POST requests to external URLs) and events published to RabbitMQ. This is a broader definition than in most software projects, where "webhook" typically means only HTTP callbacks. In MZinga, both mechanisms are configured and triggered in the same way, allowing you to integrate with external systems using either HTTP or RabbitMQ.

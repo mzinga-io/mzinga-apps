@@ -82,7 +82,7 @@ describe("utils", () => {
         read: ["admin", "owner"],
       });
       expect(result.read.replace(/\r|\n/g, "").replace(/\s\s+/g, "")).toBe(
-        `(args) => {return args.req?.user?.roles?.includes('admin') || args.req?.user?.roles?.includes('owner')}`
+        `(args) => {return args.req?.user?.roles?.includes("admin") || args.req?.user?.roles?.includes("owner")}`
       );
     });
     it("GetEnabledCollections should return all collections", () => {

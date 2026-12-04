@@ -15,8 +15,9 @@ const ExtensionEntity = {
         return true;
       }`,
     },
+    // Operations not listed here keep the extended collection's own rules.
     accessByRoles: {
-      create: ["admin", "managers"],
+      create: ["admin", "editor"],
       delete: ["admin"],
     },
     fields: [

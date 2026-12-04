@@ -6,7 +6,7 @@ import { Slugs } from "../Slugs";
 const access = new AccessUtils();
 const Assets: CollectionConfig = {
   slug: Slugs.Assets,
-  access: access.GetIsAdminOrBy(),
+  access: access.GetIsAdminOrOwnerBy(),
   admin: {
     group: "Owners",
   },
