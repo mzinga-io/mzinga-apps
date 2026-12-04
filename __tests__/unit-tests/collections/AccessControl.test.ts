@@ -24,7 +24,7 @@ describe("access control", () => {
       expect(Users.access.admin(withRoles(["public"]))).toBe(false);
       expect(Users.access.admin(withRoles())).toBe(false);
     });
-    it.each(["enableAPIKey", "apiKey"])(
+    it.each(["enableAPIKey", "apiKey", "apiKeyIndex"])(
       "lets only admins create or update %s",
       (name) => {
         const field = findField(Users.fields, name) as FieldBase;
@@ -100,7 +100,9 @@ describe("access control", () => {
             fields: [
               {
                 type: "row",
-                fields: [{ name: "cost", type: "number", safeAccess: staffOnly }],
+                fields: [
+                  { name: "cost", type: "number", safeAccess: staffOnly },
+                ],
               },
             ],
           },

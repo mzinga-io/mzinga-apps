@@ -51,6 +51,17 @@ const Users: CollectionConfig = {
         update: access.GetIsAdminFieldLevelAccess,
       },
     },
+    // Core computes the key's lookup hash from the raw request data, before
+    // the access check above drops `apiKey`, and authenticates on that hash
+    // alone. Restrict it the same way, or a user could still set their own key.
+    {
+      name: "apiKeyIndex",
+      type: "text",
+      access: {
+        create: access.GetIsAdminFieldLevelAccess,
+        update: access.GetIsAdminFieldLevelAccess,
+      },
+    },
     {
       name: "email",
       type: "email",
