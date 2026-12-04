@@ -42,6 +42,7 @@ import type {
   InstanceConfig,
   SafeAccess,
 } from "../types";
+import { AccessUtils } from "./AccessUtils";
 import { EnvUtils } from "./EnvUtils";
 import { MZingaLogger } from "./MZingaLogger";
 import { SlugUtils } from "./SlugUtils";
@@ -103,7 +104,14 @@ export class ConfigUtils {
       : fields;
     return result;
   }
-  TransformToField(_field: Field) {
+  /**
+   * Turns the JSON-safe keys of a custom entity field (`safeAccess`,
+   * `safeAdminCondition`, `safeHooksBeforeChange`, ...) into real config,
+   * recursively for sub-fields and tabs. `nested` is true for sub-fields:
+   * the rich text serialization hook only applies to top-level fields, which
+   * are the only ones that get a `<name>Serialized` sibling.
+   */
+  TransformToField(_field: Field, nested = false) {
     const field = { ..._field };
     const safeAccess = (field as FieldWithSafeAccess).safeAccess;
     if (safeAccess) {
@@ -119,7 +127,7 @@ export class ConfigUtils {
       };
       delete (field as FieldWithSafeAccess).safeAdminCondition;
     }
-    if (field.type === "richText") {
+    if (field.type === "richText" && !nested) {
       (field as FieldBase).hooks = {
         ...(field as FieldBase).hooks,
         beforeChange: ((field as FieldBase).hooks?.beforeChange || []).concat([
@@ -178,7 +186,9 @@ export class ConfigUtils {
     }
 
     if (Object.prototype.hasOwnProperty.call(field, "fields")) {
-      (field as any).fields.map((field) => this.TransformToField(field));
+      (field as any).fields = (field as any).fields.map((subField) =>
+        this.TransformToField(subField, true),
+      );
     }
     if (Object.prototype.hasOwnProperty.call(field, "tabs")) {
       (field as any).tabs = (field as any).tabs.map((tab) => {
@@ -602,6 +612,37 @@ export class ConfigUtils {
     }
     return access;
   }
+  /**
+   * Forms: staff write and see drafts; other logged-in users see published
+   * forms; anonymous users see published, public forms whose publish date has
+   * passed. Replaces the form-builder plugin defaults (anyone reads every form,
+   * including drafts and private ones; any logged-in user writes).
+   */
+  GetDefaultFormsAccess() {
+    const access = new AccessUtils();
+    return {
+      ...access.GetReadPublished([
+        access.GetPublishDateWhere(),
+        access.GetIsPrivateWhere(),
+      ]),
+      ...access.GetEdit(),
+    };
+  }
+  /**
+   * Form submissions: anyone can submit; only staff can read or delete them
+   * (they can hold personal data); nobody can change them. Replaces the
+   * plugin defaults (any logged-in user reads and deletes).
+   */
+  GetDefaultFormSubmissionsAccess() {
+    const access = new AccessUtils();
+    return {
+      create: () => true,
+      read: access.GetIsStaff,
+      readVersions: access.GetIsStaff,
+      update: () => false,
+      delete: access.GetIsStaff,
+    };
+  }
   async GetEnabledPlugins(
     incomingCollections: CollectionConfigWithExtends[],
   ): Promise<Plugin[]> {
@@ -618,10 +659,16 @@ export class ConfigUtils {
     const extendsFormSubmissions = extendsForPlugins.find(
       (c) => c.extends.collection === Slugs.Plugins.FormSubmissions,
     );
-    const accessForms = this.GetAccessForPlugins(extendsForms);
-    const accessFormSubmissions = this.GetAccessForPlugins(
-      extendsFormSubmissions,
-    );
+    // Tenant extension definitions (`extends` on forms or form-submissions)
+    // still override these defaults.
+    const accessForms = {
+      ...this.GetDefaultFormsAccess(),
+      ...this.GetAccessForPlugins(extendsForms),
+    };
+    const accessFormSubmissions = {
+      ...this.GetDefaultFormSubmissionsAccess(),
+      ...this.GetAccessForPlugins(extendsFormSubmissions),
+    };
     const zitadelPlugin = ZitadelStrategyPlugin({
       ui: {
         LoginButton: LoginButton,

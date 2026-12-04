@@ -6,7 +6,7 @@ import { Slugs } from "../Slugs";
 const access = new AccessUtils();
 const Projects: CollectionConfig = {
   slug: Slugs.Projects,
-  access: access.GetIsAdminOrBy(),
+  access: access.GetIsAdminOrOwnerBy(),
   admin: {
     group: "Owners",
     useAsTitle: NameField.Name,
