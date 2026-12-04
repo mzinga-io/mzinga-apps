@@ -22,10 +22,12 @@ import { DBUtils } from "./utils/DBUtils";
 import { EnvUtils } from "./utils/EnvUtils";
 import { GraphQLUtils } from "./utils/GraphQLUtils";
 import { MZingaLogger } from "./utils/MZingaLogger";
+import { ProcessUtils } from "./utils/ProcessUtils";
 DBUtils.fixBooleanType();
 const customEntities = new CustomEntities(process.env.TENANT);
 const mongoURLRegex = new RegExp(/mongodb:\/\/([\S]*):(\d*)\//i);
 dotenv.config();
+ProcessUtils.LogUnhandledRejections(MZingaLogger.Instance);
 const app = express();
 const metricsMiddleware = promBundle({
   includeMethod: true,
@@ -222,7 +224,7 @@ const start = async () => {
     res.sendStatus(200);
   });
 };
-start();
+start().catch(ProcessUtils.ExitOnStartupFailure(MZingaLogger.Instance));
 process.on("SIGINT", async function () {
   await webHooksSync.Stop();
   await messageBusService.close();
