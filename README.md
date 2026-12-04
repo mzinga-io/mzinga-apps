@@ -235,6 +235,22 @@ Add more roles with `PAYLOAD_PUBLIC_ADDITIONAL_ROLES` (comma-separated). Only ad
 | `PAYLOAD_PUBLIC_ADMIN_PANEL_ROLES` | Roles that can open the admin panel. | `admin,editor,mzinga-owner` |
 | `PAYLOAD_PUBLIC_CONTENT_WRITE_ROLES` | Roles that can write resources and read drafts, form submissions and version history. Don't add `public`: it's the frontend role. | `admin,editor` |
 
+### Custom entity access
+
+A custom entity definition sets access per operation (`create`, `read`, `update`, `delete`, `readVersions`, `unlock`) with:
+
+- `accessByRoles`: a list of roles per operation, for example `"update": ["admin", "editor"]`. Admins aren't added automatically. Saving a definition with a role that isn't configured fails.
+- `safeAccess`: a function written as a string, for example `"read": "({ req }) => Boolean(req.user)"`. It can return a query to filter records. If both set the same operation, `accessByRoles` wins.
+
+Fields accept `safeAccess` with `read`, `create` and `update`, including fields inside groups, arrays, rows and tabs, and fields added with `extends`. Admin panel conditions (`safeAdminCondition`, `admin.hidden`) only hide things in the admin panel; they don't protect data on the API.
+
+Operations a definition doesn't set depend on `CUSTOM_ENTITIES_DEFAULT_ACCESS`:
+
+| Value | Unset operations |
+|---|---|
+| `open` (default) | Previous behaviour: any logged-in user when the definition has no `accessByRoles`; **nobody, admins included,** when it has. |
+| `closed` | Staff only (`PAYLOAD_PUBLIC_CONTENT_WRITE_ROLES`). Recommended; it will become the default in a future release. |
+
 **Forms:** anonymous users read published, non-private forms whose publish date has passed; other logged-in users read published forms. Anyone can submit a form. Only staff (`PAYLOAD_PUBLIC_CONTENT_WRITE_ROLES`) can read or delete submissions, and nobody can change them. Extension definitions on `forms` or `form-submissions` still override these rules.
 
 ## Webhook Notifications in MZinga

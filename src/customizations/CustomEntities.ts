@@ -128,7 +128,7 @@ export class CustomEntities {
     );
   }
 }
-const transformToSafeAccess = (
+export const transformToSafeAccess = (
   access: Partial<CollectionConfig["access"]>,
 ): SafeAccess => {
   return access
@@ -138,6 +138,8 @@ const transformToSafeAccess = (
         read: access.read?.toString(),
         delete: access.delete?.toString(),
         update: access.update?.toString(),
+        readVersions: access.readVersions?.toString(),
+        unlock: access.unlock?.toString(),
       }
     : undefined;
 };
