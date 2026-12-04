@@ -12,10 +12,13 @@ export const ByField = {
       relationTo: Slugs.Users,
       required: true,
       defaultValue: ({ user }) => user?.id,
+      // Only admins can choose the owner. For everyone else the value they
+      // send is dropped and the default (the current user) applies, so a
+      // record can't be attributed to someone else.
       access: {
         read: () => true,
         update: accessUtils.GetIsAdminFieldLevelAccess,
-        create: () => true,
+        create: accessUtils.GetIsAdminFieldLevelAccess,
       },
       admin: {
         position: "sidebar",

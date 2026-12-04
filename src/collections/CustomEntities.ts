@@ -1,4 +1,5 @@
 import collectionSchema from "mzinga/dist/collections/config/schema";
+import { APIError } from "mzinga/errors";
 import { CollectionConfig } from "mzinga/types";
 import {
   CustomEntitiesJsonEditorCell,
@@ -28,6 +29,14 @@ const CustomEntities: CollectionConfig = {
         const utils = new ConfigUtils(payload.config.collections);
         data.jsonDefinition.json.slug =
           data.slug || SlugUtils.Slugify(data.name);
+        const unknownRoles = utils.GetUnknownRoles(data.jsonDefinition.json);
+        if (unknownRoles.length) {
+          throw new APIError(
+            `Unknown role(s) in accessByRoles: ${unknownRoles.join(", ")}. ` +
+              `Use the built-in roles or add them to PAYLOAD_PUBLIC_ADDITIONAL_ROLES.`,
+            400,
+          );
+        }
         const transformedCollection = utils.TransformCollection(
           payload.config,
           {

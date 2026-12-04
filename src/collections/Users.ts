@@ -1,7 +1,7 @@
 import type { CollectionConfig } from "mzinga/types";
 
 import { ConfigLoader } from "../configs/ConfigLoader";
-import { AccessUtils } from "../utils";
+import { AccessUtils, Roles } from "../utils";
 import { CollectionUtils } from "../utils/CollectionUtils";
 import { EnvUtils } from "../utils/EnvUtils";
 import { RolesUtils } from "../utils/RolesUtils";
@@ -27,8 +27,30 @@ const Users: CollectionConfig = {
   },
   access: {
     ...access.GetIsAdminOrSelf(),
+    // Only staff roles (PAYLOAD_PUBLIC_ADMIN_PANEL_ROLES) can open the admin
+    // panel. Without this, every logged-in user could, including users
+    // auto-created by SSO.
+    admin: access.GetCanAccessAdminPanel,
   },
   fields: [
+    // API keys are credentials that bypass SSO and never expire: only admins
+    // can issue or change them. Merged with core's built-in API key fields.
+    {
+      name: "enableAPIKey",
+      type: "checkbox",
+      access: {
+        create: access.GetIsAdminFieldLevelAccess,
+        update: access.GetIsAdminFieldLevelAccess,
+      },
+    },
+    {
+      name: "apiKey",
+      type: "text",
+      access: {
+        create: access.GetIsAdminFieldLevelAccess,
+        update: access.GetIsAdminFieldLevelAccess,
+      },
+    },
     {
       name: "email",
       type: "email",
@@ -110,9 +132,10 @@ const Users: CollectionConfig = {
         ...access.GetIsAdminOrSelfFieldLevel(),
       },
       options: RolesUtils.GetRolesFieldOptions(Env, [
-        "admin",
-        "public",
-        "mzinga-owner",
+        Roles.Admin,
+        Roles.Editor,
+        Roles.Public,
+        Roles.MzingaOwner,
       ]),
     },
   ],
