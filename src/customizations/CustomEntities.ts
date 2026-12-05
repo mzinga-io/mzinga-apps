@@ -185,6 +185,7 @@ const getResult = async function (
             useAsTitle: admin?.useAsTitle || "title",
           },
           upload: data.upload,
+          auth: data.auth,
           fields: fields.map(transformToJSON),
         };
       }),
