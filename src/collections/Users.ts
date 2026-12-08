@@ -136,21 +136,24 @@ const Users: CollectionConfig = {
       },
     },
     {
+      // Relationship to the `roles` collection, whose IDs are the role names:
+      // stored values stay plain strings (`["admin"]`). maxDepth 0 keeps them
+      // unpopulated everywhere (JWT, req.user, API responses), so access
+      // checks keep comparing strings.
       name: "roles",
-      type: "select",
+      type: "relationship",
+      relationTo: Slugs.Roles,
       hasMany: true,
-      defaultValue: ["public"],
+      maxDepth: 0,
+      defaultValue: () => [Roles.Public],
       required: true,
       saveToJWT: true,
       access: {
         ...access.GetIsAdminOrSelfFieldLevel(),
       },
-      options: RolesUtils.GetRolesFieldOptions(Env, [
-        Roles.Admin,
-        Roles.Editor,
-        Roles.Public,
-        Roles.MzingaOwner,
-      ]),
+      hooks: {
+        beforeValidate: [RolesUtils.FilterKnownRoles],
+      },
     },
   ],
 };
