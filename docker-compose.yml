@@ -107,7 +107,7 @@ services:
       - RABBITMQ_DEFAULT_USER=${RABBITMQ_USER:-guest}
       - RABBITMQ_DEFAULT_PASS=${RABBITMQ_PASSWORD:-guest}
   cache:
-    image: redis:8.12.0-alpine
+    image: redis:8.12.1-alpine
     ports:
       - ${REDIS_PORT:-6379}:6379
     deploy:
