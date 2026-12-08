@@ -7,6 +7,7 @@ import CustomEntities from "./CustomEntities";
 import Files from "./Files";
 import Media from "./Media";
 import MediaGalleries from "./MediaGalleries";
+import Roles from "./Roles";
 import Owners from "./Owners";
 import ScheduledTasks from "./ScheduledTasks";
 import Stories from "./Stories";
@@ -15,6 +16,7 @@ import Users from "./Users";
 import Videos from "./Videos";
 const collections = [
   Users,
+  Roles,
   Stories,
   Tags,
   Media,

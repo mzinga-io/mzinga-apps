@@ -6,25 +6,22 @@ import type {
   Where,
 } from "mzinga/types";
 import { User } from "../collections/Users";
+import { RoleCapability, RolesRegistry } from "./RolesRegistry";
 
 /**
- * Built-in roles. `editor` manages resources (content, forms, custom entity
- * records) but not administration. `mzinga-owner` manages its own tenants
- * through the Owners collections on the control-plane instance.
+ * Built-in roles (see RolesRegistry for their capabilities). `editor` manages
+ * resources (content, forms, custom entity records) but not administration.
+ * `mzinga-owner` manages its own tenants through the Owners collections on the
+ * control-plane instance. `integration` is for applications and service
+ * accounts. Custom roles are records in the `roles` collection.
  */
 export const Roles = {
   Admin: "admin",
   Editor: "editor",
   Public: "public",
   MzingaOwner: "mzinga-owner",
+  Integration: "integration",
 };
-
-const DEFAULT_CONTENT_WRITE_ROLES = [Roles.Admin, Roles.Editor];
-const DEFAULT_ADMIN_PANEL_ROLES = [
-  Roles.Admin,
-  Roles.Editor,
-  Roles.MzingaOwner,
-];
 
 // Same lookup as ConfigLoader.LoadEnv, which can't be imported here without a
 // circular import through utils/index.
@@ -35,6 +32,22 @@ const loadEnv = (): { [key: string]: string } => {
 
 const hasAnyRole = (user: Partial<User> | undefined, roles: string[]) => {
   return Boolean(user?.roles?.some((r) => roles.includes(r)));
+};
+
+/**
+ * Roles with a capability: the built-in roles that have it (or, while it's
+ * set, the deprecated environment list that overrides them), plus the custom
+ * roles from the `roles` collection that have it.
+ */
+const rolesWith = (
+  capability: RoleCapability,
+  envValue: string | undefined,
+): string[] => {
+  const base = AccessUtils.ParseRoles(
+    envValue,
+    RolesRegistry.BuiltInWith(capability),
+  );
+  return Array.from(new Set([...base, ...RolesRegistry.CustomWith(capability)]));
 };
 
 export class AccessUtils {
@@ -50,32 +63,37 @@ export class AccessUtils {
     return roles.length ? Array.from(new Set(roles)) : fallback;
   }
 
-  /** Roles that can write resources (`PAYLOAD_PUBLIC_CONTENT_WRITE_ROLES`). */
+  /**
+   * Roles that can write resources: `contentWrite` roles (built-in: `admin`,
+   * `editor`). `PAYLOAD_PUBLIC_CONTENT_WRITE_ROLES` (deprecated) replaces the
+   * built-in list while it's set.
+   */
   static GetContentWriteRoles(): string[] {
-    return AccessUtils.ParseRoles(
+    return rolesWith(
+      "contentWrite",
       loadEnv().PAYLOAD_PUBLIC_CONTENT_WRITE_ROLES,
-      DEFAULT_CONTENT_WRITE_ROLES,
     );
   }
 
   /**
-   * Roles whose users can enable, disable and change their own API key
-   * (`PAYLOAD_PUBLIC_API_KEY_SELF_SERVICE_ROLES`). Empty by default: only
-   * admins manage API keys.
+   * Roles whose users can enable, disable and change their own API key:
+   * `apiKeySelfService` roles (none built-in: only admins manage API keys).
+   * `PAYLOAD_PUBLIC_API_KEY_SELF_SERVICE_ROLES` (deprecated) still applies.
    */
   static GetAPIKeySelfServiceRoles(): string[] {
-    return AccessUtils.ParseRoles(
+    return rolesWith(
+      "apiKeySelfService",
       loadEnv().PAYLOAD_PUBLIC_API_KEY_SELF_SERVICE_ROLES,
-      [],
     );
   }
 
-  /** Roles that can open the admin panel (`PAYLOAD_PUBLIC_ADMIN_PANEL_ROLES`). */
+  /**
+   * Roles that can open the admin panel: `adminPanel` roles (built-in:
+   * `admin`, `editor`, `mzinga-owner`). `PAYLOAD_PUBLIC_ADMIN_PANEL_ROLES`
+   * (deprecated) replaces the built-in list while it's set.
+   */
   static GetAdminPanelRoles(): string[] {
-    return AccessUtils.ParseRoles(
-      loadEnv().PAYLOAD_PUBLIC_ADMIN_PANEL_ROLES,
-      DEFAULT_ADMIN_PANEL_ROLES,
-    );
+    return rolesWith("adminPanel", loadEnv().PAYLOAD_PUBLIC_ADMIN_PANEL_ROLES);
   }
 
   GetIsAdmin: Access<any, User> = ({ req: { user } }) => {

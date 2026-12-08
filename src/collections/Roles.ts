@@ -1,0 +1,198 @@
+import { APIError } from "mzinga/errors";
+import type { CollectionConfig } from "mzinga/types";
+import { AccessUtils } from "../utils/AccessUtils";
+import { MZingaLogger } from "../utils/MZingaLogger";
+import { RolesUtils } from "../utils/RolesUtils";
+import {
+  ROLE_ID_PATTERN,
+  ROLES_SLUG,
+  RolesRegistry,
+} from "../utils/RolesRegistry";
+import { Slugs } from "./Slugs";
+
+const access = new AccessUtils();
+
+const isSeeding = (req: any): boolean => req?.context?.rolesSeed === true;
+
+const refreshRegistry = ({ req }) => {
+  RolesRegistry.Refresh(req.payload).catch((error) =>
+    MZingaLogger.Instance?.error(`[ROLES] Refresh failed: ${error}`),
+  );
+};
+
+/**
+ * Collections whose records refer to roles, checked before a role is deleted.
+ * Each returns how many records still use the role.
+ */
+export const RoleUsages: {
+  label: string;
+  count: (payload: any, role: string) => Promise<number>;
+}[] = [
+  {
+    label: "users",
+    count: async (payload, role) => {
+      const result = await payload.find({
+        collection: Slugs.Users,
+        where: { roles: { in: [role] } },
+        depth: 0,
+        limit: 1,
+        overrideAccess: true,
+      });
+      return result?.totalDocs || 0;
+    },
+  },
+  {
+    label: "custom entity definitions",
+    count: async (payload, role) => {
+      if (!payload.collections?.[Slugs.CustomEntities]) {
+        return 0;
+      }
+      const result = await payload.find({
+        collection: Slugs.CustomEntities,
+        depth: 0,
+        overrideAccess: true,
+        pagination: false,
+      });
+      return (result?.docs || []).filter((doc: any) =>
+        RolesUtils.GetUsedRoles(doc?.jsonDefinition?.json).includes(role),
+      ).length;
+    },
+  },
+];
+
+/**
+ * Roles as records (decision AC10). The document ID is the role name, so the
+ * values stored on users (`roles: ["admin"]`) and in custom entity
+ * `accessByRoles` stay plain strings. Built-in roles (see RolesRegistry) are
+ * created at startup and can't be changed or deleted; admins manage custom
+ * roles from the API and the backoffice.
+ */
+const Roles: CollectionConfig = {
+  slug: ROLES_SLUG,
+  admin: {
+    useAsTitle: "label",
+    defaultColumns: ["label", "id", "builtIn", "adminPanel", "contentWrite"],
+    group: "Admin",
+    description:
+      "Built-in roles can't be changed or deleted. A role that is still assigned or used in a custom entity can't be deleted.",
+  },
+  access: {
+    // Role names aren't secret; every signed-in user needs them to display
+    // their own roles.
+    read: ({ req: { user } }) => Boolean(user),
+    create: access.GetIsAdmin,
+    update: access.GetIsAdmin,
+    delete: access.GetIsAdmin,
+  },
+  hooks: {
+    beforeChange: [
+      ({ data, operation, originalDoc, req }) => {
+        if (isSeeding(req)) {
+          return data;
+        }
+        if (operation === "update" && originalDoc?.builtIn) {
+          throw new APIError("Built-in roles can't be changed.", 403);
+        }
+        if (operation === "create" && RolesRegistry.IsBuiltIn(data?.id)) {
+          throw new APIError(`"${data.id}" is a built-in role.`, 409);
+        }
+        return { ...data, builtIn: false };
+      },
+    ],
+    beforeDelete: [
+      async ({ id, req }) => {
+        if (RolesRegistry.IsBuiltIn(String(id))) {
+          throw new APIError("Built-in roles can't be deleted.", 403);
+        }
+        const used: string[] = [];
+        for (const usage of RoleUsages) {
+          const count = await usage.count(req.payload, String(id));
+          if (count > 0) {
+            used.push(`${count} ${usage.label}`);
+          }
+        }
+        if (used.length) {
+          throw new APIError(
+            `The role "${id}" is still used by ${used.join(", ")}. Remove it from them first.`,
+            409,
+          );
+        }
+      },
+    ],
+    afterChange: [refreshRegistry],
+    afterDelete: [refreshRegistry],
+  },
+  fields: [
+    {
+      name: "id",
+      label: "Name",
+      type: "text",
+      required: true,
+      admin: {
+        description:
+          "Used in users, API clients and custom entity access rules. Lowercase letters, digits and dashes. Can't be changed later.",
+      },
+      access: {
+        update: () => false,
+      },
+      validate: (value: unknown) =>
+        typeof value === "string" && ROLE_ID_PATTERN.test(value)
+          ? true
+          : "Use 2 to 50 lowercase letters, digits and dashes, starting with a letter.",
+    },
+    {
+      name: "label",
+      type: "text",
+      required: true,
+      localized: true,
+    },
+    {
+      name: "description",
+      type: "textarea",
+      localized: true,
+    },
+    {
+      name: "builtIn",
+      type: "checkbox",
+      defaultValue: false,
+      access: {
+        create: () => false,
+        update: () => false,
+      },
+      admin: {
+        readOnly: true,
+        position: "sidebar",
+      },
+    },
+    {
+      type: "collapsible",
+      label: "Capabilities",
+      fields: [
+        {
+          name: "adminPanel",
+          label: "Can open the backoffice",
+          type: "checkbox",
+          defaultValue: false,
+        },
+        {
+          name: "contentWrite",
+          label: "Can create, edit and delete content",
+          type: "checkbox",
+          defaultValue: false,
+          admin: {
+            description:
+              "Content, notifications and forms. Custom entities use their own access rules.",
+          },
+        },
+        {
+          name: "apiKeySelfService",
+          label: "Can manage their own API key",
+          type: "checkbox",
+          defaultValue: false,
+        },
+      ],
+    },
+  ],
+};
+
+export default Roles;

@@ -3,6 +3,7 @@ const Env = ConfigLoader?.LoadEnv() || {};
 
 const Slugs = {
   Users: "users",
+  Roles: "roles",
   Stories: "stories",
   Tags: "tags",
   Media: "media",

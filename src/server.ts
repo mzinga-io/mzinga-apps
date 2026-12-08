@@ -23,6 +23,7 @@ import { EnvUtils } from "./utils/EnvUtils";
 import { GraphQLUtils } from "./utils/GraphQLUtils";
 import { MZingaLogger } from "./utils/MZingaLogger";
 import { ProcessUtils } from "./utils/ProcessUtils";
+import { RolesRegistry } from "./utils/RolesRegistry";
 DBUtils.fixBooleanType();
 const customEntities = new CustomEntities(process.env.TENANT);
 const mongoURLRegex = new RegExp(/mongodb:\/\/([\S]*):(\d*)\//i);
@@ -124,6 +125,11 @@ const start = async () => {
           process.env.ENV
         }) Admin URL: ${payload.getAdminURL()}`,
       );
+      try {
+        await RolesRegistry.Start(payload, process.env as any);
+      } catch (error) {
+        MZingaLogger.Instance?.error(`[ROLES] Could not load roles: ${error}`);
+      }
       try {
         await webHooksSync.Start(payload);
       } catch (error) {

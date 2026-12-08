@@ -42,9 +42,10 @@ import type {
   InstanceConfig,
   SafeAccess,
 } from "../types";
-import { AccessUtils, Roles } from "./AccessUtils";
+import { AccessUtils } from "./AccessUtils";
 import { EnvUtils } from "./EnvUtils";
 import { MZingaLogger } from "./MZingaLogger";
+import { RolesRegistry } from "./RolesRegistry";
 import { RolesUtils } from "./RolesUtils";
 import { SlugUtils } from "./SlugUtils";
 import { CloudStoragePlugin } from "../storage/CloudStoragePlugin";
@@ -337,20 +338,14 @@ export class ConfigUtils {
   }
   /**
    * Role names used in `accessByRoles` (entity or `extends`) that aren't
-   * among the configured user roles. They would silently match nobody.
+   * roles (built-in or in the `roles` collection). They would silently match
+   * nobody.
    */
   GetUnknownRoles(collection: CollectionConfigWithExtends): string[] {
-    const knownRoles = RolesUtils.GetRolesFieldOptions(
-      this.config?.Env,
-      Object.values(Roles),
+    const env = this.config?.Env || {};
+    return RolesUtils.GetUsedRoles(collection).filter(
+      (r) => !RolesRegistry.IsKnown(r, env),
     );
-    const used = [collection.accessByRoles, collection.extends?.accessByRoles]
-      .filter(Boolean)
-      .flatMap((byRoles) => Object.values(byRoles))
-      .filter(Array.isArray)
-      .flat()
-      .filter(Boolean);
-    return Array.from(new Set(used)).filter((r) => !knownRoles.includes(r));
   }
   TransformCollection(
     config: Config | SanitizedConfig,

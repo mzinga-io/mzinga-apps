@@ -219,24 +219,38 @@ Use this method for quick tests where you do not need to keep your data.
 
 ## Roles and Access
 
-Users have one or more roles. Built-in roles:
+Users have one or more roles. Roles are records in the **Roles** collection (Admin group, `/api/roles`): the record ID is the role name stored on users and used in custom entity `accessByRoles`.
+
+Built-in roles are created at startup and can't be changed or deleted:
 
 | Role | Can do | Admin panel |
 |---|---|---|
-| `admin` | Everything, including administration: users, custom entity definitions, webhooks, DB indexes, admin operations, scheduled tasks, communications. | Yes |
+| `admin` | Everything, including administration: users, roles, custom entity definitions, webhooks, DB indexes, admin operations, scheduled tasks, communications. | Yes |
 | `editor` | Create, read, update and delete resources: content (stories, tags, media, files, videos, media galleries, collections), alerts and alert types, forms and form submissions. No administration. | Yes |
 | `mzinga-owner` | On the control-plane instance: create organizations, projects, environments and assets, and manage the ones it owns. Elsewhere, same as `public`. | Yes (Owners only) |
 | `public` | Frontend users, and the default for new users (including users created by SSO). Read, through the API, what isn't available to anonymous users; write nothing. Can't use the backoffice: logging in to the admin panel is refused. | No |
+| `integration` | Applications and service accounts that load data. No global capability: grant access per collection (for example in a custom entity's `accessByRoles`). | No |
 
-Add more roles with `PAYLOAD_PUBLIC_ADDITIONAL_ROLES` (comma-separated). Only admins can change a user's roles.
+**Custom roles:** admins create, edit and delete them from the backoffice or the API (`POST /api/roles` with `id`, `label` and the capabilities below). Names use lowercase letters, digits and dashes and can't be changed. A role that is still assigned to a user or used by a custom entity definition can't be deleted. Changes apply without a restart (other pods pick them up within `ROLES_REFRESH_INTERVAL_MS`, default 30 seconds).
 
-API keys (`Authorization: users API-Key <key>`) authenticate as the user that owns them, with that user's roles, and work only while the user's **Enable API Key** is ticked. Only admins can issue, change or disable keys, unless `PAYLOAD_PUBLIC_API_KEY_SELF_SERVICE_ROLES` lets users with those roles manage their own key. For an application that calls the API, create a dedicated user with the roles it needs and give it a key.
+| Capability | Grants |
+|---|---|
+| **Can open the backoffice** (`adminPanel`) | Logging in to the admin panel. |
+| **Can create, edit and delete content** (`contentWrite`) | Writing resources and reading drafts, form submissions and version history (built-in: `admin`, `editor`). |
+| **Can manage their own API key** (`apiKeySelfService`) | Enabling, disabling and changing the user's own API key. Admins can always manage every user's key. |
 
-| Key | Description | Default |
+A role without capabilities grants nothing on its own: use it in custom entity `accessByRoles`. Only admins can change a user's roles. A user can't be given a role that doesn't exist; roles from single sign-on that don't exist in Mzinga are ignored (logged as a warning).
+
+API keys (`Authorization: users API-Key <key>`) authenticate as the user that owns them, with that user's roles, and work only while the user's **Enable API Key** is ticked. Only admins can issue, change or disable keys, unless one of the user's roles can manage its own API key. For an application that calls the API, create a dedicated user with the roles it needs and give it a key.
+
+**Deprecated variables** (removed in Mzinga 2.0). While set, they keep working:
+
+| Key | Behavior | Replaced by |
 |---|---|---|
-| `PAYLOAD_PUBLIC_ADMIN_PANEL_ROLES` | Roles that can open the admin panel. | `admin,editor,mzinga-owner` |
-| `PAYLOAD_PUBLIC_CONTENT_WRITE_ROLES` | Roles that can write resources and read drafts, form submissions and version history. Don't add `public`: it's the frontend role. | `admin,editor` |
-| `PAYLOAD_PUBLIC_API_KEY_SELF_SERVICE_ROLES` | Roles whose users can enable, disable and change their own API key, for example `editor`. Admins can always manage every user's key. | none (admins only) |
+| `PAYLOAD_PUBLIC_ADDITIONAL_ROLES` | At startup, each listed role that doesn't exist yet is created as a custom role without capabilities. | Roles collection |
+| `PAYLOAD_PUBLIC_ADMIN_PANEL_ROLES` | Replaces the built-in list `admin,editor,mzinga-owner`; custom roles with **Can open the backoffice** are added. | `adminPanel` |
+| `PAYLOAD_PUBLIC_CONTENT_WRITE_ROLES` | Replaces the built-in list `admin,editor`; custom roles with **Can create, edit and delete content** are added. Don't add `public`: it's the frontend role. | `contentWrite` |
+| `PAYLOAD_PUBLIC_API_KEY_SELF_SERVICE_ROLES` | Roles whose users can manage their own API key, in addition to custom roles with the capability. | `apiKeySelfService` |
 
 ### Custom entity access
 
@@ -252,7 +266,7 @@ Operations a definition doesn't set depend on `CUSTOM_ENTITIES_DEFAULT_ACCESS`:
 | Value | Unset operations |
 |---|---|
 | `open` (default) | Previous behaviour: any logged-in user when the definition has no `accessByRoles`; **nobody, admins included,** when it has. |
-| `closed` | Staff only (`PAYLOAD_PUBLIC_CONTENT_WRITE_ROLES`). Recommended; it will become the default in a future release. |
+| `closed` | Staff only (roles that can create, edit and delete content). Recommended; it will become the default in a future release. |
 
 The JSON editor offers templates that set every operation explicitly ("staff" means `admin` and `editor`):
 
@@ -268,7 +282,7 @@ The JSON editor offers templates that set every operation explicitly ("staff" me
 | Field permissions: owner field | Users create records and see only their own; the owner is set automatically. |
 | Extension entity | Adds fields and rules to an existing collection. |
 
-**Forms:** anonymous users read published, non-private forms whose publish date has passed; other logged-in users read published forms. Anyone can submit a form. Only staff (`PAYLOAD_PUBLIC_CONTENT_WRITE_ROLES`) can read or delete submissions, and nobody can change them. Extension definitions on `forms` or `form-submissions` still override these rules.
+**Forms:** anonymous users read published, non-private forms whose publish date has passed; other logged-in users read published forms. Anyone can submit a form. Only staff (roles that can create, edit and delete content) can read or delete submissions, and nobody can change them. Extension definitions on `forms` or `form-submissions` still override these rules.
 
 ## Webhook Notifications in MZinga
 

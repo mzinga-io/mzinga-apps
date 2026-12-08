@@ -12,11 +12,14 @@ const findField = (fields: any[], name: string) =>
 
 describe("access control", () => {
   describe("Users", () => {
-    it("lists editor among the role options", () => {
+    it("refers to the roles collection, never populated", () => {
       const roles = findField(Users.fields, "roles");
-      expect(roles.options).toEqual(
-        expect.arrayContaining(["admin", "editor", "public", "mzinga-owner"]),
-      );
+      expect(roles.type).toBe("relationship");
+      expect(roles.relationTo).toBe("roles");
+      expect(roles.hasMany).toBe(true);
+      expect(roles.maxDepth).toBe(0);
+      expect(roles.saveToJWT).toBe(true);
+      expect(roles.defaultValue()).toEqual(["public"]);
     });
     it("limits the admin panel to staff roles", () => {
       expect(Users.access.admin(withRoles(["editor"]))).toBe(true);

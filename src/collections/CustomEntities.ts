@@ -9,6 +9,7 @@ import { bySlugEndpoints } from "../endpoints";
 import { SlugField } from "../fields";
 import { AccessUtils, ConfigUtils, SlugUtils } from "../utils";
 import { FSUtils } from "../utils/FSUtils";
+import { RolesRegistry } from "../utils/RolesRegistry";
 import { Slugs } from "./Slugs";
 
 const access = new AccessUtils();
@@ -29,11 +30,13 @@ const CustomEntities: CollectionConfig = {
         const utils = new ConfigUtils(payload.config.collections);
         data.jsonDefinition.json.slug =
           data.slug || SlugUtils.Slugify(data.name);
+        // Pick up roles created on other pods since the last refresh.
+        await RolesRegistry.Refresh(payload);
         const unknownRoles = utils.GetUnknownRoles(data.jsonDefinition.json);
         if (unknownRoles.length) {
           throw new APIError(
             `Unknown role(s) in accessByRoles: ${unknownRoles.join(", ")}. ` +
-              `Use the built-in roles or add them to PAYLOAD_PUBLIC_ADDITIONAL_ROLES.`,
+              `Use a built-in role or create the role in Admin > Roles first.`,
             400,
           );
         }
