@@ -219,7 +219,7 @@ Use this method for quick tests where you do not need to keep your data.
 
 ## Roles and Access
 
-Users have one or more roles. Roles are records in the **Roles** collection (Admin group, `/api/roles`): the record ID is the role name stored on users and used in custom entity `accessByRoles`.
+Users have one or more roles. Roles are records in the **Roles** collection (Admin group, `/api/roles`, admins only): the record ID is the role name stored on users and used in custom entity `accessByRoles`.
 
 Built-in roles are created at startup and can't be changed or deleted:
 
@@ -241,8 +241,6 @@ Built-in roles are created at startup and can't be changed or deleted:
 
 A role without capabilities grants nothing on its own: use it in custom entity `accessByRoles`. Only admins can change a user's roles. A user can't be given a role that doesn't exist; roles from single sign-on that don't exist in Mzinga are ignored (logged as a warning).
 
-API keys (`Authorization: users API-Key <key>`) authenticate as the user that owns them, with that user's roles, and work only while the user's **Enable API Key** is ticked. Only admins can issue, change or disable keys, unless one of the user's roles can manage its own API key. For an application that calls the API, create a dedicated user with the roles it needs and give it a key.
-
 **Deprecated variables** (removed in Mzinga 2.0). While set, they keep working:
 
 | Key | Behavior | Replaced by |
@@ -251,6 +249,32 @@ API keys (`Authorization: users API-Key <key>`) authenticate as the user that ow
 | `PAYLOAD_PUBLIC_ADMIN_PANEL_ROLES` | Replaces the built-in list `admin,editor,mzinga-owner`; custom roles with **Can open the backoffice** are added. | `adminPanel` |
 | `PAYLOAD_PUBLIC_CONTENT_WRITE_ROLES` | Replaces the built-in list `admin,editor`; custom roles with **Can create, edit and delete content** are added. Don't add `public`: it's the frontend role. | `contentWrite` |
 | `PAYLOAD_PUBLIC_API_KEY_SELF_SERVICE_ROLES` | Roles whose users can manage their own API key, in addition to custom roles with the capability. | `apiKeySelfService` |
+
+### API clients (application credentials)
+
+Applications and integrations authenticate as **API clients** (Admin > API clients, `/api/api-clients`, managed by admins only), not as users: an API client has a name, roles and a key, but no email, no password, and can never open the backoffice.
+
+1. An admin creates the client with the roles it needs (default `integration`).
+2. **Generate new key** in the backoffice, or `POST /api/api-clients/<id>/rotate`, returns the key **once**. Mzinga stores only a hash of it.
+3. The application sends `Authorization: api-clients API-Key <key>`.
+
+| Action | Backoffice | API (admins) |
+|---|---|---|
+| Rotate | **Generate new key**, with the hours the previous key keeps working | `POST /api/api-clients/<id>/rotate` with `{"graceHours": 24}` (0 to 168; 0 revokes the previous key at once) |
+| Revoke | **Revoke key** | `POST /api/api-clients/<id>/revoke` |
+| Suspend | untick **Enabled** | `PATCH` with `{"enabled": false}` |
+| Expire | **Expires at** | `PATCH` with `{"expiresAt": "<ISO date>"}` |
+
+A disabled, expired or revoked key is refused and the request continues as anonymous. **Last used at** is updated at most once a minute. A client reads its own record at `GET /api/api-clients/me`.
+
+**User API keys (deprecated).** `Authorization: users API-Key <key>` still works: the key authenticates as the user that owns it, only while the user's **Enable API Key** is ticked. Only admins can issue, change or disable keys, unless one of the user's roles can manage its own API key. Each user key logs a deprecation warning once per process. To move them to API clients with the **same key** (integrations then change only the header):
+
+```bash
+npm run apikeys:migrate                                   # dry run
+npm run apikeys:migrate -- --apply                        # creates "user:<email>" clients with the same roles
+npm run apikeys:migrate -- --apply --disable-user-keys    # and turns the users' keys off
+# in the container: PAYLOAD_CONFIG_PATH=dist/mzinga.config.js node dist/scripts/migrateUserApiKeys.js
+```
 
 ### Custom entity access
 

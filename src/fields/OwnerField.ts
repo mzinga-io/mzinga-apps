@@ -9,7 +9,9 @@ export const OwnerField = {
       type: "relationship",
       relationTo: Slugs.Users,
       hasMany: false,
-      defaultValue: ({ user }) => user.id,
+      // Owners are people: API clients don't get one by default.
+      defaultValue: ({ user }) =>
+        user && user.collection !== Slugs.ApiClients ? user.id : undefined,
       admin: {
         position: "sidebar",
         readOnly: true,

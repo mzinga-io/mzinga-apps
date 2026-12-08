@@ -90,7 +90,7 @@ const config = {
           MZingaLogger.Instance?.debug("No req.user found. Skipping");
           return { statusCode: 401 };
         }
-        if (!user.roles?.includes("admin")) {
+        if (!user.roles?.includes("admin") || user.collection !== Slugs.Users) {
           MZingaLogger.Instance?.debug(
             `User ${user.id} not an admin. Skipping`,
           );
