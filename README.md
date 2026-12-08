@@ -219,7 +219,7 @@ Use this method for quick tests where you do not need to keep your data.
 
 ## Roles and Access
 
-Users have one or more roles. Roles are records in the **Roles** collection (Admin group, `/api/roles`): the record ID is the role name stored on users and used in custom entity `accessByRoles`.
+Users have one or more roles. Roles are records in the **Roles** collection (Admin group, `/api/roles`, admins only): the record ID is the role name stored on users and used in custom entity `accessByRoles`.
 
 Built-in roles are created at startup and can't be changed or deleted:
 
@@ -252,7 +252,7 @@ A role without capabilities grants nothing on its own: use it in custom entity `
 
 ### API clients (application credentials)
 
-Applications and integrations authenticate as **API clients** (Admin > API clients, `/api/api-clients`), not as users: an API client has a name, roles and a key, but no email, no password, and can never open the backoffice.
+Applications and integrations authenticate as **API clients** (Admin > API clients, `/api/api-clients`, managed by admins only), not as users: an API client has a name, roles and a key, but no email, no password, and can never open the backoffice.
 
 1. An admin creates the client with the roles it needs (default `integration`).
 2. **Generate new key** in the backoffice, or `POST /api/api-clients/<id>/rotate`, returns the key **once**. Mzinga stores only a hash of it.

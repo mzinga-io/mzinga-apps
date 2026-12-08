@@ -24,13 +24,12 @@ describe("collections", () => {
   describe("Roles", () => {
     afterEach(() => RolesRegistry.SetCustomRoles([]));
 
-    it("only admins write; signed-in users read", () => {
-      for (const op of ["create", "update", "delete"]) {
+    it("only admins read and write", () => {
+      for (const op of ["read", "create", "update", "delete"]) {
         expect(Roles.access[op]({ req: { user: admin } })).toBe(true);
         expect(Roles.access[op]({ req: { user: editor } })).toBeFalsy();
+        expect(Roles.access[op]({ req: {} })).toBeFalsy();
       }
-      expect(Roles.access.read({ req: { user: editor } } as any)).toBe(true);
-      expect(Roles.access.read({ req: {} } as any)).toBe(false);
     });
 
     it("validates the role name and makes it immutable", () => {

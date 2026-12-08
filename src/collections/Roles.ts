@@ -92,14 +92,9 @@ const Roles: CollectionConfig = {
     description:
       "Built-in roles can't be changed or deleted. A role that is still assigned or used in a custom entity can't be deleted.",
   },
-  access: {
-    // Role names aren't secret; every signed-in user needs them to display
-    // their own roles.
-    read: ({ req: { user } }) => Boolean(user),
-    create: access.GetIsAdmin,
-    update: access.GetIsAdmin,
-    delete: access.GetIsAdmin,
-  },
+  // Admins only, for reading too (same rule as users and API clients, minus
+  // the own-record case, which doesn't apply to roles).
+  access: access.GetIsAdminOnly(),
   hooks: {
     beforeChange: [
       ({ data, operation, originalDoc, req }) => {
