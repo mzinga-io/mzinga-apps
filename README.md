@@ -308,6 +308,27 @@ The JSON editor offers templates that set every operation explicitly ("staff" me
 
 **Forms:** anonymous users read published, non-private forms whose publish date has passed; other logged-in users read published forms. Anyone can submit a form. Only staff (roles that can create, edit and delete content) can read or delete submissions, and nobody can change them. Extension definitions on `forms` or `form-submissions` still override these rules.
 
+### Permissions matrix
+
+**Access control > Permissions** in the backoffice, or `GET /api/admin/permissions`, shows what each role can do in every collection (built-in, plugin and custom entity) and on every field. Admins only (users or API clients with the `admin` role). Read-only.
+
+Mzinga computes it from the running configuration: it calls each access function as a user that has only that role, and once without a user (anonymous). It can't drift from the code or the custom entity definitions.
+
+| Result | Meaning |
+|---|---|
+| `allowed` / `denied` | The access function returned true / false. |
+| `filtered` | It returned a query: the role sees or changes only the matching records (`where` holds the query). Rules that depend on the user, such as "own records", show up as `filtered`. |
+| `inherit` | A field without its own rule: it follows the collection. |
+| `error` | The access function threw or didn't answer within 2 seconds. |
+
+Field results are computed without a record, so field rules that depend on the record show their result for a new one. The response also lists, for each role, how many users and API clients hold it; roles that a custom entity uses but that don't exist in Admin > Roles are listed with `known: false`.
+
+```bash
+curl -H "Authorization: api-clients API-Key [API_KEY]" "https://tenant.example.com/api/admin/permissions?role=editor&collection=stories"
+```
+
+`role` and `collection` are optional filters. The response has `roles` (id, label, `builtIn`, `known`, `users`, `apiClients`) and `collections`, each with `operations` and `fields[].operations`, where each operation maps a role name (or `_anonymous`) to a result.
+
 ## Webhook Notifications in MZinga
 
 In the MZinga domain, the term **webhook notification** refers to both traditional HTTP webhooks (HTTP POST requests to external URLs) and events published to RabbitMQ. This is a broader definition than in most software projects, where "webhook" typically means only HTTP callbacks. In MZinga, both mechanisms are configured and triggered in the same way, allowing you to integrate with external systems using either HTTP or RabbitMQ.
