@@ -1,4 +1,5 @@
 import type { PayloadRequest, Where } from "mzinga/types";
+import { AccessRule, AccessRules, RuleReference } from "./AccessRules";
 import { CollectionCatalog, CollectionKind } from "./CollectionCatalog";
 import { FieldPaths } from "./FieldPaths";
 import { BUILT_IN_ROLES, ROLE_ID_PATTERN, RolesRegistry } from "./RolesRegistry";
@@ -33,6 +34,8 @@ export type Cell = {
   result: CellResult;
   where?: Where;
   error?: string;
+  /** Access rules that changed the result for this role. */
+  restrictedBy?: RuleReference[];
 };
 
 /** Cells keyed by role name, plus ANONYMOUS. */
@@ -66,6 +69,8 @@ export type MatrixCollection = {
 export type PermissionsMatrixResult = {
   generatedAt: string;
   anonymousKey: typeof ANONYMOUS;
+  /** Number of access rules taken into account. */
+  rules: number;
   roles: MatrixRole[];
   collections: MatrixCollection[];
 };
@@ -75,6 +80,8 @@ export type MatrixOptions = {
   role?: string;
   /** Only this collection. */
   collection?: string;
+  /** Access rules to apply on top of the code (default: none). */
+  rules?: AccessRule[];
 };
 
 /** The user the access functions see for a role column. */
@@ -189,6 +196,28 @@ export class PermissionsMatrix {
   }
 
   /**
+   * Applies the rules that restrict this caller to a computed cell: a deny
+   * turns it into denied; filters are AND-ed into the query. Cells that are
+   * already denied or in error don't change.
+   */
+  static Restrict(cell: Cell, rules: AccessRule[]): Cell {
+    if (!rules.length || cell.result === "denied" || cell.result === "error") {
+      return cell;
+    }
+    const restrictedBy = rules.map(AccessRules.Reference);
+    if (rules.some((r) => r.effect === "deny")) {
+      return { result: "denied", restrictedBy };
+    }
+    const value =
+      cell.result === "filtered" ? cell.where : true;
+    const where = AccessRules.Restrict(value, rules);
+    if (where && typeof where === "object") {
+      return { result: "filtered", where: where as Where, restrictedBy };
+    }
+    return { ...cell, restrictedBy };
+  }
+
+  /**
    * Built-in roles first, then the roles in the `roles` collection, then
    * roles that custom entity definitions use but nobody created. Each with
    * the number of users and API clients that hold it.
@@ -275,6 +304,7 @@ export class PermissionsMatrix {
         apiClients: 0,
       });
     }
+    const rules = (options.rules || []).filter((r) => r.enabled !== false);
     const callers: { key: string; req: PayloadRequest }[] = [
       { key: ANONYMOUS, req: PermissionsMatrix.CallerRequest(req) },
       ...roles.map((role) => ({
@@ -291,10 +321,19 @@ export class PermissionsMatrix {
       for (const operation of PermissionsMatrix.OperationsFor(config)) {
         const row: Row = {};
         for (const caller of callers) {
-          row[caller.key] = await PermissionsMatrix.Evaluate(
-            config.access?.[operation],
+          // The code's own result (not a rule wrapper), then the given rules.
+          const cell = await PermissionsMatrix.Evaluate(
+            AccessRules.Unwrap(config.access?.[operation]),
             { req: caller.req, id: undefined, data: undefined },
             "collection",
+          );
+          row[caller.key] = PermissionsMatrix.Restrict(
+            cell,
+            rules.filter(
+              (rule) =>
+                AccessRules.Targets(rule, config.slug, operation) &&
+                AccessRules.AppliesTo(rule, caller.req.user),
+            ),
           );
         }
         operations[operation] = row;
@@ -305,8 +344,8 @@ export class PermissionsMatrix {
         for (const operation of FIELD_OPERATIONS) {
           const row: Row = {};
           for (const caller of callers) {
-            row[caller.key] = await PermissionsMatrix.Evaluate(
-              named.field.access?.[operation],
+            const cell = await PermissionsMatrix.Evaluate(
+              AccessRules.Unwrap(named.field.access?.[operation]),
               {
                 req: caller.req,
                 id: undefined,
@@ -315,6 +354,14 @@ export class PermissionsMatrix {
                 siblingData: undefined,
               },
               "field",
+            );
+            row[caller.key] = PermissionsMatrix.Restrict(
+              cell,
+              rules.filter(
+                (rule) =>
+                  AccessRules.Targets(rule, config.slug, operation, named.path) &&
+                  AccessRules.AppliesTo(rule, caller.req.user),
+              ),
             );
           }
           fieldOperations[operation] = row;
@@ -339,6 +386,7 @@ export class PermissionsMatrix {
     return {
       generatedAt: new Date().toISOString(),
       anonymousKey: ANONYMOUS,
+      rules: rules.length,
       roles,
       collections,
     };

@@ -58,6 +58,22 @@ export const RoleUsages: {
     },
   },
   {
+    label: "access rules",
+    count: async (payload, role) => {
+      if (!payload.collections?.[Slugs.AccessRules]) {
+        return 0;
+      }
+      const result = await payload.find({
+        collection: Slugs.AccessRules,
+        where: { roles: { in: [role] } },
+        depth: 0,
+        limit: 1,
+        overrideAccess: true,
+      });
+      return result?.totalDocs || 0;
+    },
+  },
+  {
     label: "custom entity definitions",
     count: async (payload, role) => {
       if (!payload.collections?.[Slugs.CustomEntities]) {

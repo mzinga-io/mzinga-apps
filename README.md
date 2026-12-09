@@ -327,7 +327,43 @@ Field results are computed without a record, so field rules that depend on the r
 curl -H "Authorization: api-clients API-Key [API_KEY]" "https://tenant.example.com/api/admin/permissions?role=editor&collection=stories"
 ```
 
-`role` and `collection` are optional filters. The response has `roles` (id, label, `builtIn`, `known`, `users`, `apiClients`) and `collections`, each with `operations` and `fields[].operations`, where each operation maps a role name (or `_anonymous`) to a result.
+`role` and `collection` are optional filters. The response has `roles` (id, label, `builtIn`, `known`, `users`, `apiClients`) and `collections`, each with `operations` and `fields[].operations`, where each operation maps a role name (or `_anonymous`) to a result. Cells changed by an access rule carry `restrictedBy`.
+
+### Access rules (restrictions without a release)
+
+**Admin > Access rules** (`/api/access-rules`, admins only, with version history) lets admins narrow access on top of what the code and the custom entity definitions allow. A rule can only **restrict**: it never grants access.
+
+| Field | Meaning |
+|---|---|
+| `collectionSlug`, `operation` | What the rule applies to: `create`, `read`, `update`, `delete`, `readVersions` (collections with versions), `unlock` (auth collections). |
+| `field` | Optional field path (`price`, `meta.note`, `items.sku`): the rule then applies to that field only, for `create`, `read` or `update`. |
+| `roles` | Empty: everyone except admins, **anonymous requests included**. Otherwise callers (users or API clients) holding one of the roles; tick **Also applies to anonymous requests** to include them. |
+| `effect` | `deny`, or `filter` with a query in `where` (read, update, delete, readVersions; not on fields). |
+| `enabled`, `description`, `key` | `key` is the stable name used by export and import; generated when empty. |
+
+How rules combine with the code: the result is the code's result **and** every matching rule. A `deny` wins; filters are added to the code's own query with `and`. Rule order doesn't matter.
+
+Safeguards:
+
+- Rules never apply to callers with the `admin` role, and can't target `users`, `roles`, `api-clients` or `access-rules`, so admins can't be locked out.
+- **Preview the effect** on the rule form (or `POST /api/access-rules/preview` with the rule) shows the permission cells the rule would change, without saving.
+- Filters are checked on save by running them once against the collection: unknown fields or operators are refused. Filters use fixed values. For `readVersions`, use version paths: `{"version.isPrivate": {"equals": false}}`.
+- Read rules can't target a required, non-localized field without its own read rule: GraphQL declares it always present, so hiding it would break GraphQL responses (allowed when GraphQL is disabled).
+- Local API calls with `overrideAccess` (webhooks, seeds, migrations, scripts) skip access functions, so they skip rules too.
+
+Rules apply without a restart; other pods pick them up within `ACCESS_RULES_REFRESH_INTERVAL_MS` (default 30 seconds). Only the access functions a rule targets are touched: with no rules, access works exactly as before. If the rules can't be loaded at startup, `/probes/ready` answers 503 until they can. **Downgrading** to a version without access rules drops the restrictions silently: disable or export them first.
+
+**Export and import** (admins), for backups and GitOps:
+
+```bash
+curl -H "Authorization: api-clients API-Key [API_KEY]" https://tenant.example.com/api/access-rules/export > rules.json
+curl -X POST -H "Authorization: api-clients API-Key [API_KEY]" -H "Content-Type: application/json" \
+  -d @rules.json https://tenant.example.com/api/access-rules/import
+```
+
+Import matches rules by `key`: new keys are created, changed ones updated. Add `"mode": "replace"` to delete the rules whose key isn't in the file, and `"dryRun": true` to see what would change. Every rule is validated first; if one is invalid, nothing is imported.
+
+**Custom entity slugs:** a custom entity can't use the slug of a built-in or plugin collection (for example `access-rules` or `roles`). An existing one that does is skipped at startup, with an error in the log, instead of stopping the instance.
 
 ## Webhook Notifications in MZinga
 

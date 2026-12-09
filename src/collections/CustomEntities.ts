@@ -8,6 +8,7 @@ import {
 import { bySlugEndpoints } from "../endpoints";
 import { SlugField } from "../fields";
 import { AccessUtils, ConfigUtils, SlugUtils } from "../utils";
+import { CollectionCatalog } from "../utils/CollectionCatalog";
 import { FSUtils } from "../utils/FSUtils";
 import { RolesRegistry } from "../utils/RolesRegistry";
 import { Slugs } from "./Slugs";
@@ -30,6 +31,18 @@ const CustomEntities: CollectionConfig = {
         const utils = new ConfigUtils(payload.config.collections);
         data.jsonDefinition.json.slug =
           data.slug || SlugUtils.Slugify(data.name);
+        const slug = data.jsonDefinition.json.slug;
+        if (
+          !data.jsonDefinition.json.extends &&
+          (CollectionCatalog.IsBuiltIn(slug) ||
+            (payload.collections?.[slug] &&
+              !CollectionCatalog.IsCustomEntity(slug)))
+        ) {
+          throw new APIError(
+            `The slug "${slug}" is used by a built-in or plugin collection. Choose another name or slug.`,
+            400,
+          );
+        }
         // Pick up roles created on other pods since the last refresh.
         await RolesRegistry.Refresh(payload);
         const unknownRoles = utils.GetUnknownRoles(data.jsonDefinition.json);

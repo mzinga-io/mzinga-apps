@@ -1,6 +1,7 @@
 import type { Response } from "express";
 import type { Endpoint } from "mzinga/config";
 import type { PayloadRequest } from "mzinga/types";
+import { AccessRulesRegistry } from "../utils/AccessRulesRegistry";
 import { PermissionsMatrix } from "../utils/PermissionsMatrix";
 
 const fail = (res: Response, status: number, message: string) =>
@@ -11,8 +12,9 @@ const queryValue = (value: unknown): string | undefined =>
 
 /**
  * GET /api/admin/permissions[?role=<role>][&collection=<slug>]
- * Effective permissions per role, computed from the running config. Admins
- * only (users or API clients with the `admin` role). Read-only.
+ * Effective permissions per role, computed from the running config and the
+ * enabled access rules. Admins only (users or API clients with the `admin`
+ * role). Read-only.
  */
 export const getPermissions = async (req: PayloadRequest, res: Response) => {
   res.set("Cache-Control", "no-store");
@@ -37,7 +39,7 @@ export const getPermissions = async (req: PayloadRequest, res: Response) => {
   try {
     const matrix = await PermissionsMatrix.Compute(
       req,
-      { role, collection },
+      { role, collection, rules: AccessRulesRegistry.Rules() },
       process.env as { [key: string]: string },
     );
     res.status(200).json(matrix);
