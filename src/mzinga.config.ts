@@ -14,8 +14,12 @@ import PoweredByMzinga from "./components/PoweredByMzinga";
 import UnauthorizedUploadField from "./components/fields/UnauthorizedUploadField";
 import Icon from "./components/graphics/Icon";
 import Logo from "./components/graphics/Logo";
+import PermissionsNavLink from "./components/views/PermissionsNavLink";
+import PermissionsView from "./components/views/PermissionsView";
 import { ConfigLoader } from "./configs/ConfigLoader";
+import { permissionsEndpoints } from "./endpoints/permissionsEndpoints";
 import { APIKeyUtils } from "./utils/APIKeyUtils";
+import { CollectionCatalog } from "./utils/CollectionCatalog";
 import { ConfigUtils } from "./utils/ConfigUtils";
 import { EnvUtils } from "./utils/EnvUtils";
 import { MZingaLogger } from "./utils/MZingaLogger";
@@ -113,6 +117,7 @@ const config = {
         process.exit(1);
       },
     },
+    ...permissionsEndpoints,
   ],
   admin: {
     disable: EnvUtils.GetAsBoolean(process.env.PAYLOAD_DISABLE_ADMIN) || false,
@@ -130,6 +135,14 @@ const config = {
         ? {}
         : { beforeNavLinks: [PoweredByMzinga] }),
       beforeDashboard: [AdministerInstance],
+      afterNavLinks: [PermissionsNavLink],
+      views: {
+        Permissions: {
+          Component: PermissionsView,
+          path: "/permissions",
+          exact: true,
+        },
+      },
       graphics: {
         Icon,
         Logo,
@@ -230,6 +243,12 @@ const buildConfigAsync = async () => {
   } catch (e) {
     MZingaLogger.Instance?.error(e);
   }
+  CollectionCatalog.SetBuiltIn(collections.map((c) => c.slug));
+  CollectionCatalog.SetCustomEntities(
+    (additionalCollections || [])
+      .filter((c) => c && !c.extends)
+      .map((c) => c.slug),
+  );
   utils.AddWebHooksCollectionOptions(config);
   config.plugins = await utils.GetEnabledPlugins(additionalCollections);
   const builtConfig = await buildConfig(config);
