@@ -126,6 +126,14 @@ jobs:
           kubectl set image deployment/mzinga-bo backoffice=$ACR_NAME.azurecr.io/${{ needs.set-version.outputs.bo_image }}:${{ needs.set-version.outputs.version }} -n $TEST_NAMESPACE --request-timeout "3m"
           kubectl rollout status deployment/mzinga-bo -n $TEST_NAMESPACE
 
+      - name: Check the tests will run against this build
+        run: |
+          # Argo CD self-heal on the e2e application restores the release image within
+          # seconds of `kubectl set image`: give it time to show, then check.
+          sleep 30
+          .github/scripts/e2e-check-image.sh mzinga-api api $ACR_NAME.azurecr.io/${{ needs.set-version.outputs.api_image }}:${{ needs.set-version.outputs.version }}
+          .github/scripts/e2e-check-image.sh mzinga-bo backoffice $ACR_NAME.azurecr.io/${{ needs.set-version.outputs.bo_image }}:${{ needs.set-version.outputs.version }}
+
   run-tests:
     name: Run Tests
     needs: [set-version, deploy]
@@ -165,8 +173,14 @@ jobs:
     if: always()
     env:
       VERSION: ${{ needs.set-version.outputs.version }}
-      API_IMAGE: mzinga/payload/gh/api
-      BO_IMAGE: mzinga/payload/gh/backoffice
+      DEPLOY_RESULT: ${{ needs.deploy.result }}
+      TESTS_RESULT: ${{ needs.run-tests.result }}
+      # Repositories this run pushed to (`/unstable` for pull requests)
+      API_IMAGE: ${{ needs.set-version.outputs.api_image }}
+      BO_IMAGE: ${{ needs.set-version.outputs.bo_image }}
+      # Releases, the rollback target
+      API_RELEASE_IMAGE: mzinga/payload/gh/api
+      BO_RELEASE_IMAGE: mzinga/payload/gh/backoffice
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-aks
@@ -185,35 +199,64 @@ jobs:
 
       - name: Decide and potentially rollback
         run: |
-          if [[ "${{ needs.run-tests.result }}" == "failure" ]]; then
-            echo "Tests failed. Rolling back..."
+          if [[ "$DEPLOY_RESULT" == "success" && "$TESTS_RESULT" == "success" ]]; then
+            # Nothing may have replaced this build while the tests ran.
+            .github/scripts/e2e-check-image.sh mzinga-api api "$ACR_NAME.azurecr.io/$API_IMAGE:$VERSION"
+            .github/scripts/e2e-check-image.sh mzinga-bo backoffice "$ACR_NAME.azurecr.io/$BO_IMAGE:$VERSION"
+            echo "Tests passed against this build. No rollback needed."
+            exit 0
+          fi
 
-            rollback_image() {
-              local repository=$1
-              local deployment=$2
-              local container=$3
+          echo "Deploy: $DEPLOY_RESULT, tests: $TESTS_RESULT."
+          if [[ "$DEPLOY_RESULT" == "skipped" ]]; then
+            echo "Nothing was deployed. No rollback needed."
+            exit 1
+          fi
 
-              previous_tag=$(az acr repository show-tags --name $ACR_NAME --repository $repository --orderby time_desc --top 2 | jq -r '.[1]')
-              if [ -z "$previous_tag" ]; then
-                echo "No previous tag for $repository"
+          # Puts the latest release back, but only where this build is deployed:
+          # anything else there belongs to someone else (another run, Argo CD).
+          # Called with `||`, so `set -e` doesn't apply inside: every step returns on error.
+          rollback_image() {
+            local repository=$1
+            local release_repository=$2
+            local deployment=$3
+            local container=$4
+            local this_build="$ACR_NAME.azurecr.io/$repository:$VERSION"
+
+            local current
+            current=$(kubectl get deployment "$deployment" -n "$TEST_NAMESPACE" \
+              -o jsonpath="{.spec.template.spec.containers[?(@.name=='$container')].image}") || return 1
+            if [[ "$current" != "$this_build" ]]; then
+              echo "$deployment runs $current, not this build: left as it is."
+            else
+              # Newest release tag that isn't this run's version (a failed main build)
+              local release_tag
+              release_tag=$(az acr repository show-tags --name "$ACR_NAME" --repository "$release_repository" \
+                --orderby time_desc --top 50 -o json \
+                | jq -r --arg v "$VERSION" '[.[] | select(test("^[0-9]+\\.[0-9]+\\.[0-9]+$")) | select(. != $v)][0] // empty')
+              if [[ -z "$release_tag" ]]; then
+                echo "::error::No release tag in $release_repository to roll $deployment back to"
                 return 1
               fi
 
-              kubectl set image deployment/$deployment $container=$ACR_NAME.azurecr.io/$repository:$previous_tag -n $TEST_NAMESPACE --request-timeout "3m"
-              kubectl rollout status deployment/$deployment -n $TEST_NAMESPACE
+              echo "Rolling $deployment back to $release_repository:$release_tag"
+              kubectl set image "deployment/$deployment" "$container=$ACR_NAME.azurecr.io/$release_repository:$release_tag" \
+                -n "$TEST_NAMESPACE" --request-timeout "3m" || return 1
+              kubectl rollout status "deployment/$deployment" -n "$TEST_NAMESPACE" || return 1
+            fi
 
-              az acr repository delete --name $ACR_NAME --image $repository:$VERSION --yes || true
-            }
+            az acr repository delete --name "$ACR_NAME" --image "$repository:$VERSION" --yes \
+              || echo "::warning::Could not delete $repository:$VERSION"
+          }
 
-            az acr login --name $ACR_NAME
+          az acr login --name $ACR_NAME
 
-            rollback_image "$API_IMAGE" "mzinga-api" "api"
-            rollback_image "$BO_IMAGE" "mzinga-bo" "backoffice"
+          rollback_image "$API_IMAGE" "$API_RELEASE_IMAGE" "mzinga-api" "api" \
+            || echo "::error::Rollback of mzinga-api failed"
+          rollback_image "$BO_IMAGE" "$BO_RELEASE_IMAGE" "mzinga-bo" "backoffice" \
+            || echo "::error::Rollback of mzinga-bo failed"
 
-            exit 1
-          else
-            echo "Tests passed. No rollback needed."
-          fi
+          exit 1
 
   tag:
     name: Push Git Tag
