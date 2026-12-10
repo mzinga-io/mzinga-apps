@@ -60,11 +60,8 @@ describe("endpoints", () => {
         request({ collection: "api-clients", roles: ["admin"] }, { role: "editor", collection: "stories" }),
         res,
       );
-      expect(compute).toHaveBeenCalledWith(
-        expect.anything(),
-        { role: "editor", collection: "stories" },
-        expect.anything(),
-      );
+      // Only the options: the third argument is the environment.
+      expect(compute.mock.calls[0][1]).toEqual({ role: "editor", collection: "stories", rules: [] });
       expect(res.set).toHaveBeenCalledWith("Cache-Control", "no-store");
       expect(res.status).toHaveBeenCalledWith(200);
       expect(res.json).toHaveBeenCalledWith(matrix);

@@ -42,6 +42,7 @@ import type {
   InstanceConfig,
   SafeAccess,
 } from "../types";
+import { PROTECTED_COLLECTIONS } from "./AccessRules";
 import { AccessUtils } from "./AccessUtils";
 import { EnvUtils } from "./EnvUtils";
 import { MZingaLogger } from "./MZingaLogger";
@@ -451,6 +452,13 @@ export class ConfigUtils {
         continue;
       }
       collectionConfig = this.TransformCollection(config, collection);
+      if (config.collections.some((c) => c.slug === collectionConfig.slug)) {
+        // A duplicate slug would stop the whole instance at startup.
+        MZingaLogger.Instance?.error(
+          `Custom entity '${collection.slug}' isn't loaded: a collection with that slug already exists. Rename the custom entity.`,
+        );
+        continue;
+      }
       const result = collectionSchema.validate(
         sanitizeCollection(config, collectionConfig),
         {
@@ -616,6 +624,28 @@ export class ConfigUtils {
       }
       const plural = collection.labels?.plural;
       collectionReference.options.push({
+        label: typeof plural === "string" ? plural : collection.slug,
+        value: collection.slug,
+      });
+      known.add(collection.slug);
+    }
+  }
+  /** Lists the custom entities as targets of access rules (protected collections excluded). */
+  AddAccessRulesCollectionOptions(config: Config | SanitizedConfig) {
+    const rules = config.collections?.find((c) => c.slug === Slugs.AccessRules);
+    const target = rules?.fields.find(
+      (f) => (f as FieldBase).name === "collectionSlug",
+    ) as { options?: { label: string; value: string }[] } | undefined;
+    if (!target?.options) {
+      return;
+    }
+    const known = new Set(target.options.map((o) => o.value));
+    for (const collection of config.collections) {
+      if (known.has(collection.slug) || PROTECTED_COLLECTIONS.includes(collection.slug)) {
+        continue;
+      }
+      const plural = collection.labels?.plural;
+      target.options.push({
         label: typeof plural === "string" ? plural : collection.slug,
         value: collection.slug,
       });

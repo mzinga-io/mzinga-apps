@@ -75,6 +75,7 @@ const useStyles = createUseStyles({
   inherit: { color: "var(--theme-elevation-400)" },
   error: { color: "var(--theme-error-700)", cursor: "help" },
   unknown: { color: "var(--theme-error-500)" },
+  rule: { color: "var(--theme-elevation-600)", fontWeight: 600 },
 });
 
 const SYMBOLS: Record<Cell["result"], string> = {
@@ -94,7 +95,7 @@ const OPERATION_LABELS: Record<string, string> = {
   unlock: "unlock",
 };
 
-const describe = (cell: Cell): string | undefined => {
+const describeResult = (cell: Cell): string | undefined => {
   if (cell.result === "filtered") {
     return `Only records matching:\n${JSON.stringify(cell.where, null, 2)}`;
   }
@@ -107,6 +108,14 @@ const describe = (cell: Cell): string | undefined => {
   return undefined;
 };
 
+const describe = (cell: Cell): string | undefined => {
+  const rules = (cell.restrictedBy || []).map(
+    (r) => `Access rule "${r.description || r.key}" (${r.effect})`,
+  );
+  const text = [describeResult(cell), ...rules].filter(Boolean).join("\n");
+  return text || undefined;
+};
+
 const CellView: React.FC<{ cell?: Cell; classes: Record<string, string> }> = ({
   cell,
   classes,
@@ -117,6 +126,7 @@ const CellView: React.FC<{ cell?: Cell; classes: Record<string, string> }> = ({
   return (
     <td className={classes[cell.result]} title={describe(cell)}>
       {SYMBOLS[cell.result]}
+      {cell.restrictedBy?.length ? <sup className={classes.rule}> rule</sup> : null}
     </td>
   );
 };
@@ -268,8 +278,15 @@ const PermissionsView: React.FC = () => {
           column is a user with only that role. Read-only. A filtered cell
           means the role sees or changes only the matching records (hover for
           the filter); rules that depend on the record, such as &quot;own
-          records&quot;, show up as filtered.
+          records&quot;, show up as filtered. Cells marked &quot;rule&quot;
+          are restricted by an access rule (Admin &gt; Access rules); hover
+          for details.
         </p>
+        {matrix && (
+          <p>
+            {matrix.rules} access rule(s) applied.
+          </p>
+        )}
         {error && <p className={classes.denied}>{error}</p>}
         {!matrix && !error && <p>Loading…</p>}
         {matrix && (

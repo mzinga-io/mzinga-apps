@@ -23,6 +23,7 @@ import { EnvUtils } from "./utils/EnvUtils";
 import { GraphQLUtils } from "./utils/GraphQLUtils";
 import { MZingaLogger } from "./utils/MZingaLogger";
 import { ProcessUtils } from "./utils/ProcessUtils";
+import { AccessRulesRegistry } from "./utils/AccessRulesRegistry";
 import { RolesRegistry } from "./utils/RolesRegistry";
 DBUtils.fixBooleanType();
 const customEntities = new CustomEntities(process.env.TENANT);
@@ -130,6 +131,9 @@ const start = async () => {
       } catch (error) {
         MZingaLogger.Instance?.error(`[ROLES] Could not load roles: ${error}`);
       }
+      // Never throws: if the rules can't be loaded, the pod reports not
+      // ready (/probes/ready) until a refresh succeeds.
+      await AccessRulesRegistry.Start(payload, process.env as any);
       try {
         await webHooksSync.Start(payload);
       } catch (error) {
@@ -193,6 +197,10 @@ const start = async () => {
     res.sendStatus(200);
   });
   app.get("/probes/ready", (req: PayloadRequest, res) => {
+    if (!AccessRulesRegistry.IsReady()) {
+      res.status(503).send("Access rules not loaded");
+      return;
+    }
     const { url } = req.payload.db;
     if (!url) {
       res.sendStatus(500);
@@ -232,6 +240,7 @@ const start = async () => {
 };
 start().catch(ProcessUtils.ExitOnStartupFailure(MZingaLogger.Instance));
 process.on("SIGINT", async function () {
+  AccessRulesRegistry.Stop();
   await webHooksSync.Stop();
   await messageBusService.close();
   process.exit();

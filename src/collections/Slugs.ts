@@ -5,6 +5,7 @@ const Slugs = {
   Users: "users",
   Roles: "roles",
   ApiClients: "api-clients",
+  AccessRules: "access-rules",
   Stories: "stories",
   Tags: "tags",
   Media: "media",

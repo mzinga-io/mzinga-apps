@@ -1,3 +1,4 @@
+import AccessRules from "./AccessRules";
 import Admin from "./Admin";
 import ApiClients from "./ApiClients";
 import AlertTypes from "./AlertTypes";
@@ -20,6 +21,7 @@ const collections = [
   Roles,
   // After Users: its key strategy then runs before the users' strategies.
   ApiClients,
+  AccessRules,
   Stories,
   Tags,
   Media,
