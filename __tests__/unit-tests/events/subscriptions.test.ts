@@ -1,3 +1,7 @@
+jest.mock("../../../src/components/fields/DeliveryLogField", () => ({
+  __esModule: true,
+  default: () => null,
+}));
 import { describe, expect, it, jest } from "@jest/globals";
 import type { FieldBase } from "mzinga/dist/fields/config/types";
 import EventSubscriptions from "../../../src/collections/Admin/EventSubscriptions";

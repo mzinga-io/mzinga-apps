@@ -10,8 +10,9 @@
 export const OUTBOX_COLLECTION = "mzinga_outbox";
 export const DEFAULT_RETENTION_DAYS = 7;
 
-export type DestinationStatus = "pending" | "delivered" | "dead";
-export type RecordStatus = "pending" | "delivered" | "dead";
+/** `cancelled`: the subscription was disabled or deleted before delivery (ES5). */
+export type DestinationStatus = "pending" | "delivered" | "dead" | "cancelled";
+export type RecordStatus = "pending" | "delivered" | "dead" | "cancelled";
 
 export type OutboxDestination = {
   /** Position in the record, stable for the record's lifetime. */
@@ -26,6 +27,8 @@ export type OutboxDestination = {
   nextAttemptAt: Date;
   lastError?: string;
   lastStatusCode?: number;
+  /** Duration of the last attempt, in milliseconds. */
+  lastLatencyMs?: number;
   deliveredAt?: Date;
 };
 
@@ -64,6 +67,15 @@ export type OutboxCollection = {
     update: object,
   ): Promise<{ matchedCount?: number; modifiedCount?: number }>;
   countDocuments(filter: object): Promise<number>;
+  updateMany?(
+    filter: object,
+    update: object,
+    options?: object,
+  ): Promise<{ matchedCount?: number; modifiedCount?: number }>;
+  find?(
+    filter: object,
+    options?: object,
+  ): { toArray(): Promise<OutboxRecord[]> };
   findOne(filter: object, options?: object): Promise<OutboxRecord | null>;
   watch?(pipeline: object[], options?: object): OutboxChangeStream;
 };
@@ -87,6 +99,31 @@ const unwrap = (result: unknown): OutboxRecord | null => {
     : (result as { value?: unknown }).value;
   return (value as OutboxRecord) || null;
 };
+
+/** A finished record: dead if any destination died, cancelled if all were cancelled. */
+export const RecordStatusOf = (
+  destinations: OutboxDestination[],
+): RecordStatus => {
+  if (destinations.some((d) => d.status === "pending")) return "pending";
+  if (destinations.some((d) => d.status === "dead")) return "dead";
+  if (
+    destinations.length &&
+    destinations.every((d) => d.status === "cancelled")
+  ) {
+    return "cancelled";
+  }
+  return "delivered";
+};
+
+const CreatedRange = (range: { since?: Date; until?: Date }) =>
+  range.since || range.until
+    ? {
+        createdAt: {
+          ...(range.since ? { $gte: range.since } : {}),
+          ...(range.until ? { $lte: range.until } : {}),
+        },
+      }
+    : {};
 
 export class OutboxStore {
   private indexes: Promise<unknown> | null = null;
@@ -120,6 +157,10 @@ export class OutboxStore {
         collection.createIndex(
           { expiresAt: 1 },
           { name: "expires_ttl", expireAfterSeconds: 0 },
+        ),
+        collection.createIndex(
+          { "destinations.subscriptionId": 1, eventId: -1 },
+          { name: "subscription_event" },
         ),
       ]).catch((error) => {
         this.indexes = null;
@@ -188,11 +229,7 @@ export class OutboxStore {
   ): Promise<boolean> {
     const now = this.now();
     const pending = destinations.filter((d) => d.status === "pending");
-    const status: RecordStatus = pending.length
-      ? "pending"
-      : destinations.some((d) => d.status === "dead")
-        ? "dead"
-        : "delivered";
+    const status = RecordStatusOf(destinations);
     const nextAttemptAt = pending.length
       ? new Date(Math.min(...pending.map((d) => d.nextAttemptAt.getTime())))
       : now;
@@ -203,7 +240,7 @@ export class OutboxStore {
       lease: null,
       updatedAt: now,
     };
-    if (status === "delivered") {
+    if (status === "delivered" || status === "cancelled") {
       set.expiresAt = new Date(
         now.getTime() + this.retentionDays * 24 * 60 * 60 * 1000,
       );
@@ -215,15 +252,26 @@ export class OutboxStore {
     return (result?.matchedCount ?? 0) > 0;
   }
 
-  /** Sends the dead destinations of an event again, from attempt zero. */
-  async Replay(eventId: string): Promise<boolean> {
+  /**
+   * Sends destinations of an event again, from attempt zero, with the same
+   * event id: the dead ones, or with `all` every one that isn't cancelled.
+   * `subscriptionId` limits it to that subscription's destination.
+   */
+  async Replay(
+    eventId: string,
+    options: { all?: boolean; subscriptionId?: string } = {},
+  ): Promise<number> {
     const record = await this.collection().findOne({ eventId });
-    if (!record) return false;
+    if (!record) return 0;
     const now = this.now();
-    let replayed = false;
+    let replayed = 0;
     const destinations = record.destinations.map((d) => {
-      if (d.status !== "dead") return d;
-      replayed = true;
+      const selected =
+        (options.all ? d.status !== "cancelled" : d.status === "dead") &&
+        (!options.subscriptionId ||
+          d.subscriptionId === options.subscriptionId);
+      if (!selected) return d;
+      replayed++;
       return {
         ...d,
         status: "pending" as const,
@@ -231,7 +279,7 @@ export class OutboxStore {
         nextAttemptAt: now,
       };
     });
-    if (!replayed) return false;
+    if (!replayed) return 0;
     await this.collection().updateOne(
       { eventId },
       {
@@ -245,17 +293,131 @@ export class OutboxStore {
         $unset: { expiresAt: "" },
       },
     );
-    return true;
+    return replayed;
+  }
+
+  /** Replays the dead deliveries of one subscription; returns how many. */
+  async ReplayForSubscription(
+    subscriptionId: string,
+    range: { since?: Date; until?: Date } = {},
+  ): Promise<number> {
+    const records = await this.Find(
+      {
+        destinations: { $elemMatch: { subscriptionId, status: "dead" } },
+        ...CreatedRange(range),
+      },
+      1000,
+    );
+    let count = 0;
+    for (const record of records) {
+      count += await this.Replay(record.eventId, { subscriptionId });
+    }
+    return count;
+  }
+
+  /**
+   * Cancels the pending deliveries of a subscription that was disabled or
+   * deleted (ES5). The relay finalises the records on its next round.
+   */
+  async CancelForSubscription(subscriptionId: string): Promise<number> {
+    const collection = this.collection();
+    if (!collection.updateMany) return 0;
+    const now = this.now();
+    const result = await collection.updateMany(
+      {
+        status: "pending",
+        destinations: { $elemMatch: { subscriptionId, status: "pending" } },
+      },
+      {
+        $set: {
+          "destinations.$[d].status": "cancelled",
+          "destinations.$[d].lastError": "Subscription disabled or deleted",
+          nextAttemptAt: now,
+          updatedAt: now,
+        },
+      },
+      {
+        arrayFilters: [
+          { "d.subscriptionId": subscriptionId, "d.status": "pending" },
+        ],
+      },
+    );
+    return result?.modifiedCount ?? 0;
+  }
+
+  /** One event with all its destinations. */
+  Get(eventId: string): Promise<OutboxRecord | null> {
+    return this.collection().findOne({ eventId });
+  }
+
+  /**
+   * Newest first, by event id (ULIDs sort by time); `cursor` is the last
+   * event id of the previous page.
+   */
+  async List(
+    filter: {
+      subscriptionId?: string;
+      status?: string;
+      collection?: string;
+      since?: Date;
+      until?: Date;
+      cursor?: string;
+    },
+    limit: number,
+  ): Promise<OutboxRecord[]> {
+    const query: Record<string, unknown> = { ...CreatedRange(filter) };
+    if (filter.subscriptionId || filter.status) {
+      query.destinations = {
+        $elemMatch: {
+          ...(filter.subscriptionId
+            ? { subscriptionId: filter.subscriptionId }
+            : {}),
+          ...(filter.status ? { status: filter.status } : {}),
+        },
+      };
+    }
+    if (filter.collection) {
+      query.subject = {
+        $regex: `^${filter.collection.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/`,
+      };
+    }
+    if (filter.cursor) {
+      query.eventId = { $lt: filter.cursor };
+    }
+    return this.Find(query, limit);
+  }
+
+  private async Find(query: object, limit: number): Promise<OutboxRecord[]> {
+    const collection = this.collection();
+    if (!collection.find) return [];
+    return collection.find(query, { sort: { eventId: -1 }, limit }).toArray();
   }
 
   /** For monitoring: how many records wait, and how many gave up. */
-  async Stats(): Promise<{ pending: number; dead: number }> {
+  async Stats(): Promise<{
+    pending: number;
+    dead: number;
+    oldestPendingAgeSeconds: number;
+  }> {
     const collection = this.collection();
-    const [pending, dead] = await Promise.all([
+    const [pending, dead, oldest] = await Promise.all([
       collection.countDocuments({ status: "pending" }),
       collection.countDocuments({ status: "dead" }),
+      collection.findOne(
+        { status: "pending" },
+        { sort: { createdAt: 1 }, projection: { createdAt: 1 } },
+      ),
     ]);
-    return { pending, dead };
+    const age = oldest?.createdAt
+      ? Math.max(
+          0,
+          Math.floor(
+            (this.now().getTime() - new Date(oldest.createdAt).getTime()) /
+              1000,
+          ),
+        )
+      : 0;
+    return { pending, dead, oldestPendingAgeSeconds: age };
   }
 }
 

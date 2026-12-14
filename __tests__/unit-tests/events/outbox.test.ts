@@ -40,6 +40,45 @@ jest.mock("../../../src/utils/MZingaLogger", () => ({
   },
 }));
 
+/** The MongoDB query operators the outbox uses, on plain records. */
+const matches = (doc: OutboxRecord, filter: Record<string, unknown>): boolean =>
+  Object.entries(filter).every(([key, condition]) => {
+    const value = (doc as Record<string, unknown>)[key];
+    if (key === "destinations") {
+      const elem = (condition as { $elemMatch: Record<string, unknown> })
+        .$elemMatch;
+      return doc.destinations.some((d) =>
+        Object.entries(elem).every(
+          ([k, v]) => (d as Record<string, unknown>)[k] === v,
+        ),
+      );
+    }
+    if (
+      condition &&
+      typeof condition === "object" &&
+      !(condition instanceof Date)
+    ) {
+      const c = condition as Record<string, unknown>;
+      if ("$regex" in c)
+        return new RegExp(String(c.$regex)).test(String(value ?? ""));
+      if ("$lt" in c && !(String(value) < String(c.$lt))) return false;
+      if ("$gte" in c && !((value as Date) >= (c.$gte as Date))) return false;
+      if ("$lte" in c && !((value as Date) <= (c.$lte as Date))) return false;
+      return true;
+    }
+    return value === condition;
+  });
+
+const sorted = (docs: OutboxRecord[], sort?: Record<string, 1 | -1>) => {
+  if (!sort) return docs;
+  const [[field, direction]] = Object.entries(sort);
+  return [...docs].sort((a, b) => {
+    const x = (a as Record<string, unknown>)[field] as string | Date;
+    const y = (b as Record<string, unknown>)[field] as string | Date;
+    return (x < y ? -1 : x > y ? 1 : 0) * direction;
+  });
+};
+
 /** A session that buffers writes until commit, like a MongoDB transaction. */
 class FakeSession implements OutboxSession {
   pending: OutboxRecord[] = [];
@@ -117,9 +156,51 @@ class FakeCollection implements OutboxCollection {
   async countDocuments(filter: { status: string }) {
     return this.docs.filter((d) => d.status === filter.status).length;
   }
-  async findOne(filter: { eventId: string }) {
-    const doc = this.docs.find((d) => d.eventId === filter.eventId);
-    return doc ? structuredClone(doc) : null;
+  async findOne(
+    filter: Record<string, unknown>,
+    options: { sort?: Record<string, 1 | -1> } = {},
+  ) {
+    const found = sorted(
+      this.docs.filter((d) => matches(d, filter)),
+      options.sort,
+    );
+    return found[0] ? structuredClone(found[0]) : null;
+  }
+  find(
+    filter: Record<string, unknown>,
+    options: { sort?: Record<string, 1 | -1>; limit?: number } = {},
+  ) {
+    const found = sorted(
+      this.docs.filter((d) => matches(d, filter)),
+      options.sort,
+    ).slice(0, options.limit ?? Infinity);
+    return { toArray: async () => structuredClone(found) };
+  }
+  async updateMany(
+    filter: Record<string, unknown>,
+    update: { $set: Record<string, unknown> },
+    options: { arrayFilters?: Record<string, unknown>[] } = {},
+  ) {
+    let modifiedCount = 0;
+    const condition = options.arrayFilters?.[0] || {};
+    for (const doc of this.docs.filter((d) => matches(d, filter))) {
+      modifiedCount++;
+      for (const [path, value] of Object.entries(update.$set)) {
+        const nested = /^destinations\.\$\[d\]\.(\w+)$/.exec(path);
+        if (!nested) {
+          (doc as Record<string, unknown>)[path] = value;
+          continue;
+        }
+        for (const d of doc.destinations) {
+          const ok = Object.entries(condition).every(
+            ([k, v]) =>
+              (d as Record<string, unknown>)[k.replace(/^d\./, "")] === v,
+          );
+          if (ok) (d as Record<string, unknown>)[nested[1]] = value;
+        }
+      }
+    }
+    return { modifiedCount };
   }
   watch() {
     return {
@@ -204,6 +285,10 @@ describe("OutboxStore", () => {
       {
         keys: { expiresAt: 1 },
         options: { name: "expires_ttl", expireAfterSeconds: 0 },
+      },
+      {
+        keys: { "destinations.subscriptionId": 1, eventId: -1 },
+        options: { name: "subscription_event" },
       },
     ]);
   });
@@ -322,7 +407,7 @@ describe("OutboxStore", () => {
       { ...a, status: "delivered" },
       { ...b, status: "dead", attempts: 3 },
     ]);
-    expect(await store.Replay("e1")).toBe(true);
+    expect(await store.Replay("e1")).toBe(1);
     expect(collection.docs[0]).toMatchObject({
       status: "pending",
       lease: null,
@@ -332,15 +417,20 @@ describe("OutboxStore", () => {
       status: "pending",
       attempts: 0,
     });
-    expect(await store.Replay("e1")).toBe(false);
-    expect(await store.Replay("missing")).toBe(false);
+    expect(await store.Replay("e1")).toBe(0);
+    expect(await store.Replay("missing")).toBe(0);
   });
 
   it("counts pending and dead records", async () => {
     await store.Insert(record("e1"));
     await store.Insert(record("e2"));
     collection.docs[1].status = "dead";
-    expect(await store.Stats()).toEqual({ pending: 1, dead: 1 });
+    time.advance(90_000);
+    expect(await store.Stats()).toEqual({
+      pending: 1,
+      dead: 1,
+      oldestPendingAgeSeconds: 90,
+    });
   });
 });
 
@@ -829,6 +919,173 @@ describe("dispatcher with the outbox", () => {
       HOOKS_ENVELOPE_VERSION: "2",
       HOOKSURL_STORIES_AFTERCHANGE: "https://receiver.example/v2",
     })(args);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("delivery log, cancellation and scoped replay", () => {
+  let collection: FakeCollection;
+  let time: ReturnType<typeof clock>;
+  let store: OutboxStore;
+
+  const forSubscriptions = (
+    eventId: string,
+    ids: string[],
+    subject = "orders/1",
+  ): Parameters<OutboxStore["Insert"]>[0] => ({
+    ...record(eventId, ids.length),
+    subject,
+    destinations: ids.map((id, index) => ({
+      ...record(eventId).destinations[0],
+      index,
+      source: "subscription" as const,
+      subscriptionId: id,
+      subscriptionKey: `key-${id}`,
+    })),
+  });
+
+  beforeEach(() => {
+    collection = new FakeCollection();
+    time = clock();
+    store = new OutboxStore(() => collection, 7, time.now);
+  });
+
+  it("lists newest first with a cursor, by subscription, status and collection", async () => {
+    await store.Insert(forSubscriptions("01A", ["s1"]));
+    await store.Insert(forSubscriptions("01B", ["s1", "s2"], "stories/9"));
+    await store.Insert(forSubscriptions("01C", ["s2"]));
+    expect(
+      (await store.List({ subscriptionId: "s1" }, 10)).map((r) => r.eventId),
+    ).toEqual(["01B", "01A"]);
+    expect((await store.List({}, 2)).map((r) => r.eventId)).toEqual([
+      "01C",
+      "01B",
+    ]);
+    expect(
+      (await store.List({ cursor: "01B" }, 2)).map((r) => r.eventId),
+    ).toEqual(["01A"]);
+    expect(
+      (await store.List({ collection: "stories" }, 10)).map((r) => r.eventId),
+    ).toEqual(["01B"]);
+    collection.docs[0].destinations[0].status = "dead";
+    expect(
+      (await store.List({ status: "dead" }, 10)).map((r) => r.eventId),
+    ).toEqual(["01A"]);
+    expect(await store.List({ since: new Date(T0.getTime() + 1) }, 10)).toEqual(
+      [],
+    );
+  });
+
+  it("cancels only the pending deliveries of one subscription", async () => {
+    await store.Insert(forSubscriptions("01A", ["s1", "s2"]));
+    await store.Insert(forSubscriptions("01B", ["s2"]));
+    expect(await store.CancelForSubscription("s1")).toBe(1);
+    expect(collection.docs[0].destinations.map((d) => d.status)).toEqual([
+      "cancelled",
+      "pending",
+    ]);
+    expect(collection.docs[1].destinations[0].status).toBe("pending");
+  });
+
+  it("finalises a record whose destinations were all cancelled", async () => {
+    await store.Insert(forSubscriptions("01A", ["s1"]));
+    await store.CancelForSubscription("s1");
+    const deliver = jest.fn(ok);
+    await new OutboxRelay(
+      store,
+      deliver,
+      OPTIONS,
+      time.now,
+      () => 0.5,
+    ).RunOnce();
+    expect(deliver).not.toHaveBeenCalled();
+    expect(collection.docs[0].status).toBe("cancelled");
+    expect(collection.docs[0].expiresAt).toBeDefined();
+  });
+
+  it("replays one subscription's dead deliveries, or every destination with all", async () => {
+    await store.Insert(forSubscriptions("01A", ["s1", "s2"]));
+    for (const d of collection.docs[0].destinations) {
+      d.status = "dead";
+      d.attempts = 3;
+    }
+    collection.docs[0].status = "dead";
+    expect(await store.ReplayForSubscription("s1")).toBe(1);
+    expect(collection.docs[0].destinations.map((d) => d.status)).toEqual([
+      "pending",
+      "dead",
+    ]);
+    collection.docs[0].destinations[0].status = "delivered";
+    expect(await store.Replay("01A", { all: true })).toBe(2);
+    expect(collection.docs[0].destinations.map((d) => d.status)).toEqual([
+      "pending",
+      "pending",
+    ]);
+  });
+
+  it("the relay cancels a destination whose subscription is gone, and records latency", async () => {
+    await store.Insert(forSubscriptions("01A", ["s1"]));
+    await new OutboxRelay(
+      store,
+      async () => ({
+        ok: false,
+        error: "Subscription disabled or deleted",
+        cancelled: true,
+      }),
+      OPTIONS,
+      time.now,
+    ).RunOnce();
+    expect(collection.docs[0].destinations[0]).toMatchObject({
+      status: "cancelled",
+      attempts: 0,
+      lastError: "Subscription disabled or deleted",
+    });
+    expect(typeof collection.docs[0].destinations[0].lastLatencyMs).toBe(
+      "number",
+    );
+    expect(collection.docs[0].status).toBe("cancelled");
+  });
+
+  it("delivery checks the subscription before sending", async () => {
+    type Fn = (...args: unknown[]) => Promise<unknown>;
+    const fetchMock = jest.fn<Fn>(async () => ({
+      ok: true,
+      status: 200,
+      statusText: "OK",
+    }));
+    const lookup = {
+      loaded: false,
+      docs: {} as Record<string, { enabled?: boolean }>,
+      HasSubscriptionDocuments() {
+        return this.loaded;
+      },
+      GetSubscriptionDocument(id: string) {
+        return this.docs[id] as never;
+      },
+    };
+    const deliver = CreateDeliver(
+      {},
+      fetchMock as unknown as typeof fetch,
+      lookup,
+    );
+    const doc = { ...(forSubscriptions("01A", ["s1"]) as OutboxRecord) };
+    const destination = doc.destinations[0];
+    expect(await deliver(doc, destination)).toMatchObject({
+      ok: false,
+      attempted: false,
+    });
+    lookup.loaded = true;
+    expect(await deliver(doc, destination)).toMatchObject({
+      ok: false,
+      cancelled: true,
+    });
+    lookup.docs.s1 = { enabled: false };
+    expect(await deliver(doc, destination)).toMatchObject({ cancelled: true });
+    lookup.docs.s1 = { enabled: true };
+    expect(await deliver(doc, destination)).toEqual({
+      ok: true,
+      statusCode: 200,
+    });
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 });

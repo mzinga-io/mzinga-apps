@@ -27,6 +27,44 @@ const ifMatch = {
   schema: { type: "string" },
 };
 
+const eventIdParam = {
+  name: "eventId",
+  in: "path",
+  required: true,
+  schema: { type: "string" },
+};
+const deliveryFilters = [
+  {
+    name: "status",
+    in: "query",
+    schema: {
+      type: "string",
+      enum: ["pending", "delivered", "dead", "cancelled"],
+    },
+  },
+  {
+    name: "since",
+    in: "query",
+    schema: { type: "string", format: "date-time" },
+  },
+  {
+    name: "until",
+    in: "query",
+    schema: { type: "string", format: "date-time" },
+  },
+  {
+    name: "limit",
+    in: "query",
+    schema: { type: "integer", default: 50, maximum: 200 },
+  },
+  {
+    name: "cursor",
+    in: "query",
+    description: "`nextCursor` of the previous page.",
+    schema: { type: "string" },
+  },
+];
+
 /** Paths, added to by later slices (deliveries, signing). */
 export const OpenApiPaths: Record<string, Record<string, object>> = {
   "/event-subscriptions": {
@@ -149,6 +187,96 @@ export const OpenApiPaths: Record<string, Record<string, object>> = {
       responses: { "204": { description: "Deleted" }, ...errors, ...notFound },
     },
   },
+  "/event-subscriptions/{id}/deliveries": {
+    get: {
+      summary: "Delivery log of a subscription, newest first",
+      parameters: [idParam, ...deliveryFilters],
+      responses: {
+        "200": {
+          description: "A page of deliveries",
+          content: json(ref("DeliveryPage")),
+        },
+        ...errors,
+        ...notFound,
+      },
+    },
+  },
+  "/event-subscriptions/{id}/deliveries/replay": {
+    post: {
+      summary: "Replay the dead deliveries of a subscription",
+      parameters: [idParam],
+      requestBody: {
+        required: false,
+        content: json({
+          type: "object",
+          properties: {
+            since: { type: "string", format: "date-time" },
+            until: { type: "string", format: "date-time" },
+          },
+        }),
+      },
+      responses: {
+        "200": { description: "How many were replayed" },
+        ...errors,
+        ...notFound,
+      },
+    },
+  },
+  "/deliveries": {
+    get: {
+      summary: "Deliveries across subscriptions, newest first",
+      parameters: [
+        { name: "collection", in: "query", schema: { type: "string" } },
+        ...deliveryFilters,
+      ],
+      responses: {
+        "200": {
+          description: "A page of events",
+          content: json(ref("DeliveryPage")),
+        },
+        ...errors,
+      },
+    },
+  },
+  "/deliveries/stats": {
+    get: {
+      summary: "Pending and dead counts, age of the oldest pending event",
+      responses: { "200": { description: "Stats" }, ...errors },
+    },
+  },
+  "/deliveries/{eventId}": {
+    get: {
+      summary: "One event with all its destinations",
+      parameters: [
+        eventIdParam,
+        {
+          name: "include",
+          in: "query",
+          description: "`body` adds the stored payload (logged).",
+          schema: { type: "string", enum: ["body"] },
+        },
+      ],
+      responses: {
+        "200": { description: "The event" },
+        ...errors,
+        ...notFound,
+      },
+    },
+  },
+  "/deliveries/{eventId}/replay": {
+    post: {
+      summary: "Send an event again (dead destinations, or all with ?all=true)",
+      parameters: [
+        eventIdParam,
+        { name: "all", in: "query", schema: { type: "boolean" } },
+      ],
+      responses: {
+        "200": { description: "How many destinations" },
+        ...errors,
+        ...notFound,
+      },
+    },
+  },
   "/event-types": {
     get: {
       summary: "Collections, hooks and fields that can be subscribed to",
@@ -216,6 +344,14 @@ export const OpenApiDocument = () => ({
               },
             },
           },
+        },
+      },
+      DeliveryPage: {
+        type: "object",
+        properties: {
+          docs: { type: "array", items: { type: "object" } },
+          limit: { type: "integer" },
+          nextCursor: { type: "string", nullable: true },
         },
       },
       EventSubscriptionInput: {

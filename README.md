@@ -533,6 +533,19 @@ Each subscription delivers on its own: it is never merged with an env or Admin >
 
 Responses carry an `ETag`; `PUT`, `PATCH` and `DELETE` accept `If-Match` and answer `412` when the subscription changed meanwhile. Unknown fields are rejected. Errors have one shape: `{ "errors": [{ "code", "message", "path" }] }`.
 
+**Deliveries** (from the outbox: v2 subscriptions, and v1 with `HOOKS_V1_VIA_OUTBOX`). The subscription's edit page in the backoffice shows the same log, with a button to replay dead deliveries.
+
+| Method and path                                                                | Purpose                                                                                                                  |
+| ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------ |
+| `GET /event-subscriptions/:id/deliveries?status=&since=&until=&limit=&cursor=` | Delivery log of a subscription, newest first: event id, subject, status, attempts, last response code, error and latency |
+| `GET /deliveries?status=&collection=&since=&until=&limit=&cursor=`             | Across subscriptions                                                                                                     |
+| `GET /deliveries/:eventId`                                                     | One event with all its destinations; `?include=body` adds the stored payload (each read is logged)                       |
+| `POST /deliveries/:eventId/replay`                                             | Send the dead destinations again (`?all=true`: every destination), same event id                                         |
+| `POST /event-subscriptions/:id/deliveries/replay`                              | Replay a subscription's dead deliveries, optionally `{ "since", "until" }`                                               |
+| `GET /deliveries/stats`                                                        | `pending`, `dead`, `oldestPendingAgeSeconds`, for alerts                                                                 |
+
+Statuses: `pending`, `delivered`, `dead` (gave up after `OUTBOX_MAX_ATTEMPTS`), `cancelled` (the subscription was disabled or deleted before delivery). Pages are cursor-based: pass `nextCursor` as `cursor`.
+
 ### Supported Hook Types
 
 - `BEFOREVALIDATE`, `BEFORECHANGE`, `AFTERCHANGE`, `AFTERREAD` (field-level)

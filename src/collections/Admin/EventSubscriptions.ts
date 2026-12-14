@@ -2,6 +2,8 @@ import httpStatus from "http-status";
 import APIError from "mzinga/dist/errors/APIError";
 import type { FieldBase } from "mzinga/dist/fields/config/types";
 import type { CollectionConfig, Field } from "mzinga/types";
+import DeliveryLogField from "../../components/fields/DeliveryLogField";
+import { Outbox } from "../../events/outbox/OutboxStore";
 import {
   CheckUrlPolicy,
   EVENT_SUBSCRIPTIONS_SLUG,
@@ -15,6 +17,7 @@ import {
 } from "../../hooks/WebHooks";
 import { eventSubscriptionsSync } from "../../hooks/WebHooksSync";
 import { AccessUtils } from "../../utils/AccessUtils";
+import { MZingaLogger } from "../../utils/MZingaLogger";
 import { Slugs } from "../Slugs";
 
 const access = new AccessUtils();
@@ -54,6 +57,21 @@ const BuiltInCollectionOptions = () =>
     .filter(
       (o): o is { label: string; value: string } => typeof o.value === "string",
     );
+
+/**
+ * Pending deliveries of a disabled or deleted subscription are cancelled
+ * (ES5). Best effort: the relay also cancels them when it finds the
+ * subscription gone or disabled.
+ */
+const CancelPending = async (id: string) => {
+  try {
+    await Outbox.store?.CancelForSubscription(id);
+  } catch (error) {
+    MZingaLogger.Instance?.warn(
+      `[OUTBOX] Could not cancel the pending deliveries of subscription ${id}: ${error}`,
+    );
+  }
+};
 
 /** Refuses changes to a subscription owned by a pipeline (ES4). */
 const guardManaged = ({
@@ -124,14 +142,18 @@ const EventSubscriptions: CollectionConfig = {
     // The change stream applies committed changes on every instance; this
     // reload covers the saving instance when change streams are unavailable.
     afterChange: [
-      ({ doc }) => {
+      async ({ doc, previousDoc }) => {
         eventSubscriptionsSync.RequestReload();
+        if (doc?.enabled === false && previousDoc?.enabled !== false) {
+          await CancelPending(String(doc.id));
+        }
         return doc;
       },
     ],
     afterDelete: [
-      ({ doc }) => {
+      async ({ doc }) => {
         eventSubscriptionsSync.RequestReload();
+        await CancelPending(String(doc?.id));
         return doc;
       },
     ],
@@ -278,6 +300,15 @@ const EventSubscriptions: CollectionConfig = {
       admin: {
         description:
           "v2 events go through the outbox (retried, logged) and can be signed. RabbitMQ v2 events go to the `mzinga_events_v2` exchange.",
+      },
+    },
+    {
+      name: "deliveryLog",
+      type: "ui",
+      admin: {
+        components: {
+          Field: DeliveryLogField,
+        },
       },
     },
     {

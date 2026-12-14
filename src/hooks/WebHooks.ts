@@ -174,6 +174,7 @@ export class WebHookRegistry {
   private dbSubscriptions = new Map<string, WebHookSubscription[]>();
   private apiSubscriptions = new Map<string, WebHookSubscription[]>();
   private subscriptionDocs = new Map<string, EventSubscriptionDoc>();
+  private subscriptionsLoaded = false;
   private revision = 0;
 
   /**
@@ -283,7 +284,13 @@ export class WebHookRegistry {
     }
     this.apiSubscriptions = subscriptions;
     this.subscriptionDocs = byId;
+    this.subscriptionsLoaded = true;
     this.revision++;
+  }
+
+  /** True once SetSubscriptionDocuments has run (the sync loaded them). */
+  HasSubscriptionDocuments(): boolean {
+    return this.subscriptionsLoaded;
   }
 
   /** The event-subscriptions document with this id, enabled or not. */
