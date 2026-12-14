@@ -17,6 +17,8 @@ export type DeliveryResult =
        * destination is retried later without using up an attempt.
        */
       attempted?: boolean;
+      /** The subscription was disabled or deleted: never retried (ES5). */
+      cancelled?: boolean;
     };
 
 export type Deliver = (
@@ -130,6 +132,7 @@ export class OutboxRelay {
           return destination;
         }
         let result: DeliveryResult;
+        const started = Date.now();
         try {
           result = await this.deliver(record, destination);
         } catch (error) {
@@ -138,7 +141,10 @@ export class OutboxRelay {
             error: String((error as Error)?.message ?? error),
           };
         }
-        return this.Apply(record, destination, result);
+        return {
+          ...this.Apply(record, destination, result),
+          lastLatencyMs: Date.now() - started,
+        };
       }),
     );
     const saved = await this.store.Save(
@@ -171,6 +177,9 @@ export class OutboxRelay {
     }
     const failure = result as Extract<DeliveryResult, { ok: false }>;
     const error = String(failure.error).slice(0, MAX_ERROR_LENGTH);
+    if (failure.cancelled) {
+      return { ...destination, status: "cancelled", lastError: error };
+    }
     if (failure.attempted === false) {
       return {
         ...destination,

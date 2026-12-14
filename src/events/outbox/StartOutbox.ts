@@ -2,7 +2,9 @@ import { randomBytes } from "crypto";
 import { hostname } from "os";
 import { CLOUDEVENTS_CONTENT_TYPE } from "../envelope";
 import type { EventEnvelope } from "../envelope";
+import { webHookRegistry } from "../../hooks/WebHooks";
 import { messageBusService } from "../../messageBusService";
+import type { EventSubscriptionDoc } from "../subscriptions/SubscriptionModel";
 import { MZingaLogger } from "../../utils/MZingaLogger";
 import { DEFAULT_RELAY_OPTIONS, OutboxRelay } from "./OutboxRelay";
 import type { Deliver, DeliveryResult } from "./OutboxRelay";
@@ -43,9 +45,39 @@ const mongoDb = (payload: PayloadLike): MongoDb =>
   (payload.db as { connection: { db: MongoDb } }).connection.db;
 
 /** Delivers one destination of a record, with the exact bodies stored at write time. */
+/** How the relay finds the current state of an event subscription. */
+export type SubscriptionLookup = {
+  /** False until the subscriptions have been loaded once. */
+  HasSubscriptionDocuments(): boolean;
+  GetSubscriptionDocument(id: string): EventSubscriptionDoc | undefined;
+};
+
 export const CreateDeliver =
-  (env: Env, fetchFn: typeof fetch = fetch): Deliver =>
+  (
+    env: Env,
+    fetchFn: typeof fetch = fetch,
+    subscriptions: SubscriptionLookup = webHookRegistry,
+  ): Deliver =>
   async (record, destination): Promise<DeliveryResult> => {
+    if (destination.source === "subscription" && destination.subscriptionId) {
+      if (!subscriptions.HasSubscriptionDocuments()) {
+        return {
+          ok: false,
+          error: "Subscriptions not loaded yet",
+          attempted: false,
+        };
+      }
+      const subscription = subscriptions.GetSubscriptionDocument(
+        destination.subscriptionId,
+      );
+      if (!subscription || subscription.enabled === false) {
+        return {
+          ok: false,
+          error: "Subscription disabled or deleted",
+          cancelled: true,
+        };
+      }
+    }
     const v2 = destination.envelopeVersion === 2;
     const body = v2 ? record.v2Body : record.v1Body;
     if (!body) {
