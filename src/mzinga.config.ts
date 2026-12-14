@@ -262,6 +262,8 @@ const buildConfigAsync = async () => {
     .filter(Boolean) as SanitizedCollectionConfig[];
   // After buildConfig, so plugin collections and custom entities are included.
   utils.AttachWebHooks(builtConfig.collections);
+  // Only collections with custom.externalIdField get POST /api/<slug>/upsert.
+  utils.AttachIngestionEndpoints(builtConfig.collections);
 
   return builtConfig;
 };

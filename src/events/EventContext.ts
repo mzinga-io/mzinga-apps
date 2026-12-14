@@ -4,6 +4,22 @@ import type { NextFunction, Request, Response } from "express";
 /** Key in `req.context` (and in the Local API `context` option). */
 export const EVENT_CONTEXT_KEY = "mzingaEvent";
 
+/**
+ * Key in the Local API `context` that controls events for a write:
+ * "none" skips every delivery (v1 and v2). Set only by the ingestion API, and
+ * only on read-model collections (decision EV1).
+ */
+export const EVENT_MODE_KEY = "mzingaEventMode";
+export type EventMode = "perRecord" | "none";
+
+export const EventModeOf = (args: {
+  context?: unknown;
+  req?: { context?: unknown };
+}): EventMode | undefined =>
+  [args.context, args.req?.context]
+    .map((c) => (c as Record<string, unknown>)?.[EVENT_MODE_KEY])
+    .find(Boolean) as EventMode | undefined;
+
 export const EventHeaders = {
   Origin: "x-mzinga-origin",
   Hops: "x-mzinga-hops",
