@@ -1,3 +1,7 @@
+jest.mock("../../../src/components/fields/SigningSecretField", () => ({
+  __esModule: true,
+  default: () => null,
+}));
 jest.mock("../../../src/components/fields/DeliveryLogField", () => ({
   __esModule: true,
   default: () => null,

@@ -187,6 +187,55 @@ export const OpenApiPaths: Record<string, Record<string, object>> = {
       responses: { "204": { description: "Deleted" }, ...errors, ...notFound },
     },
   },
+  "/event-subscriptions/{id}/rotate-secret": {
+    post: {
+      summary:
+        "New signing secret, returned once; the previous one signs for graceSeconds",
+      parameters: [idParam, ifMatch],
+      requestBody: {
+        required: false,
+        content: json({
+          type: "object",
+          properties: {
+            graceSeconds: {
+              type: "integer",
+              minimum: 0,
+              maximum: 604800,
+              default: 86400,
+            },
+          },
+        }),
+      },
+      responses: {
+        "200": {
+          description: "The subscription with `secret`",
+          content: json(ref("EventSubscription")),
+        },
+        "409": {
+          description: "Signing is not enabled",
+          content: json(ref("Errors")),
+        },
+        ...errors,
+        ...notFound,
+      },
+    },
+  },
+  "/event-subscriptions/{id}/test": {
+    post: {
+      summary:
+        "Send a mzinga.test event to this subscription only (through the outbox)",
+      parameters: [idParam],
+      responses: {
+        "202": { description: "Queued; follow eventId in the delivery log" },
+        "409": {
+          description: "v1 RabbitMQ subscription",
+          content: json(ref("Errors")),
+        },
+        ...errors,
+        ...notFound,
+      },
+    },
+  },
   "/event-subscriptions/{id}/deliveries": {
     get: {
       summary: "Delivery log of a subscription, newest first",

@@ -448,6 +448,8 @@ describe("management API: event subscriptions", () => {
       "get /management/v1/event-subscriptions",
       "post /management/v1/event-subscriptions",
       "put /management/v1/event-subscriptions/by-key/:key",
+      "post /management/v1/event-subscriptions/:id/rotate-secret",
+      "post /management/v1/event-subscriptions/:id/test",
       "get /management/v1/event-subscriptions/:id",
       "patch /management/v1/event-subscriptions/:id",
       "delete /management/v1/event-subscriptions/:id",

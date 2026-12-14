@@ -3,14 +3,23 @@ import APIError from "mzinga/dist/errors/APIError";
 import type { FieldBase } from "mzinga/dist/fields/config/types";
 import type { CollectionConfig, Field } from "mzinga/types";
 import DeliveryLogField from "../../components/fields/DeliveryLogField";
+import SigningSecretField from "../../components/fields/SigningSecretField";
 import { Outbox } from "../../events/outbox/OutboxStore";
+import {
+  ActiveSecrets,
+  RotateSecrets,
+  SecretKeys,
+} from "../../events/subscriptions/Signing";
 import {
   CheckUrlPolicy,
   EVENT_SUBSCRIPTIONS_SLUG,
   IsValidKey,
   MANAGED_WRITE_CONTEXT,
+  RESPONSE_EXTRAS_CONTEXT,
+  SECRET_WRITE_CONTEXT,
   SlugifyKey,
 } from "../../events/subscriptions/SubscriptionModel";
+import type { EventSubscriptionDoc } from "../../events/subscriptions/SubscriptionModel";
 import {
   COLLECTION_LEVEL_HOOKS,
   FIELD_LEVEL_HOOKS,
@@ -73,6 +82,56 @@ const CancelPending = async (id: string) => {
   }
 };
 
+type SecretFields = Pick<
+  EventSubscriptionDoc,
+  "signingEnabled" | "signingSecrets" | "secretVersion" | "rotatedAt"
+>;
+
+/**
+ * Signing secrets (ES2, ES3): only Mzinga writes them. Enabling signing
+ * creates the first secret, returned once in the management API response;
+ * disabling it drops the secrets.
+ */
+const ManageSecrets = ({
+  req,
+  originalDoc,
+  data,
+}: {
+  req: { context?: Record<string, unknown> };
+  originalDoc?: SecretFields;
+  data?: SecretFields;
+}) => {
+  if (!data) return;
+  if (!req?.context?.[SECRET_WRITE_CONTEXT]) {
+    data.signingSecrets = originalDoc?.signingSecrets ?? [];
+    data.secretVersion = originalDoc?.secretVersion ?? null;
+    data.rotatedAt = originalDoc?.rotatedAt ?? null;
+  }
+  const enabled = data.signingEnabled ?? originalDoc?.signingEnabled;
+  if (!enabled) {
+    data.signingSecrets = [];
+    data.secretVersion = null;
+    data.rotatedAt = null;
+    return;
+  }
+  const now = new Date();
+  if (ActiveSecrets(data.signingSecrets, now).length) return;
+  const version = (data.secretVersion || 0) + 1;
+  const { secret, secrets } = RotateSecrets(
+    data.signingSecrets,
+    version,
+    SecretKeys(serverEnv()),
+    now,
+    0,
+  );
+  data.signingSecrets = secrets;
+  data.secretVersion = version;
+  data.rotatedAt = now.toISOString();
+  if (req.context) {
+    req.context[RESPONSE_EXTRAS_CONTEXT] = { secret };
+  }
+};
+
 /** Refuses changes to a subscription owned by a pipeline (ES4). */
 const guardManaged = ({
   req,
@@ -124,6 +183,7 @@ const EventSubscriptions: CollectionConfig = {
     beforeChange: [
       ({ req, originalDoc, data }) => {
         guardManaged({ req, originalDoc, data });
+        ManageSecrets({ req, originalDoc, data });
         return data;
       },
     ],
@@ -300,6 +360,57 @@ const EventSubscriptions: CollectionConfig = {
       admin: {
         description:
           "v2 events go through the outbox (retried, logged) and can be signed. RabbitMQ v2 events go to the `mzinga_events_v2` exchange.",
+      },
+    },
+    {
+      name: "signingEnabled",
+      label: "Sign deliveries",
+      type: "checkbox",
+      defaultValue: false,
+      admin: {
+        description:
+          "Standard Webhooks signatures (webhook-id, webhook-timestamp, webhook-signature). HTTP targets with envelope v2 only.",
+      },
+      validate: (value, args) => {
+        if (!value) return true;
+        const a = args as unknown as ValidateArgs;
+        if (a.siblingData?.targetType !== "http") {
+          return "Signing applies to HTTP targets only";
+        }
+        if (String(a.siblingData?.envelopeVersion ?? "1") !== "2") {
+          return "Signing needs envelope v2 (v1 requests stay unchanged in 1.x)";
+        }
+        return true;
+      },
+    },
+    {
+      // Encrypted (AES-256-GCM); never returned by the API.
+      name: "signingSecrets",
+      type: "json",
+      hidden: true,
+    },
+    {
+      name: "secretVersion",
+      type: "number",
+      admin: {
+        readOnly: true,
+        condition: (data) => Boolean(data?.signingEnabled),
+      },
+    },
+    {
+      name: "rotatedAt",
+      type: "date",
+      admin: {
+        readOnly: true,
+        condition: (data) => Boolean(data?.signingEnabled),
+      },
+    },
+    {
+      name: "signingSecret",
+      type: "ui",
+      admin: {
+        condition: (data) => Boolean(data?.signingEnabled),
+        components: { Field: SigningSecretField },
       },
     },
     {
