@@ -479,6 +479,42 @@ v2 sends a [CloudEvents 1.0](https://cloudevents.io/) event in structured mode, 
 
 ---
 
+## Bulk upsert by external ID
+
+Collections that hold data owned by another system (an ERP, a CRM, a data pipeline) can accept idempotent bulk writes keyed on that system's identifier.
+
+1. **Opt in per collection** with its `custom` config (for a custom entity, the `custom` property of its JSON definition):
+
+   ```json
+   { "custom": { "externalIdField": "erpCode", "readModel": false } }
+   ```
+
+   - `externalIdField`: a top-level, non-localized `text`, `email` or `number` field. On the first call Mzinga creates a unique index on it (documents where it is missing are left out). If existing documents share a value, the call answers `409` until the duplicates are removed.
+   - `readModel` (optional): `true` when the collection is only a copy of data owned elsewhere. It allows `events: "none"`.
+
+2. **Call** `POST /api/<slug>/upsert` as any authenticated caller (an API client is the usual choice):
+
+   ```json
+   {
+     "docs": [
+       { "erpCode": "A-100", "title": "Created or updated" },
+       { "erpCode": "A-200", "op": "delete" }
+     ],
+     "events": "perRecord"
+   }
+   ```
+
+   - Up to 500 items per call. `op` is `upsert` (default) or `delete`.
+   - Every item goes through the normal API with the caller's permissions: access control, access rules, validation, hooks and versions all apply.
+   - `events`: `perRecord` (default) sends the usual event for each created, updated or deleted document. `none` sends no events and is accepted only on read models. `summary` will come with guaranteed delivery.
+   - The response counts `created`, `updated`, `deleted`, `notFound` (delete of an unknown ID) and `failed`, and lists each item with its Mzinga `id` or its error. One failed item doesn't stop the others.
+   - **`Idempotency-Key` header** (optional, up to 128 letters, digits, `.`, `_`, `:`, `-`): a repeated call with the same key and body returns the stored response with `Idempotent-Replayed: true`; the same key with a different body answers `422`; a call still running answers `409`. Keys are kept for `INGESTION_IDEMPOTENCY_TTL_HOURS` (default `24`) per collection and caller.
+   - `INGESTION_CONCURRENCY` (default `8`, at most `32`) limits how many items of one call are written at the same time.
+
+Collections without `custom.externalIdField` are not changed.
+
+---
+
 ## File Storage
 
 Upload collections (`files`, `media`, `videos`, `assets`, and custom entities with `upload`) store files on the local file system by default, under `<TENANT>/uploads/<collection>`. Set `STORAGE_PROVIDER` to store them in Amazon S3 (or an S3-compatible service), Azure Blob Storage or Google Cloud Storage instead.

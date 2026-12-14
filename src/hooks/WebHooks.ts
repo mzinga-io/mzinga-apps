@@ -1,6 +1,6 @@
 import type { FieldBase } from "mzinga/dist/fields/config/types";
 import type { CollectionConfig, Field } from "mzinga/types";
-import { ResolveEventContext } from "../events/EventContext";
+import { EventModeOf, ResolveEventContext } from "../events/EventContext";
 import {
   BuildEnvelope,
   CLOUDEVENTS_CONTENT_TYPE,
@@ -350,6 +350,10 @@ export class WebHooks {
     const dispatch = async (args: HookArgs = {}): Promise<undefined> => {
       const subscriptions = this.registry.Get(key);
       if (!subscriptions.length) {
+        return undefined;
+      }
+      // Bulk loads into read models can ask for no events (ingestion API).
+      if (EventModeOf(args) === "none") {
         return undefined;
       }
       // The v1 payload: frozen in 1.x (decision EV1).

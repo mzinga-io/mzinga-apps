@@ -34,6 +34,8 @@ import {
 } from "../fields";
 import { RichTextHooks } from "../hooks/RichTextHooks";
 import { WebHooks } from "../hooks/WebHooks";
+import { GetIngestionSettings } from "../ingestion/IngestionSettings";
+import { UpsertEndpoint } from "../ingestion/UpsertEndpoint";
 import type {
   AccessByRoles,
   CollectionConfigWithExtends,
@@ -606,6 +608,36 @@ export class ConfigUtils {
     }
     return collections;
   }
+  /**
+   * Adds POST /api/<slug>/upsert to collections that declare
+   * `custom.externalIdField` (built-in, plugin or custom entity). Collections
+   * without it are not changed.
+   */
+  AttachIngestionEndpoints(collections: CollectionConfig[]) {
+    for (const collection of collections) {
+      const settings = GetIngestionSettings(collection);
+      if (!settings) {
+        continue;
+      }
+      if ("error" in settings) {
+        MZingaLogger.Instance?.error(
+          `[INGESTION] '${collection.slug}' has no upsert endpoint: ${settings.error}.`,
+        );
+        continue;
+      }
+      const endpoints = Array.isArray(collection.endpoints)
+        ? collection.endpoints
+        : [];
+      if (endpoints.some((e) => e.path === "/upsert")) {
+        continue;
+      }
+      collection.endpoints = [
+        new UpsertEndpoint(settings).ToEndpoint(),
+        ...endpoints,
+      ];
+    }
+    return collections;
+  }
   /** Lists every configured collection, custom entities included, as a webhook target. */
   AddWebHooksCollectionOptions(config: Config | SanitizedConfig) {
     const webHooksCollection = config.collections?.find(
@@ -641,7 +673,10 @@ export class ConfigUtils {
     }
     const known = new Set(target.options.map((o) => o.value));
     for (const collection of config.collections) {
-      if (known.has(collection.slug) || PROTECTED_COLLECTIONS.includes(collection.slug)) {
+      if (
+        known.has(collection.slug) ||
+        PROTECTED_COLLECTIONS.includes(collection.slug)
+      ) {
         continue;
       }
       const plural = collection.labels?.plural;
