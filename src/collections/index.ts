@@ -40,6 +40,7 @@ const collections = [
   Admin.RestartRequests,
   Admin.DBIndexes,
   Admin.WebHooks,
+  Admin.EventSubscriptions,
   ScheduledTasks.ScheduledTasks,
 ];
 export { collections };

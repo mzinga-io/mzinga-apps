@@ -1,0 +1,296 @@
+import httpStatus from "http-status";
+import APIError from "mzinga/dist/errors/APIError";
+import type { FieldBase } from "mzinga/dist/fields/config/types";
+import type { CollectionConfig, Field } from "mzinga/types";
+import {
+  CheckUrlPolicy,
+  EVENT_SUBSCRIPTIONS_SLUG,
+  IsValidKey,
+  MANAGED_WRITE_CONTEXT,
+  SlugifyKey,
+} from "../../events/subscriptions/SubscriptionModel";
+import {
+  COLLECTION_LEVEL_HOOKS,
+  FIELD_LEVEL_HOOKS,
+} from "../../hooks/WebHooks";
+import { eventSubscriptionsSync } from "../../hooks/WebHooksSync";
+import { AccessUtils } from "../../utils/AccessUtils";
+import { Slugs } from "../Slugs";
+
+const access = new AccessUtils();
+
+const ALL_EVENTS = Array.from(
+  new Set([...COLLECTION_LEVEL_HOOKS, ...FIELD_LEVEL_HOOKS]),
+);
+
+// Collection configs are also bundled in the admin UI, where process may be undefined.
+const serverEnv = (): Record<string, unknown> =>
+  typeof process !== "undefined" ? process.env || {} : {};
+
+type Sibling = {
+  collectionSlug?: string;
+  field?: string;
+  events?: string[];
+  targetType?: string;
+  envelopeVersion?: string;
+};
+
+type ValidateArgs = {
+  siblingData?: Sibling;
+  data?: Sibling;
+  payload?: {
+    collections?: Record<string, { config: { fields: Field[] } }>;
+  };
+};
+
+const collectionOf = (args: ValidateArgs, slug?: string) =>
+  slug ? args.payload?.collections?.[slug] : undefined;
+
+const randomSuffix = () => Math.random().toString(36).slice(2, 8);
+
+const BuiltInCollectionOptions = () =>
+  Object.keys(Slugs)
+    .map((s) => ({ label: s, value: (Slugs as Record<string, unknown>)[s] }))
+    .filter(
+      (o): o is { label: string; value: string } => typeof o.value === "string",
+    );
+
+/** Refuses changes to a subscription owned by a pipeline (ES4). */
+const guardManaged = ({
+  req,
+  originalDoc,
+  data,
+}: {
+  req: { context?: Record<string, unknown> };
+  originalDoc?: { managedBy?: string | null };
+  data?: { managedBy?: string | null };
+}) => {
+  const trusted = Boolean(req?.context?.[MANAGED_WRITE_CONTEXT]);
+  if (originalDoc?.managedBy && !trusted) {
+    throw new APIError(
+      `This subscription is managed by ${originalDoc.managedBy}: change it there.`,
+      httpStatus.FORBIDDEN,
+    );
+  }
+  if (data && !trusted) {
+    // Only Mzinga's own code (pipelines) sets the owner.
+    data.managedBy = originalDoc?.managedBy ?? null;
+  }
+};
+
+/**
+ * Event subscriptions, one document per subscription (decision ES1). Admin
+ * only (ES4). The registry reads them on every pod through a change stream.
+ */
+const EventSubscriptions: CollectionConfig = {
+  slug: EVENT_SUBSCRIPTIONS_SLUG,
+  labels: { singular: "Event subscription", plural: "Event subscriptions" },
+  access: {
+    ...access.GetIsAdminOnly(),
+  },
+  admin: {
+    useAsTitle: "key",
+    defaultColumns: [
+      "key",
+      "collectionSlug",
+      "events",
+      "targetType",
+      "envelopeVersion",
+      "enabled",
+    ],
+    group: "Admin",
+    description:
+      "What Mzinga sends, and where, when documents change. Also managed through /api/management/v1/event-subscriptions.",
+  },
+  hooks: {
+    beforeChange: [
+      ({ req, originalDoc, data }) => {
+        guardManaged({ req, originalDoc, data });
+        return data;
+      },
+    ],
+    beforeDelete: [
+      async ({ req, id }) => {
+        const doc = await req.payload.findByID({
+          collection: EVENT_SUBSCRIPTIONS_SLUG,
+          id,
+          depth: 0,
+          overrideAccess: true,
+          req,
+        });
+        guardManaged({ req, originalDoc: doc as { managedBy?: string } });
+      },
+    ],
+    // The change stream applies committed changes on every instance; this
+    // reload covers the saving instance when change streams are unavailable.
+    afterChange: [
+      ({ doc }) => {
+        eventSubscriptionsSync.RequestReload();
+        return doc;
+      },
+    ],
+    afterDelete: [
+      ({ doc }) => {
+        eventSubscriptionsSync.RequestReload();
+        return doc;
+      },
+    ],
+  },
+  fields: [
+    {
+      name: "key",
+      type: "text",
+      unique: true,
+      index: true,
+      admin: {
+        description:
+          "Stable identifier for infrastructure as code: lower-case letters, digits and dashes. Generated when empty.",
+      },
+      hooks: {
+        beforeValidate: [
+          ({ value, data }) => {
+            if (value) {
+              return value;
+            }
+            const base = SlugifyKey(
+              [data?.collectionSlug, ...(data?.events || [])]
+                .filter(Boolean)
+                .join("-"),
+            ).slice(0, 56);
+            return `${base}-${randomSuffix()}`;
+          },
+        ],
+      },
+      validate: (value) =>
+        IsValidKey(value) ||
+        "Use 1 to 64 lower-case letters, digits and dashes (no dash at the start or end).",
+    },
+    {
+      name: "description",
+      type: "text",
+    },
+    {
+      name: "enabled",
+      type: "checkbox",
+      defaultValue: true,
+      admin: {
+        position: "sidebar",
+        description:
+          "Disabling cancels the deliveries still waiting for this subscription.",
+      },
+    },
+    {
+      name: "collectionSlug",
+      label: "Collection",
+      type: "select",
+      required: true,
+      // Completed with every collection of the running config (custom
+      // entities and plugins included) by ConfigUtils.AddWebHooksCollectionOptions.
+      options: BuiltInCollectionOptions(),
+      admin: {
+        description:
+          "Any collection: built-in, custom entity or plugin (see GET /api/management/v1/event-types).",
+      },
+    },
+    {
+      name: "field",
+      type: "text",
+      admin: {
+        description:
+          "Top-level field name, for field hooks (beforeValidate, beforeChange, afterChange, afterRead).",
+      },
+      validate: (value, args) => {
+        if (!value) {
+          return true;
+        }
+        const a = args as unknown as ValidateArgs;
+        const collection = collectionOf(a, a.siblingData?.collectionSlug);
+        if (
+          collection &&
+          !collection.config.fields.some((f) => (f as FieldBase).name === value)
+        ) {
+          return `"${value}" is not a top-level field of ${a.siblingData?.collectionSlug}`;
+        }
+        return true;
+      },
+    },
+    {
+      name: "events",
+      type: "select",
+      hasMany: true,
+      required: true,
+      options: ALL_EVENTS,
+      validate: (value, args) => {
+        const events = (value as string[]) || [];
+        if (!events.length) {
+          return "Choose at least one event";
+        }
+        const a = args as unknown as ValidateArgs;
+        const allowed = a.siblingData?.field
+          ? FIELD_LEVEL_HOOKS
+          : COLLECTION_LEVEL_HOOKS;
+        const invalid = events.filter((e) => !allowed.includes(e));
+        if (invalid.length) {
+          return a.siblingData?.field
+            ? `With a field, events must be field hooks: ${FIELD_LEVEL_HOOKS.join(", ")}`
+            : `Not a collection hook: ${invalid.join(", ")}`;
+        }
+        return true;
+      },
+    },
+    {
+      name: "targetType",
+      label: "Target",
+      type: "select",
+      required: true,
+      defaultValue: "http",
+      options: [
+        { label: "HTTP", value: "http" },
+        { label: "RabbitMQ", value: "rabbitmq" },
+      ],
+    },
+    {
+      name: "url",
+      type: "text",
+      admin: {
+        condition: (_, siblingData) => siblingData?.targetType === "http",
+      },
+      validate: (value, args) => {
+        const a = args as unknown as ValidateArgs;
+        if (a.siblingData?.targetType !== "http") {
+          return true;
+        }
+        if (!value) {
+          return "URL is required for HTTP targets";
+        }
+        return CheckUrlPolicy(value as string, serverEnv()) ?? true;
+      },
+    },
+    {
+      name: "envelopeVersion",
+      type: "select",
+      // v1 stays the default in 1.x (decisions EV1, ES8); 2.0 switches to v2.
+      defaultValue: "1",
+      options: [
+        { label: "v1 (current payload)", value: "1" },
+        { label: "v2 (CloudEvents envelope)", value: "2" },
+      ],
+      admin: {
+        description:
+          "v2 events go through the outbox (retried, logged) and can be signed. RabbitMQ v2 events go to the `mzinga_events_v2` exchange.",
+      },
+    },
+    {
+      name: "managedBy",
+      type: "text",
+      admin: {
+        position: "sidebar",
+        readOnly: true,
+        description:
+          "Set for subscriptions owned by a pipeline: change them there.",
+      },
+    },
+  ],
+};
+
+export default EventSubscriptions;

@@ -30,7 +30,8 @@
     "storage:migrate": "cross-env PAYLOAD_CONFIG_PATH=src/mzinga.config.ts ts-node -T src/scripts/migrateUploadsToCloudStorage.ts",
     "format": "prettier --write src/*.{ts,tsx,css} src/**/*.{ts,tsx,css} src/*.{ts,tsx,css,html}",
     "mzinga:base": "cross-env PAYLOAD_CONFIG_PATH=src/mzinga.config.ts cross-env IS_BUILD_PROCESS=1 mzinga",
-    "apikeys:migrate": "cross-env PAYLOAD_CONFIG_PATH=src/mzinga.config.ts ts-node -T src/scripts/migrateUserApiKeys.ts"
+    "apikeys:migrate": "cross-env PAYLOAD_CONFIG_PATH=src/mzinga.config.ts ts-node -T src/scripts/migrateUserApiKeys.ts",
+    "webhooks:migrate": "cross-env PAYLOAD_CONFIG_PATH=src/mzinga.config.ts ts-node -T src/scripts/migrateWebhooks.ts"
   },
   "engines": {
     "node": ">=18",

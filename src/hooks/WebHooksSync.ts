@@ -1,4 +1,5 @@
 import type { Payload } from "mzinga";
+import type { EventSubscriptionDoc } from "../events/subscriptions/SubscriptionModel";
 import { MZingaLogger } from "../utils/MZingaLogger";
 import { WebHookDocument, WebHookRegistry, webHookRegistry } from "./WebHooks";
 
@@ -21,6 +22,8 @@ type WatchableDb = {
 
 type SyncOptions = {
   collection?: string;
+  /** Puts the loaded documents into the registry (default: admin-webhooks). */
+  apply?: (registry: WebHookRegistry, docs: unknown[]) => void;
   /** Poll interval; 0 disables polling. */
   intervalMs?: number;
   debounceMs?: number;
@@ -43,6 +46,7 @@ export class WebHooksSync {
   private reloading: Promise<void> | null = null;
   private reloadAgain = false;
   private readonly collection: string;
+  private readonly apply: (registry: WebHookRegistry, docs: unknown[]) => void;
   private readonly intervalMs: number;
   private readonly debounceMs: number;
 
@@ -51,6 +55,9 @@ export class WebHooksSync {
     options: SyncOptions = {},
   ) {
     this.collection = options.collection || WEBHOOKS_COLLECTION;
+    this.apply =
+      options.apply ||
+      ((registry, docs) => registry.SetDbDocuments(docs as WebHookDocument[]));
     this.intervalMs = options.intervalMs ?? DEFAULT_INTERVAL_MS;
     this.debounceMs = options.debounceMs ?? RELOAD_DEBOUNCE_MS;
   }
@@ -141,7 +148,7 @@ export class WebHooksSync {
     }
     // Read the fingerprint first: a change made during the load is picked up by the next poll.
     const fingerprint = await this.GetFingerprint();
-    const docs: WebHookDocument[] = [];
+    const docs: unknown[] = [];
     let page = 1;
     let hasNextPage = true;
     while (hasNextPage) {
@@ -153,14 +160,14 @@ export class WebHooksSync {
         sort: "createdAt",
         overrideAccess: true,
       });
-      docs.push(...(result.docs as WebHookDocument[]));
+      docs.push(...result.docs);
       hasNextPage = Boolean(result.hasNextPage);
       page++;
     }
-    this.registry.SetDbDocuments(docs);
+    this.apply(this.registry, docs);
     this.fingerprint = fingerprint;
     MZingaLogger.Instance?.debug(
-      `[WEBHOOKS] Loaded ${docs.length} admin-webhooks document(s), registry revision ${this.registry.GetRevision()}`,
+      `[WEBHOOKS] Loaded ${docs.length} ${this.collection} document(s), registry revision ${this.registry.GetRevision()}`,
     );
   }
 
@@ -230,6 +237,17 @@ const rawInterval =
     : undefined;
 const parsedInterval = rawInterval ? Number(rawInterval) : NaN;
 export const webHooksSync = new WebHooksSync(webHookRegistry, {
+  intervalMs:
+    Number.isFinite(parsedInterval) && parsedInterval >= 0
+      ? parsedInterval
+      : DEFAULT_INTERVAL_MS,
+});
+
+/** Keeps the registry in line with event-subscriptions (ES1). */
+export const eventSubscriptionsSync = new WebHooksSync(webHookRegistry, {
+  collection: "event-subscriptions",
+  apply: (registry, docs) =>
+    registry.SetSubscriptionDocuments(docs as EventSubscriptionDoc[]),
   intervalMs:
     Number.isFinite(parsedInterval) && parsedInterval >= 0
       ? parsedInterval

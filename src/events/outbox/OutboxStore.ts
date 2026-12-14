@@ -18,8 +18,9 @@ export type OutboxDestination = {
   index: number;
   target: { type: "rabbitmq" } | { type: "http"; url: string };
   envelopeVersion: 1 | 2;
-  source: "env" | "db";
+  source: "env" | "db" | "subscription";
   subscriptionId?: string;
+  subscriptionKey?: string;
   status: DestinationStatus;
   attempts: number;
   nextAttemptAt: Date;

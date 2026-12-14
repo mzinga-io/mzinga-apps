@@ -180,6 +180,15 @@ const WebHooks: CollectionConfig = {
           },
         },
         {
+          name: "disabled",
+          type: "checkbox",
+          defaultValue: false,
+          admin: {
+            description:
+              "Set by `npm run webhooks:migrate` once this subscription lives in Event subscriptions.",
+          },
+        },
+        {
           name: "fieldReference",
           type: "text",
           hooks: {
