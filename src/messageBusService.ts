@@ -43,6 +43,42 @@ const EventsBinding = {
   destination: BusConfiguration.MZingaEventsDurable.exchange,
   routingKey: "#",
 };
+type Envelope = Parameters<Publisher["send"]>[0];
+
+/** The v1 message: frozen in 1.x (decision EV1). */
+const V1Message = (event: Event): [Envelope, unknown] => [
+  {
+    exchange: BusConfiguration.MZingaEvents.exchange,
+    routingKey: event.type,
+    durable: true,
+  },
+  event,
+];
+
+/**
+ * The v2 message (structured CloudEvent). A Buffer body keeps the CloudEvents
+ * content type: rabbitmq-client overrides it with application/json for
+ * object bodies.
+ */
+const V2Message = (envelope: EventEnvelope): [Envelope, unknown] => [
+  {
+    exchange: BusConfiguration.MZingaEventsV2.exchange,
+    routingKey: envelope.type,
+    durable: true,
+    contentType: CLOUDEVENTS_CONTENT_TYPE,
+    messageId: envelope.id,
+    correlationId: envelope.correlationid,
+    type: envelope.type,
+    timestamp: Math.floor(Date.parse(envelope.time) / 1000),
+    headers: {
+      "mzinga-tenant": envelope.tenant,
+      "mzinga-origin": envelope.origin,
+      "mzinga-hops": envelope.hops,
+    },
+  },
+  Buffer.from(JSON.stringify(envelope), "utf8"),
+];
+
 class MessageBusService {
   private connection: Connection | null = null;
   private publisher: Publisher = null;
@@ -51,6 +87,11 @@ class MessageBusService {
    * missing permission on it must never stop the v1 path.
    */
   private v2Exchange: Promise<unknown> | null = null;
+  /**
+   * Publisher in confirm mode, used only by the outbox relay. Created on first
+   * use, so the v1 publisher and its channel stay exactly as they are.
+   */
+  private confirmPublisher: Publisher | null = null;
 
   /** True only when the connection is established and the publisher exists. */
   isConnected(): boolean {
@@ -111,14 +152,7 @@ class MessageBusService {
 
     try {
       const routingKey = event.type;
-      await this.publisher.send(
-        {
-          exchange: BusConfiguration.MZingaEvents.exchange,
-          routingKey,
-          durable: true,
-        },
-        event,
-      );
+      await this.publisher.send(...V1Message(event));
 
       MZingaLogger.Instance?.debug(
         `Successfully published event to RabbitMQ: ${routingKey}`,
@@ -148,26 +182,7 @@ class MessageBusService {
     }
     try {
       await this.ensureV2Exchange();
-      // A Buffer body keeps the CloudEvents content type: rabbitmq-client
-      // overrides it with application/json for object bodies.
-      await this.publisher.send(
-        {
-          exchange: BusConfiguration.MZingaEventsV2.exchange,
-          routingKey: envelope.type,
-          durable: true,
-          contentType: CLOUDEVENTS_CONTENT_TYPE,
-          messageId: envelope.id,
-          correlationId: envelope.correlationid,
-          type: envelope.type,
-          timestamp: Math.floor(Date.parse(envelope.time) / 1000),
-          headers: {
-            "mzinga-tenant": envelope.tenant,
-            "mzinga-origin": envelope.origin,
-            "mzinga-hops": envelope.hops,
-          },
-        },
-        Buffer.from(JSON.stringify(envelope), "utf8"),
-      );
+      await this.publisher.send(...V2Message(envelope));
       MZingaLogger.Instance?.debug(
         `Successfully published v2 event to RabbitMQ: ${envelope.type} ${envelope.id}`,
       );
@@ -177,9 +192,41 @@ class MessageBusService {
     }
   }
 
+  private ConfirmPublisher(): Publisher {
+    if (!this.connection || !this.publisher) {
+      throw new Error("Not connected to RabbitMQ");
+    }
+    if (!this.confirmPublisher) {
+      this.confirmPublisher = this.connection.createPublisher({
+        confirm: true,
+        maxAttempts: 1,
+      });
+    }
+    return this.confirmPublisher;
+  }
+
+  /**
+   * v1 event with publisher confirms, for the outbox relay (opt-in
+   * HOOKS_V1_VIA_OUTBOX). The message is identical to publishEvent's.
+   */
+  async publishEventConfirmed(event: Event): Promise<void> {
+    await this.ConfirmPublisher().send(...V1Message(event));
+  }
+
+  /** v2 envelope with publisher confirms, for the outbox relay. */
+  async publishEnvelopeConfirmed(envelope: EventEnvelope): Promise<void> {
+    const publisher = this.ConfirmPublisher();
+    await this.ensureV2Exchange();
+    await publisher.send(...V2Message(envelope));
+  }
+
   async close(): Promise<void> {
     this.v2Exchange = null;
     try {
+      if (this.confirmPublisher) {
+        await this.confirmPublisher.close();
+        this.confirmPublisher = null;
+      }
       if (this.publisher) {
         await this.publisher.close();
         this.publisher = null;

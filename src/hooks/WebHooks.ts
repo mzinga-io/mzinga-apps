@@ -7,6 +7,12 @@ import {
   EventSubject,
 } from "../events/envelope";
 import type { EventEnvelope } from "../events/envelope";
+import { Outbox } from "../events/outbox/OutboxStore";
+import type {
+  OutboxDestination,
+  OutboxSession,
+} from "../events/outbox/OutboxStore";
+import { Ulid } from "../events/ulid";
 import { messageBusService } from "../messageBusService";
 import { MZingaLogger } from "../utils/MZingaLogger";
 
@@ -63,6 +69,38 @@ export const ParseEnvelopeVersion = (value: unknown): EnvelopeVersion =>
   String(value ?? "").trim() === "2" ? 2 : 1;
 
 export const DEFAULT_MAX_HOPS = 5;
+
+/** True for "true", "1", "yes" or "on" (any case). */
+const IsTrue = (value: unknown): boolean =>
+  ["true", "1", "yes", "on"].includes(
+    String(value ?? "")
+      .trim()
+      .toLowerCase(),
+  );
+
+/**
+ * The MongoDB session of the hook's transaction, if it is still open. An
+ * outbox record written with it commits or rolls back with the change.
+ */
+const TransactionSession = async (
+  req: unknown,
+): Promise<OutboxSession | undefined> => {
+  const request = req as
+    | {
+        transactionID?: unknown;
+        payload?: { db?: { sessions?: Record<string, OutboxSession> } };
+      }
+    | undefined;
+  let id = request?.transactionID;
+  if (id instanceof Promise) {
+    id = await id.catch(() => undefined);
+  }
+  if (!id || (typeof id !== "string" && typeof id !== "number")) {
+    return undefined;
+  }
+  const session = request?.payload?.db?.sessions?.[String(id)];
+  return session?.inTransaction?.() ? session : undefined;
+};
 
 export type WebHookDocument = {
   id?: string;
@@ -371,11 +409,30 @@ export class WebHooks {
       const envelope = v2.length
         ? this.BuildV2Envelope(collectionSlug, key, eventData, args)
         : undefined;
+      if (!Outbox.store || this.env.IS_BUILD_PROCESS) {
+        // No outbox (build process, tests): direct delivery for both.
+        await Promise.all([
+          ...v1.map((subscription) => this.Deliver(subscription, eventData)),
+          ...(envelope
+            ? v2.map((subscription) => this.DeliverV2(subscription, envelope))
+            : []),
+        ]);
+        return undefined;
+      }
+      // v2 always goes through the outbox; v1 only when opted in (EV1).
+      const v1ViaOutbox = IsTrue(this.env.HOOKS_V1_VIA_OUTBOX);
       await Promise.all([
-        ...v1.map((subscription) => this.Deliver(subscription, eventData)),
-        ...(envelope
-          ? v2.map((subscription) => this.DeliverV2(subscription, envelope))
-          : []),
+        ...(v1ViaOutbox
+          ? []
+          : v1.map((subscription) => this.Deliver(subscription, eventData))),
+        this.WriteOutbox({
+          collectionSlug,
+          key,
+          eventData,
+          envelope,
+          subscriptions: [...(v1ViaOutbox ? v1 : []), ...(envelope ? v2 : [])],
+          req: args.req,
+        }),
       ]);
       // Webhooks never change the document or the hook result.
       return undefined;
@@ -410,6 +467,78 @@ export class WebHooks {
       tenant: this.env.TENANT as string | undefined,
       environment: this.env.ENV as string | undefined,
     });
+  }
+
+  /**
+   * Writes one outbox record for the event, in the hook's transaction when
+   * there is one. The relay delivers it after the commit. Inside a
+   * transaction a failed insert fails the change (an event is recorded if and
+   * only if its change commits); outside one it is logged.
+   */
+  private async WriteOutbox(options: {
+    collectionSlug: string;
+    key: string;
+    eventData: V1EventData;
+    envelope?: EventEnvelope;
+    subscriptions: WebHookSubscription[];
+    req?: unknown;
+  }): Promise<void> {
+    const { collectionSlug, key, eventData, envelope, req } = options;
+    const subscriptions = options.subscriptions.filter((subscription) => {
+      if (subscription.target.type === "rabbitmq" && !this.env.RABBITMQ_URL) {
+        MZingaLogger.Instance?.debug(
+          `[RABBITMQHOOK] ${key}: RABBITMQ_URL not set. Skipping publishing event.`,
+        );
+        return false;
+      }
+      return true;
+    });
+    if (!subscriptions.length) {
+      return;
+    }
+    const store = Outbox.store;
+    const session = await TransactionSession(req);
+    const createdAt = new Date();
+    const destinations: OutboxDestination[] = subscriptions.map(
+      (subscription, index) => ({
+        index,
+        target:
+          subscription.target.type === "http"
+            ? { type: "http", url: subscription.target.url }
+            : { type: "rabbitmq" },
+        envelopeVersion: subscription.envelopeVersion,
+        source: subscription.source,
+        ...(subscription.subscriptionId
+          ? { subscriptionId: subscription.subscriptionId }
+          : {}),
+        status: "pending",
+        attempts: 0,
+        nextAttemptAt: createdAt,
+      }),
+    );
+    const hasV1 = destinations.some((d) => d.envelopeVersion !== 2);
+    try {
+      await store.Insert(
+        {
+          eventId: envelope?.id ?? Ulid(createdAt.getTime()),
+          type: key,
+          subject: envelope?.subject ?? EventSubject(collectionSlug, eventData),
+          ...(envelope ? { v2Body: JSON.stringify(envelope) } : {}),
+          ...(hasV1 ? { v1Body: JSON.stringify(eventData) } : {}),
+          destinations,
+        },
+        session,
+      );
+    } catch (error) {
+      MZingaLogger.Instance?.error(
+        `[OUTBOX] ${key}: could not record the event${
+          session ? "; the change is rolled back" : ""
+        }: ${error}`,
+      );
+      if (session) {
+        throw error;
+      }
+    }
   }
 
   private MaxHops(): number {

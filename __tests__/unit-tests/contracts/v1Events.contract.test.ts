@@ -10,6 +10,7 @@
  * expected values: move the change to the v2 path, or keep it for Mzinga 2.0.
  */
 import {
+  afterEach,
   beforeAll,
   beforeEach,
   describe,
@@ -24,6 +25,12 @@ import {
   WebHookRegistry,
   WebHooks,
 } from "../../../src/hooks/WebHooks";
+import { CreateDeliver } from "../../../src/events/outbox/StartOutbox";
+import { Outbox, OutboxStore } from "../../../src/events/outbox/OutboxStore";
+import type {
+  OutboxCollection,
+  OutboxRecord,
+} from "../../../src/events/outbox/OutboxStore";
 import { messageBusService } from "../../../src/messageBusService";
 
 jest.mock("rabbitmq-client", () => ({
@@ -32,7 +39,12 @@ jest.mock("rabbitmq-client", () => ({
 
 jest.mock("../../../src/utils/MZingaLogger", () => ({
   MZingaLogger: {
-    Instance: { error: jest.fn(), debug: jest.fn(), info: jest.fn() },
+    Instance: {
+      error: jest.fn(),
+      debug: jest.fn(),
+      info: jest.fn(),
+      warn: jest.fn(),
+    },
   },
 }));
 
@@ -248,4 +260,87 @@ describe("contract: v1 events (EV1)", () => {
       });
     },
   );
+
+  describe("with the outbox active", () => {
+    let records: OutboxRecord[] = [];
+
+    beforeEach(() => {
+      records = [];
+      Outbox.store = new OutboxStore(
+        () =>
+          ({
+            insertOne: async (doc: OutboxRecord) => {
+              records.push(doc);
+            },
+          }) as unknown as OutboxCollection,
+      );
+    });
+
+    afterEach(() => {
+      Outbox.store = null;
+    });
+
+    it("v1 stays on the direct path, unchanged, and is not recorded", async () => {
+      const hooks = new WebHooks(
+        {
+          ...RABBITMQ_ENV,
+          HOOKSURL_STORIES_AFTERCHANGE:
+            "rabbitmq,https://receiver.example/hook",
+        },
+        new WebHookRegistry(),
+      ).AttachToCollection(collection()).hooks;
+      await dispatcherOf(hooks.afterChange)(afterChangeArgs);
+      const { envelope, body } = lastSend();
+      expect(envelope).toStrictEqual({
+        exchange: "mzinga_events",
+        routingKey: "HOOKSURL_STORIES_AFTERCHANGE",
+        durable: true,
+      });
+      expect(JSON.stringify(body)).toBe(V1_RABBITMQ_BODY);
+      expect(fetchMock.mock.calls[0][1]).toStrictEqual({
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: V1_HTTP_BODY,
+      });
+      expect(records).toHaveLength(0);
+    });
+
+    it("v1 through the outbox (HOOKS_V1_VIA_OUTBOX) sends the same message and request", async () => {
+      const hooks = new WebHooks(
+        {
+          ...RABBITMQ_ENV,
+          HOOKS_V1_VIA_OUTBOX: "true",
+          HOOKSURL_STORIES_AFTERCHANGE:
+            "rabbitmq,https://receiver.example/hook",
+        },
+        new WebHookRegistry(),
+      ).AttachToCollection(collection()).hooks;
+      await dispatcherOf(hooks.afterChange)(afterChangeArgs);
+      expect(send).not.toHaveBeenCalled();
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(records).toHaveLength(1);
+
+      // The relay delivers what the dispatcher stored.
+      const [record] = records;
+      const deliver = CreateDeliver({}, fetchMock as unknown as typeof fetch);
+      for (const destination of record.destinations) {
+        await deliver(record, destination);
+      }
+      const { envelope, body } = lastSend();
+      expect(envelope).toStrictEqual({
+        exchange: "mzinga_events",
+        routingKey: "HOOKSURL_STORIES_AFTERCHANGE",
+        durable: true,
+      });
+      expect(JSON.stringify(body)).toBe(V1_RABBITMQ_BODY);
+      const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+      expect(url).toBe("https://receiver.example/hook");
+      // Same method, headers and body; the relay only adds a timeout signal.
+      expect(init.method).toBe("POST");
+      expect(init.headers).toStrictEqual({
+        "Content-Type": "application/json",
+      });
+      expect(init.body).toBe(V1_HTTP_BODY);
+    });
+  });
 });

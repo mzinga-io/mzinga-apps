@@ -15,6 +15,8 @@ import net from "net";
 import path from "path";
 import vm from "vm";
 import { GetCustomCollections } from "./customizations/CustomCollections";
+import type { OutboxRelay } from "./events/outbox/OutboxRelay";
+import { StartOutbox } from "./events/outbox/StartOutbox";
 import { CustomEntities } from "./customizations/CustomEntities";
 import { webHooksSync } from "./hooks/WebHooksSync";
 import { messageBusService } from "./messageBusService";
@@ -84,6 +86,7 @@ app.use("/debug/hooks/:collection/:hook", debugHooks);
 app.get("/configs/custom-collections", async (_, res) => {
   res.json(await GetCustomCollections(customEntities));
 });
+let outboxRelay: OutboxRelay | null = null;
 const start = async () => {
   if (process.env.RABBITMQ_URL) {
     // Try connecting to RabbitMQ if env is set
@@ -140,6 +143,12 @@ const start = async () => {
         MZingaLogger.Instance?.error(
           `[WEBHOOKS] Could not load webhook subscriptions: ${error}`,
         );
+      }
+      // Guaranteed delivery for v2 events (and v1 with HOOKS_V1_VIA_OUTBOX).
+      try {
+        outboxRelay = await StartOutbox(payload, process.env);
+      } catch (error) {
+        MZingaLogger.Instance?.error(`[OUTBOX] Could not start: ${error}`);
       }
     },
   });
@@ -242,6 +251,7 @@ start().catch(ProcessUtils.ExitOnStartupFailure(MZingaLogger.Instance));
 process.on("SIGINT", async function () {
   AccessRulesRegistry.Stop();
   await webHooksSync.Stop();
+  await outboxRelay?.Stop();
   await messageBusService.close();
   process.exit();
 });

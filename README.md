@@ -470,6 +470,32 @@ v2 sends a [CloudEvents 1.0](https://cloudevents.io/) event in structured mode, 
 - **`hops` and loops:** a consumer that writes back to Mzinga because of an event sends `X-Mzinga-Hops: <hops + 1>` (and `X-Correlation-Id: <correlationid>`). When a write arrives with `hops` at or above `HOOKS_MAX_HOPS` (default `5`), its v2 events are skipped and a warning is logged. v1 events are always sent.
 - **`correlationid`** comes from `X-Correlation-Id`, otherwise from the OpenTelemetry trace, otherwise it is the event `id`.
 
+### Guaranteed delivery (outbox)
+
+v2 events are delivered at least once through a transactional outbox:
+
+1. The hook writes one record per event to the MongoDB collection `mzinga_outbox`, **in the same transaction as the change**. If the change rolls back, the event is gone too; an event is never sent for a change that didn't happen. Inside a transaction, a failed outbox write fails the change.
+2. A relay sends each destination after the commit and retries failures with exponential backoff. RabbitMQ deliveries use publisher confirms. Once the maximum attempts are used up, the destination is marked `dead` and kept for inspection. Delivered records are removed after `OUTBOX_RETENTION_DAYS`.
+3. A destination may receive an event more than once (after a crash or a timeout): drop duplicates by the event `id`.
+
+Transactions need a MongoDB replica set (as in production). On a standalone MongoDB, a warning is logged at startup and records are written without a transaction.
+
+v1 deliveries stay on the direct path in 1.x: sent from the hook, once, with no retry, exactly as before. `HOOKS_V1_VIA_OUTBOX=true` moves them to the outbox too (same message and request, now retried, so a consumer may see a duplicate). This becomes the default in Mzinga 2.0.
+
+The relay runs in every API and backoffice process; several relays share the work safely through leases. Settings:
+
+| Variable                                       | Default           | Meaning                                                                             |
+| ---------------------------------------------- | ----------------- | ----------------------------------------------------------------------------------- |
+| `OUTBOX_RELAY_ENABLED`                         | `true`            | Run the relay in this process. Set `false` on pods that should only write.          |
+| `OUTBOX_RELAY_CONCURRENCY`                     | `4`               | Records sent in parallel by one relay (max `32`).                                   |
+| `OUTBOX_MAX_ATTEMPTS`                          | `12`              | Attempts per destination before it is marked `dead`.                                |
+| `OUTBOX_RETRY_BASE_MS` / `OUTBOX_RETRY_MAX_MS` | `1000` / `300000` | First retry delay, doubled at each attempt up to the maximum (±20 % jitter).        |
+| `OUTBOX_HTTP_TIMEOUT_MS`                       | `10000`           | Timeout of one HTTP delivery.                                                       |
+| `OUTBOX_LEASE_MS`                              | `60000`           | How long a relay holds a record; a crashed relay's records are taken over after it. |
+| `OUTBOX_POLL_MS`                               | `1000`            | Poll interval; a change stream wakes the relay earlier on a replica set.            |
+| `OUTBOX_RETENTION_DAYS`                        | `7`               | How long delivered records are kept.                                                |
+| `HOOKS_V1_VIA_OUTBOX`                          | `false`           | Also send v1 deliveries through the outbox (opt-in in 1.x).                         |
+
 ### Supported Hook Types
 
 - `BEFOREVALIDATE`, `BEFORECHANGE`, `AFTERCHANGE`, `AFTERREAD` (field-level)
