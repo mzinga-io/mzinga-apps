@@ -97,14 +97,30 @@ jobs:
           docker build --network host -f backoffice.Dockerfile -t $ACR_NAME.azurecr.io/${{ needs.set-version.outputs.bo_image }}:${{ needs.set-version.outputs.version }} .
           docker push $ACR_NAME.azurecr.io/${{ needs.set-version.outputs.bo_image }}:${{ needs.set-version.outputs.version }}
 
-  deploy:
-    name: Deploy to AKS
+  e2e:
+    # Deploy, test and decide share one job so they can hold the e2e
+    # environment together: it is a single namespace, and a run deploying
+    # there while another is testing makes both fail. Runs wait their turn
+    # (`queue: max` keeps up to 100 waiting, in order, instead of cancelling
+    # all but one).
+    name: E2E (deploy, test, decide)
     needs: [build-api, build-backoffice, set-version]
     runs-on: [self-hosted]
+    concurrency:
+      group: ${{ github.workflow }}-e2e-environment
+      queue: max
+    env:
+      VERSION: ${{ needs.set-version.outputs.version }}
+      # Repositories this run pushed to (`/unstable` for pull requests)
+      API_IMAGE: ${{ needs.set-version.outputs.api_image }}
+      BO_IMAGE: ${{ needs.set-version.outputs.bo_image }}
+      # Releases, the rollback target
+      API_RELEASE_IMAGE: mzinga/payload/gh/api
+      BO_RELEASE_IMAGE: mzinga/payload/gh/backoffice
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-aks
-          
+
       - name: Azure Login
         uses: azure/login@v3
         with:
@@ -119,31 +135,23 @@ jobs:
           kubectl config use-context aks-newesis-corporate-we-admin
 
       - name: Deploy API and Backoffice
+        id: deploy
         run: |
-          kubectl set image deployment/mzinga-api api=$ACR_NAME.azurecr.io/${{ needs.set-version.outputs.api_image }}:${{ needs.set-version.outputs.version }} -n $TEST_NAMESPACE --request-timeout "3m"
+          kubectl set image deployment/mzinga-api api=$ACR_NAME.azurecr.io/$API_IMAGE:$VERSION -n $TEST_NAMESPACE --request-timeout "3m"
           kubectl rollout status deployment/mzinga-api -n $TEST_NAMESPACE
 
-          kubectl set image deployment/mzinga-bo backoffice=$ACR_NAME.azurecr.io/${{ needs.set-version.outputs.bo_image }}:${{ needs.set-version.outputs.version }} -n $TEST_NAMESPACE --request-timeout "3m"
+          kubectl set image deployment/mzinga-bo backoffice=$ACR_NAME.azurecr.io/$BO_IMAGE:$VERSION -n $TEST_NAMESPACE --request-timeout "3m"
           kubectl rollout status deployment/mzinga-bo -n $TEST_NAMESPACE
 
       - name: Check the tests will run against this build
+        id: check
         run: |
           # Argo CD self-heal on the e2e application restores the release image within
           # seconds of `kubectl set image`: give it time to show, then check.
           sleep 30
-          .github/scripts/e2e-check-image.sh mzinga-api api $ACR_NAME.azurecr.io/${{ needs.set-version.outputs.api_image }}:${{ needs.set-version.outputs.version }}
-          .github/scripts/e2e-check-image.sh mzinga-bo backoffice $ACR_NAME.azurecr.io/${{ needs.set-version.outputs.bo_image }}:${{ needs.set-version.outputs.version }}
+          .github/scripts/e2e-check-image.sh mzinga-api api $ACR_NAME.azurecr.io/$API_IMAGE:$VERSION
+          .github/scripts/e2e-check-image.sh mzinga-bo backoffice $ACR_NAME.azurecr.io/$BO_IMAGE:$VERSION
 
-  run-tests:
-    name: Run Tests
-    needs: [set-version, deploy]
-    runs-on: [self-hosted]
-    env:
-      API_KEY: ${{ secrets.USER_API_KEY }}
-      PAYLOAD_PUBLIC_SERVER_URL: https://admin-mzinga-e2e.mzinga.io
-      RABBITMQ_URL: ${{ secrets.RABBITMQ_URL }}
-    steps:
-      - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
           node-version: '26'
@@ -152,52 +160,33 @@ jobs:
         run: npm install
 
       - name: Run coverage
+        id: tests
+        env:
+          API_KEY: ${{ secrets.USER_API_KEY }}
+          PAYLOAD_PUBLIC_SERVER_URL: https://admin-mzinga-e2e.mzinga.io
+          RABBITMQ_URL: ${{ secrets.RABBITMQ_URL }}
         run: npm run coverage
 
       - name: Upload test results
+        if: ${{ !cancelled() && steps.tests.outcome != 'skipped' }}
         uses: actions/upload-artifact@v7
         with:
           name: junit-results
           path: junit.xml
 
       - name: Upload code coverage
+        if: ${{ !cancelled() && steps.tests.outcome != 'skipped' }}
         uses: actions/upload-artifact@v7
         with:
           name: code-coverage
           path: coverage/cobertura-coverage.xml
 
-  cleanup-and-decide:
-    name: Cleanup and Decide
-    needs: [run-tests, set-version, deploy]
-    runs-on: [self-hosted]
-    if: always()
-    env:
-      VERSION: ${{ needs.set-version.outputs.version }}
-      DEPLOY_RESULT: ${{ needs.deploy.result }}
-      TESTS_RESULT: ${{ needs.run-tests.result }}
-      # Repositories this run pushed to (`/unstable` for pull requests)
-      API_IMAGE: ${{ needs.set-version.outputs.api_image }}
-      BO_IMAGE: ${{ needs.set-version.outputs.bo_image }}
-      # Releases, the rollback target
-      API_RELEASE_IMAGE: mzinga/payload/gh/api
-      BO_RELEASE_IMAGE: mzinga/payload/gh/backoffice
-    steps:
-      - uses: actions/checkout@v7
-      - uses: ./.github/actions/setup-aks
-      - name: Azure Login
-        uses: azure/login@v3
-        with:
-          client-id: ${{ secrets.AZURE_CLIENT_ID }}
-          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
-          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
-
-      - name: Set Kubernetes context
-        run: |
-          az aks get-credentials --resource-group rg-aks-newesis-corporate-we --name aks-newesis-corporate-we --overwrite-existing --admin
-          kubelogin convert-kubeconfig -l azurecli
-          kubectl config use-context aks-newesis-corporate-we-admin
-
       - name: Decide and potentially rollback
+        # Also after a failure or a cancellation: puts the release back.
+        if: ${{ always() }}
+        env:
+          DEPLOY_RESULT: ${{ (steps.deploy.outcome == 'success' && steps.check.outcome == 'success') && 'success' || (steps.deploy.outcome == 'skipped' && 'skipped' || 'failure') }}
+          TESTS_RESULT: ${{ steps.tests.outcome }}
         run: |
           if [[ "$DEPLOY_RESULT" == "success" && "$TESTS_RESULT" == "success" ]]; then
             # Nothing may have replaced this build while the tests ran.
@@ -260,9 +249,9 @@ jobs:
 
   tag:
     name: Push Git Tag
-    needs: [cleanup-and-decide, set-version]
+    needs: [e2e, set-version]
     runs-on: [self-hosted]
-    if: ${{ needs.cleanup-and-decide.result == 'success' && github.event_name != 'pull_request' }}
+    if: ${{ needs.e2e.result == 'success' && github.event_name != 'pull_request' }}
     permissions:
       contents: write
     steps:
