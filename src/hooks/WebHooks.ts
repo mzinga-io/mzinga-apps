@@ -1,5 +1,12 @@
 import type { FieldBase } from "mzinga/dist/fields/config/types";
 import type { CollectionConfig, Field } from "mzinga/types";
+import { ResolveEventContext } from "../events/EventContext";
+import {
+  BuildEnvelope,
+  CLOUDEVENTS_CONTENT_TYPE,
+  EventSubject,
+} from "../events/envelope";
+import type { EventEnvelope } from "../events/envelope";
 import { messageBusService } from "../messageBusService";
 import { MZingaLogger } from "../utils/MZingaLogger";
 
@@ -35,14 +42,27 @@ export const DISPATCHER_MARKER = Symbol.for("mzinga.webhooks.dispatcher");
 export type WebHookTarget =
   { type: "http"; url: string } | { type: "rabbitmq" };
 
+/**
+ * 1: the current payload, on `mzinga_events` (frozen in 1.x, decision EV1).
+ * 2: the CloudEvents envelope, on `mzinga_events_v2`; opt-in in 1.x.
+ */
+export type EnvelopeVersion = 1 | 2;
+
 export type WebHookSubscription = {
   /** Routing key, e.g. HOOKSURL_STORIES_AFTERCHANGE */
   key: string;
   target: WebHookTarget;
   source: "env" | "db";
+  envelopeVersion: EnvelopeVersion;
   /** Id of the admin-webhooks document, when source is "db" */
   subscriptionId?: string;
 };
+
+/** Anything but 2 is v1: v1 stays the default for every subscription in 1.x. */
+export const ParseEnvelopeVersion = (value: unknown): EnvelopeVersion =>
+  String(value ?? "").trim() === "2" ? 2 : 1;
+
+export const DEFAULT_MAX_HOPS = 5;
 
 export type WebHookDocument = {
   id?: string;
@@ -52,6 +72,7 @@ export type WebHookDocument = {
     type?: string;
     url?: string;
     fieldReference?: string;
+    envelopeVersion?: string | number;
   }[];
 };
 
@@ -75,8 +96,22 @@ const ParseTarget = (value: string): WebHookTarget | undefined => {
   return { type: "http", url: trimmed };
 };
 
+/** Scheme, host and path only: no credentials or query string. */
+const SafeUrl = (url: string): string => {
+  try {
+    const { protocol, host, pathname } = new URL(url);
+    return `${protocol}//${host}${pathname}`;
+  } catch {
+    return "<invalid url>";
+  }
+};
+
 const TargetIdentity = (target: WebHookTarget): string =>
   target.type === "http" ? `http:${target.url}` : target.type;
+
+/** A v1 and a v2 subscription to the same target are different deliveries. */
+const SubscriptionIdentity = (subscription: WebHookSubscription): string =>
+  `v${subscription.envelopeVersion}:${TargetIdentity(subscription.target)}`;
 
 /**
  * In-memory list of the active subscriptions, from env variables
@@ -89,9 +124,13 @@ export class WebHookRegistry {
   private dbSubscriptions = new Map<string, WebHookSubscription[]>();
   private revision = 0;
 
-  /** Replaces the env subscriptions with the HOOKSURL_* entries of env. */
+  /**
+   * Replaces the env subscriptions with the HOOKSURL_* entries of env.
+   * `HOOKS_ENVELOPE_VERSION=2` moves all of them to envelope v2 (opt-in).
+   */
   LoadFromEnv(env: Record<string, unknown> = {}): void {
     const subscriptions = new Map<string, WebHookSubscription[]>();
+    const envelopeVersion = ParseEnvelopeVersion(env.HOOKS_ENVELOPE_VERSION);
     for (const [rawKey, value] of Object.entries(env)) {
       if (!rawKey.toUpperCase().startsWith(HOOK_KEY_PREFIX) || !value) {
         continue;
@@ -100,7 +139,12 @@ export class WebHookRegistry {
       for (const entry of String(value).split(",")) {
         const target = ParseTarget(entry);
         if (target) {
-          this.Add(subscriptions, { key, target, source: "env" });
+          this.Add(subscriptions, {
+            key,
+            target,
+            source: "env",
+            envelopeVersion,
+          });
         }
       }
     }
@@ -133,6 +177,7 @@ export class WebHookRegistry {
           ),
           target,
           source: "db",
+          envelopeVersion: ParseEnvelopeVersion(hook.envelopeVersion),
           subscriptionId: doc.id,
         });
       }
@@ -150,7 +195,7 @@ export class WebHookRegistry {
       ...(this.envSubscriptions.get(normalizedKey) || []),
       ...(this.dbSubscriptions.get(normalizedKey) || []),
     ]) {
-      const identity = TargetIdentity(subscription.target);
+      const identity = SubscriptionIdentity(subscription);
       if (seen.has(identity)) {
         continue;
       }
@@ -180,7 +225,7 @@ export class WebHookRegistry {
     const list = map.get(subscription.key) || [];
     if (
       !list.some(
-        (s) => TargetIdentity(s.target) === TargetIdentity(subscription.target),
+        (s) => SubscriptionIdentity(s) === SubscriptionIdentity(subscription),
       )
     ) {
       list.push(subscription);
@@ -195,6 +240,19 @@ export const webHookRegistry = new WebHookRegistry();
 type Marked = { [DISPATCHER_MARKER]?: string };
 type Dispatcher = ((args?: HookArgs) => Promise<undefined>) & Marked;
 type HookArgs = {
+  data?: unknown;
+  doc?: unknown;
+  originalDoc?: unknown;
+  findMany?: boolean;
+  previousDoc?: unknown;
+  operation?: string;
+  /** Used only for envelope v2 (origin, hops, correlation); never sent in v1. */
+  req?: Parameters<typeof ResolveEventContext>[0]["req"];
+  context?: unknown;
+};
+
+type V1EventData = {
+  hook: { envKey: string; key: string; type: string };
   data?: unknown;
   doc?: unknown;
   originalDoc?: unknown;
@@ -294,7 +352,8 @@ export class WebHooks {
       if (!subscriptions.length) {
         return undefined;
       }
-      const eventData = {
+      // The v1 payload: frozen in 1.x (decision EV1).
+      const eventData: V1EventData = {
         hook: { envKey: key, key: eventKey, type: hookType },
         data: args.data,
         doc: args.doc,
@@ -303,15 +362,110 @@ export class WebHooks {
         previousDoc: args.previousDoc,
         operation: args.operation,
       };
-      await Promise.all(
-        subscriptions.map((subscription) =>
-          this.Deliver(subscription, eventData),
-        ),
-      );
+      const v1 = subscriptions.filter((s) => s.envelopeVersion !== 2);
+      const v2 = subscriptions.filter((s) => s.envelopeVersion === 2);
+      const envelope = v2.length
+        ? this.BuildV2Envelope(collectionSlug, key, eventData, args)
+        : undefined;
+      await Promise.all([
+        ...v1.map((subscription) => this.Deliver(subscription, eventData)),
+        ...(envelope
+          ? v2.map((subscription) => this.DeliverV2(subscription, envelope))
+          : []),
+      ]);
       // Webhooks never change the document or the hook result.
       return undefined;
     };
     return Object.assign(dispatch, { [DISPATCHER_MARKER]: key });
+  }
+
+  /**
+   * The v2 envelope of one event, shared by all its v2 deliveries (one id).
+   * Returns undefined when the hop limit is reached: v2 deliveries are then
+   * skipped, v1 deliveries are not (decision EV1).
+   */
+  private BuildV2Envelope(
+    collectionSlug: string,
+    key: string,
+    eventData: V1EventData,
+    args: HookArgs,
+  ): EventEnvelope | undefined {
+    const context = ResolveEventContext(args);
+    const maxHops = this.MaxHops();
+    if (context.hops >= maxHops) {
+      MZingaLogger.Instance?.warn(
+        `[WEBHOOKS] ${key}: hop limit reached (hops ${context.hops}, max ${maxHops}, origin ${context.origin}). v2 deliveries skipped.`,
+      );
+      return undefined;
+    }
+    return BuildEnvelope({
+      type: key,
+      data: eventData,
+      subject: EventSubject(collectionSlug, eventData),
+      context,
+      tenant: this.env.TENANT as string | undefined,
+      environment: this.env.ENV as string | undefined,
+    });
+  }
+
+  private MaxHops(): number {
+    const value = Number(this.env.HOOKS_MAX_HOPS);
+    return Number.isInteger(value) && value > 0 ? value : DEFAULT_MAX_HOPS;
+  }
+
+  private async DeliverV2(
+    subscription: WebHookSubscription,
+    envelope: EventEnvelope,
+  ): Promise<void> {
+    const key = envelope.type;
+    if (subscription.target.type === "rabbitmq") {
+      if (!this.env.RABBITMQ_URL || this.env.IS_BUILD_PROCESS) {
+        MZingaLogger.Instance?.debug(
+          `[RABBITMQHOOK] ${key}: RABBITMQ_URL not set. Skipping publishing v2 event.`,
+        );
+        return;
+      }
+      if (!messageBusService.isConnected()) {
+        MZingaLogger.Instance?.info(
+          `[RABBITMQHOOK] ${key}: RabbitMQ connection is not established. Skipping publishing v2 event ${envelope.id}.`,
+        );
+        return;
+      }
+      try {
+        await messageBusService.publishEnvelope(envelope);
+      } catch (error) {
+        MZingaLogger.Instance?.error(
+          `Failed to publish v2 event ${envelope.id} to RabbitMQ:`,
+          error,
+        );
+      }
+      return;
+    }
+    const { url } = subscription.target;
+    // Logged without query string or credentials, which may hold secrets.
+    const target = SafeUrl(url);
+    // Fire and forget, as v1; reliable delivery comes with the outbox.
+    fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": CLOUDEVENTS_CONTENT_TYPE },
+      body: JSON.stringify(envelope),
+    })
+      .then((response) => {
+        if (!response.ok) {
+          MZingaLogger.Instance?.info(
+            `[URLHOOK] v2 event ${envelope.id} to ${target} (key: ${key}) failed: ${response.status}=${response.statusText}`,
+          );
+          return;
+        }
+        MZingaLogger.Instance?.debug(
+          `[URLHOOK] v2 event ${envelope.id} to ${target} (key: ${key}) delivered`,
+        );
+      })
+      .catch((e) => {
+        MZingaLogger.Instance?.info(
+          `[URLHOOK] v2 event ${envelope.id} to ${target} (key: ${key}) failed: ${e.message}`,
+        );
+      });
   }
 
   private async Deliver(
@@ -407,8 +561,10 @@ export class WebHooks {
       const result = original
         ? await original(err, response, ...rest)
         : undefined;
+      // Core calls afterError(err, response, req.context, collectionConfig).
       await dispatcher({
         data: { error: { name: err?.name, message: err?.message } },
+        context: rest[0],
       });
       return result;
     };

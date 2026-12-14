@@ -18,6 +18,7 @@ import PermissionsNavLink from "./components/views/PermissionsNavLink";
 import PermissionsView from "./components/views/PermissionsView";
 import { ConfigLoader } from "./configs/ConfigLoader";
 import { permissionsEndpoints } from "./endpoints/permissionsEndpoints";
+import { EventContextMiddleware } from "./events/EventContext";
 import { APIKeyUtils } from "./utils/APIKeyUtils";
 import { CollectionCatalog } from "./utils/CollectionCatalog";
 import { ConfigUtils } from "./utils/ConfigUtils";
@@ -193,6 +194,9 @@ const config = {
     window: 10000,
   },
   express: {
+    // Reads X-Mzinga-Origin, X-Mzinga-Hops and X-Correlation-Id into
+    // req.context; used only by envelope v2 events.
+    preMiddleware: [EventContextMiddleware],
     // Runs after authentication, before every REST and GraphQL route.
     postMiddleware: [APIKeyUtils.RequireEnabledAPIKey],
   },

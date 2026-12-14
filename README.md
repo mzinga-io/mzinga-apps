@@ -429,6 +429,47 @@ Environment variable subscriptions and UI subscriptions are combined. When both 
 - If RabbitMQ is unreachable, the event is skipped and logged, and the write still succeeds. Publishing resumes when the connection is back.
 - HTTP notifications are sent once, without retries. Guaranteed delivery is planned.
 
+### Envelope v2 (opt-in)
+
+Every subscription uses **v1**, the payload described above, unless it opts in to **v2**. In 1.x the v1 messages don't change: same exchange, routing key, body and properties, for existing and new subscriptions. Mzinga 2.0 will make v2 the default.
+
+v2 sends a [CloudEvents 1.0](https://cloudevents.io/) event in structured mode, with the v1 payload unchanged under `data`:
+
+```json
+{
+  "specversion": "1.0",
+  "id": "01JF3Q8M2X7Y5K9T4R6W0ZB1CD",
+  "source": "mzinga/<TENANT>/<ENV>",
+  "type": "HOOKSURL_STORIES_AFTERCHANGE",
+  "subject": "stories/<document id>",
+  "time": "2026-12-14T10:00:00.000Z",
+  "datacontenttype": "application/json",
+  "tenant": "<TENANT>",
+  "origin": "user:<id>",
+  "hops": 0,
+  "correlationid": "<correlation id>",
+  "schemaversion": "2",
+  "data": {
+    "hook": {
+      "envKey": "HOOKSURL_STORIES_AFTERCHANGE",
+      "key": "stories",
+      "type": "afterChange"
+    },
+    "doc": {},
+    "previousDoc": {},
+    "operation": "update"
+  }
+}
+```
+
+- **Opting in:** set **Envelope version** to v2 on a subscription in Admin > WebHooks, or set `HOOKS_ENVELOPE_VERSION=2` to move all `HOOKSURL_*` subscriptions. A v1 and a v2 subscription for the same event both deliver, so consumers can move one at a time.
+- **RabbitMQ:** v2 events go to the durable topic exchange `mzinga_events_v2` (same routing keys), never to `mzinga_events`, so v1 consumers never receive them. Properties: `contentType: application/cloudevents+json`, `messageId` (the event `id`), `correlationId`, `type`, `timestamp`, and the headers `mzinga-tenant`, `mzinga-origin` and `mzinga-hops`. The exchange is declared on the first v2 event.
+- **HTTP:** the envelope is POSTed with `Content-Type: application/cloudevents+json`.
+- **`id`** is a ULID, the same for every v2 delivery of one event: use it to drop duplicates.
+- **`origin`** says who caused the write: `user:<id>`, `apikey:<id>` (user API key), `apiclient:<name>`, `integration:<name>` (API client with the `integration` role), `anonymous`, or `system` (Local API). Only an `integration` API client can add to it, with the `X-Mzinga-Origin` header (`integration:<name>:<header>`).
+- **`hops` and loops:** a consumer that writes back to Mzinga because of an event sends `X-Mzinga-Hops: <hops + 1>` (and `X-Correlation-Id: <correlationid>`). When a write arrives with `hops` at or above `HOOKS_MAX_HOPS` (default `5`), its v2 events are skipped and a warning is logged. v1 events are always sent.
+- **`correlationid`** comes from `X-Correlation-Id`, otherwise from the OpenTelemetry trace, otherwise it is the event `id`.
+
 ### Supported Hook Types
 
 - `BEFOREVALIDATE`, `BEFORECHANGE`, `AFTERCHANGE`, `AFTERREAD` (field-level)

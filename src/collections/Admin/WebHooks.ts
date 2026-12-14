@@ -165,6 +165,21 @@ const WebHooks: CollectionConfig = {
           },
         },
         {
+          name: "envelopeVersion",
+          type: "select",
+          hasMany: false,
+          // v1 stays the default in 1.x (decision EV1); 2.0 switches to v2.
+          defaultValue: "1",
+          options: [
+            { label: "v1 (current payload)", value: "1" },
+            { label: "v2 (CloudEvents envelope)", value: "2" },
+          ],
+          admin: {
+            description:
+              "v1 keeps the current payload. v2 sends a CloudEvents envelope with the same payload under `data`; RabbitMQ v2 events go to the `mzinga_events_v2` exchange.",
+          },
+        },
+        {
           name: "fieldReference",
           type: "text",
           hooks: {
