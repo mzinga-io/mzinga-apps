@@ -640,11 +640,25 @@ export class ConfigUtils {
   }
   /** Lists every configured collection, custom entities included, as a webhook target. */
   AddWebHooksCollectionOptions(config: Config | SanitizedConfig) {
-    const webHooksCollection = config.collections?.find(
-      (c) => c.slug === Slugs.AdminWebHooks,
+    this.AddCollectionOptions(
+      config,
+      Slugs.AdminWebHooks,
+      "collectionReference",
     );
+    this.AddCollectionOptions(
+      config,
+      Slugs.EventSubscriptions,
+      "collectionSlug",
+    );
+  }
+  private AddCollectionOptions(
+    config: Config | SanitizedConfig,
+    slug: string,
+    fieldName: string,
+  ) {
+    const webHooksCollection = config.collections?.find((c) => c.slug === slug);
     const collectionReference = webHooksCollection?.fields.find(
-      (f) => (f as FieldBase).name === "collectionReference",
+      (f) => (f as FieldBase).name === fieldName,
     ) as { options?: { label: string; value: string }[] } | undefined;
     if (!collectionReference?.options) {
       return;

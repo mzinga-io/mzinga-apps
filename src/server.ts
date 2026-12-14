@@ -18,7 +18,7 @@ import { GetCustomCollections } from "./customizations/CustomCollections";
 import type { OutboxRelay } from "./events/outbox/OutboxRelay";
 import { StartOutbox } from "./events/outbox/StartOutbox";
 import { CustomEntities } from "./customizations/CustomEntities";
-import { webHooksSync } from "./hooks/WebHooksSync";
+import { eventSubscriptionsSync, webHooksSync } from "./hooks/WebHooksSync";
 import { messageBusService } from "./messageBusService";
 import { DBUtils } from "./utils/DBUtils";
 import { EnvUtils } from "./utils/EnvUtils";
@@ -139,6 +139,7 @@ const start = async () => {
       await AccessRulesRegistry.Start(payload, process.env as any);
       try {
         await webHooksSync.Start(payload);
+        await eventSubscriptionsSync.Start(payload);
       } catch (error) {
         MZingaLogger.Instance?.error(
           `[WEBHOOKS] Could not load webhook subscriptions: ${error}`,
@@ -251,6 +252,7 @@ start().catch(ProcessUtils.ExitOnStartupFailure(MZingaLogger.Instance));
 process.on("SIGINT", async function () {
   AccessRulesRegistry.Stop();
   await webHooksSync.Stop();
+  await eventSubscriptionsSync.Stop();
   await outboxRelay?.Stop();
   await messageBusService.close();
   process.exit();

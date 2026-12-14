@@ -13,6 +13,11 @@ import type {
   OutboxSession,
 } from "../events/outbox/OutboxStore";
 import { Ulid } from "../events/ulid";
+import {
+  EnvelopeVersionOf,
+  IsEnabled,
+} from "../events/subscriptions/SubscriptionModel";
+import type { EventSubscriptionDoc } from "../events/subscriptions/SubscriptionModel";
 import { messageBusService } from "../messageBusService";
 import { MZingaLogger } from "../utils/MZingaLogger";
 
@@ -58,10 +63,15 @@ export type WebHookSubscription = {
   /** Routing key, e.g. HOOKSURL_STORIES_AFTERCHANGE */
   key: string;
   target: WebHookTarget;
-  source: "env" | "db";
+  /** env: HOOKSURL_*; db: admin-webhooks; subscription: event-subscriptions (ES1). */
+  source: "env" | "db" | "subscription";
   envelopeVersion: EnvelopeVersion;
-  /** Id of the admin-webhooks document, when source is "db" */
+  /** Id of the admin-webhooks or event-subscriptions document */
   subscriptionId?: string;
+  /** event-subscriptions only */
+  subscriptionKey?: string;
+  /** event-subscriptions only: sign v2 HTTP deliveries (ES2). */
+  signing?: boolean;
 };
 
 /** Anything but 2 is v1: v1 stays the default for every subscription in 1.x. */
@@ -111,6 +121,8 @@ export type WebHookDocument = {
     url?: string;
     fieldReference?: string;
     envelopeVersion?: string | number;
+    /** Set by `npm run webhooks:migrate` once the row lives in event-subscriptions. */
+    disabled?: boolean;
   }[];
 };
 
@@ -160,6 +172,8 @@ const SubscriptionIdentity = (subscription: WebHookSubscription): string =>
 export class WebHookRegistry {
   private envSubscriptions = new Map<string, WebHookSubscription[]>();
   private dbSubscriptions = new Map<string, WebHookSubscription[]>();
+  private apiSubscriptions = new Map<string, WebHookSubscription[]>();
+  private subscriptionDocs = new Map<string, EventSubscriptionDoc>();
   private revision = 0;
 
   /**
@@ -198,7 +212,7 @@ export class WebHookRegistry {
         continue;
       }
       for (const hook of doc.webhooks || []) {
-        if (!hook?.event || !hook?.type) {
+        if (!hook?.event || !hook?.type || hook.disabled) {
           continue;
         }
         const target = ParseTarget(
@@ -224,7 +238,64 @@ export class WebHookRegistry {
     this.revision++;
   }
 
-  /** Active subscriptions for a key; env first, duplicates of the same target removed. */
+  /**
+   * Replaces the event-subscriptions documents (ES1). Disabled ones are kept
+   * for lookups (the relay cancels their pending deliveries) but never match.
+   */
+  SetSubscriptionDocuments(docs: EventSubscriptionDoc[] = []): void {
+    const subscriptions = new Map<string, WebHookSubscription[]>();
+    const byId = new Map<string, EventSubscriptionDoc>();
+    for (const doc of docs) {
+      if (!doc?.id || !doc.collectionSlug) {
+        continue;
+      }
+      byId.set(String(doc.id), doc);
+      if (!IsEnabled(doc)) {
+        continue;
+      }
+      const target: WebHookTarget | undefined =
+        doc.targetType === "rabbitmq"
+          ? { type: "rabbitmq" }
+          : doc.url
+            ? { type: "http", url: doc.url }
+            : undefined;
+      if (!target) {
+        continue;
+      }
+      for (const event of doc.events || []) {
+        const key = BuildHookKey(
+          doc.collectionSlug,
+          event,
+          doc.field || undefined,
+        );
+        const list = subscriptions.get(key) || [];
+        list.push({
+          key,
+          target,
+          source: "subscription",
+          envelopeVersion: EnvelopeVersionOf(doc.envelopeVersion),
+          subscriptionId: String(doc.id),
+          subscriptionKey: doc.key,
+          signing: Boolean(doc.signingEnabled),
+        });
+        subscriptions.set(key, list);
+      }
+    }
+    this.apiSubscriptions = subscriptions;
+    this.subscriptionDocs = byId;
+    this.revision++;
+  }
+
+  /** The event-subscriptions document with this id, enabled or not. */
+  GetSubscriptionDocument(id: string): EventSubscriptionDoc | undefined {
+    return this.subscriptionDocs.get(String(id));
+  }
+
+  /**
+   * Active subscriptions for a key. Env and admin-webhooks first, with
+   * duplicates of the same target removed; then every event-subscriptions
+   * entry, never merged with another one (each has its own delivery log).
+   */
   Get(key: string): WebHookSubscription[] {
     const normalizedKey = key.toUpperCase();
     const result: WebHookSubscription[] = [];
@@ -240,16 +311,22 @@ export class WebHookRegistry {
       seen.add(identity);
       result.push(subscription);
     }
+    result.push(...(this.apiSubscriptions.get(normalizedKey) || []));
     return result;
   }
 
   GetAll(): WebHookSubscription[] {
     const keys = new Set(
-      Array.from(this.envSubscriptions.keys()).concat(
-        Array.from(this.dbSubscriptions.keys()),
-      ),
+      Array.from(this.envSubscriptions.keys())
+        .concat(Array.from(this.dbSubscriptions.keys()))
+        .concat(Array.from(this.apiSubscriptions.keys())),
     );
     return Array.from(keys).flatMap((key) => this.Get(key));
+  }
+
+  /** Env subscriptions only (read-only view in the management API). */
+  GetEnv(): WebHookSubscription[] {
+    return Array.from(this.envSubscriptions.values()).flat();
   }
 
   GetRevision(): number {
@@ -510,6 +587,9 @@ export class WebHooks {
         source: subscription.source,
         ...(subscription.subscriptionId
           ? { subscriptionId: subscription.subscriptionId }
+          : {}),
+        ...(subscription.subscriptionKey
+          ? { subscriptionKey: subscription.subscriptionKey }
           : {}),
         status: "pending",
         attempts: 0,

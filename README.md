@@ -496,6 +496,21 @@ The relay runs in every API and backoffice process; several relays share the wor
 | `OUTBOX_RETENTION_DAYS`                        | `7`               | How long delivered records are kept.                                                |
 | `HOOKS_V1_VIA_OUTBOX`                          | `false`           | Also send v1 deliveries through the outbox (opt-in in 1.x).                         |
 
+### Event subscriptions
+
+**Admin > Event subscriptions** (collection `event-subscriptions`) holds one document per subscription, and is the way forward for backoffice webhooks:
+
+- `key`: stable, unique identifier (lower-case letters, digits, dashes), generated when empty.
+- `collectionSlug` (any collection, custom entities and plugins included), optional top-level `field` for field hooks, and one or more `events`.
+- Target `http` (with `url`) or `rabbitmq`, `envelopeVersion` (`1` by default in 1.x; `2` goes through the outbox), `enabled`.
+- `managedBy`: set for subscriptions owned by a pipeline; they can only be changed there.
+
+Each subscription delivers on its own: it is never merged with an env or Admin > WebHooks subscription to the same target.
+
+**Moving from Admin > WebHooks:** `npm run webhooks:migrate` lists what would change; `npm run webhooks:migrate -- --apply` creates the subscriptions (rows with the same target, version and field become one subscription) and disables the migrated rows, which stay in place and can be re-enabled. In the container image: `PAYLOAD_CONFIG_PATH=dist/mzinga.config.js node dist/scripts/migrateWebhooks.js`. Admin > WebHooks keeps working in 1.x and is removed in Mzinga 2.0.
+
+**HTTP target policy** (optional, per tenant): `HOOKS_ALLOWED_URL_PATTERNS` (comma-separated hosts or `*.domain` patterns) limits where event subscriptions can send; `HOOKS_REQUIRE_HTTPS=true` rejects `http://` URLs except for allowed hosts. Unset means no restriction.
+
 ### Supported Hook Types
 
 - `BEFOREVALIDATE`, `BEFORECHANGE`, `AFTERCHANGE`, `AFTERREAD` (field-level)
