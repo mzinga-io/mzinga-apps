@@ -1,0 +1,165 @@
+import { randomBytes } from "crypto";
+import { hostname } from "os";
+import { CLOUDEVENTS_CONTENT_TYPE } from "../envelope";
+import type { EventEnvelope } from "../envelope";
+import { messageBusService } from "../../messageBusService";
+import { MZingaLogger } from "../../utils/MZingaLogger";
+import { DEFAULT_RELAY_OPTIONS, OutboxRelay } from "./OutboxRelay";
+import type { Deliver, DeliveryResult } from "./OutboxRelay";
+import {
+  DEFAULT_RETENTION_DAYS,
+  OUTBOX_COLLECTION,
+  Outbox,
+  OutboxStore,
+} from "./OutboxStore";
+import type { OutboxCollection } from "./OutboxStore";
+
+export const DEFAULT_HTTP_TIMEOUT_MS = 10_000;
+
+type Env = Record<string, unknown>;
+
+type MongoDb = {
+  collection: (name: string) => OutboxCollection;
+  admin: () => { command: (cmd: object) => Promise<Record<string, unknown>> };
+};
+
+type PayloadLike = { db: unknown };
+
+const positive = (value: unknown, fallback: number, max?: number) => {
+  const n = Number(value);
+  if (!Number.isFinite(n) || n <= 0) return fallback;
+  return max ? Math.min(Math.floor(n), max) : Math.floor(n);
+};
+
+/** True unless the variable is set to a false-like value. */
+const enabled = (value: unknown) =>
+  !["false", "0", "no", "off"].includes(
+    String(value ?? "")
+      .trim()
+      .toLowerCase(),
+  );
+
+const mongoDb = (payload: PayloadLike): MongoDb =>
+  (payload.db as { connection: { db: MongoDb } }).connection.db;
+
+/** Delivers one destination of a record, with the exact bodies stored at write time. */
+export const CreateDeliver =
+  (env: Env, fetchFn: typeof fetch = fetch): Deliver =>
+  async (record, destination): Promise<DeliveryResult> => {
+    const v2 = destination.envelopeVersion === 2;
+    const body = v2 ? record.v2Body : record.v1Body;
+    if (!body) {
+      return {
+        ok: false,
+        error: `No v${destination.envelopeVersion} body stored`,
+      };
+    }
+    if (destination.target.type === "rabbitmq") {
+      if (!messageBusService.isConnected()) {
+        return { ok: false, error: "RabbitMQ not connected", attempted: false };
+      }
+      // Publisher confirms: resolved only when the broker has the message.
+      if (v2) {
+        await messageBusService.publishEnvelopeConfirmed(
+          JSON.parse(body) as EventEnvelope,
+        );
+      } else {
+        // Same exchange, routing key, body and properties as the direct v1 path.
+        await messageBusService.publishEventConfirmed({
+          type: record.type,
+          data: JSON.parse(body),
+        });
+      }
+      return { ok: true };
+    }
+    const response = await fetchFn(destination.target.url, {
+      method: "POST",
+      headers: {
+        "Content-Type": v2 ? CLOUDEVENTS_CONTENT_TYPE : "application/json",
+      },
+      body,
+      signal: AbortSignal.timeout(
+        positive(env.OUTBOX_HTTP_TIMEOUT_MS, DEFAULT_HTTP_TIMEOUT_MS),
+      ),
+    });
+    if (!response.ok) {
+      return {
+        ok: false,
+        statusCode: response.status,
+        error: `HTTP ${response.status} ${response.statusText}`.trim(),
+      };
+    }
+    return { ok: true, statusCode: response.status };
+  };
+
+export const RelayOptionsFromEnv = (env: Env, owner: string) => ({
+  owner,
+  leaseMs: positive(env.OUTBOX_LEASE_MS, DEFAULT_RELAY_OPTIONS.leaseMs),
+  pollMs: positive(env.OUTBOX_POLL_MS, DEFAULT_RELAY_OPTIONS.pollMs),
+  concurrency: positive(
+    env.OUTBOX_RELAY_CONCURRENCY,
+    DEFAULT_RELAY_OPTIONS.concurrency,
+    32,
+  ),
+  maxAttempts: positive(
+    env.OUTBOX_MAX_ATTEMPTS,
+    DEFAULT_RELAY_OPTIONS.maxAttempts,
+  ),
+  retryBaseMs: positive(
+    env.OUTBOX_RETRY_BASE_MS,
+    DEFAULT_RELAY_OPTIONS.retryBaseMs,
+  ),
+  retryMaxMs: positive(
+    env.OUTBOX_RETRY_MAX_MS,
+    DEFAULT_RELAY_OPTIONS.retryMaxMs,
+  ),
+  unavailableDelayMs: DEFAULT_RELAY_OPTIONS.unavailableDelayMs,
+});
+
+/**
+ * Sets the process-wide outbox store and, unless OUTBOX_RELAY_ENABLED=false,
+ * starts the in-process relay. Never throws: a failure is logged and v2
+ * events then wait in the outbox until a relay runs.
+ */
+export const StartOutbox = async (
+  payload: PayloadLike,
+  env: Env,
+): Promise<OutboxRelay | null> => {
+  const store = new OutboxStore(
+    () => mongoDb(payload).collection(OUTBOX_COLLECTION),
+    positive(env.OUTBOX_RETENTION_DAYS, DEFAULT_RETENTION_DAYS),
+  );
+  Outbox.store = store;
+  try {
+    await store.EnsureIndexes();
+  } catch (error) {
+    MZingaLogger.Instance?.error(`[OUTBOX] Could not create indexes: ${error}`);
+  }
+  try {
+    const hello = await mongoDb(payload).admin().command({ hello: 1 });
+    if (!hello.setName && hello.msg !== "isdbgrid") {
+      MZingaLogger.Instance?.warn(
+        "[OUTBOX] MongoDB is not a replica set: outbox records are not written atomically with their changes. Use a replica set in production.",
+      );
+    }
+  } catch (error) {
+    MZingaLogger.Instance?.debug(
+      `[OUTBOX] Could not check the MongoDB topology: ${error}`,
+    );
+  }
+  if (!enabled(env.OUTBOX_RELAY_ENABLED)) {
+    MZingaLogger.Instance?.info(
+      "[OUTBOX] In-process relay disabled (OUTBOX_RELAY_ENABLED=false).",
+    );
+    return null;
+  }
+  const owner = `${hostname()}:${process.pid}:${randomBytes(4).toString("hex")}`;
+  const relay = new OutboxRelay(
+    store,
+    CreateDeliver(env),
+    RelayOptionsFromEnv(env, owner),
+  );
+  relay.Start();
+  MZingaLogger.Instance?.debug(`[OUTBOX] Relay ${owner} started`);
+  return relay;
+};
