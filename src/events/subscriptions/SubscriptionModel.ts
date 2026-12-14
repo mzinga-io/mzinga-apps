@@ -6,6 +6,12 @@
  */
 export const EVENT_SUBSCRIPTIONS_SLUG = "event-subscriptions";
 
+/**
+ * `req.context` key where collection hooks leave values for the management
+ * API response only, such as a newly generated signing secret (shown once).
+ */
+export const RESPONSE_EXTRAS_CONTEXT = "mzingaResponseExtras";
+
 /** `req.context` flag that allows changing a subscription owned by a pipeline (ES4). */
 export const MANAGED_WRITE_CONTEXT = "mzingaManagedWrite";
 
@@ -125,8 +131,8 @@ export const ToResource = (
 
 /**
  * Document fields from an API resource (create, replace or patch). Only the
- * fields present in the input are returned; `id`, `source`, `signing.secretVersion`
- * and timestamps are read-only.
+ * fields present in the input are returned; `id`, `source`, `managedBy`,
+ * `signing.secretVersion` and timestamps are read-only.
  */
 export const FromResource = (
   input: Partial<EventSubscriptionResource> & Record<string, unknown>,
@@ -151,7 +157,7 @@ export const FromResource = (
       (input.signing as { enabled?: boolean }).enabled,
     );
   }
-  if ("managedBy" in input) data.managedBy = input.managedBy || null;
+  // managedBy is set only by Mzinga's own code (pipelines), never from input.
   return data;
 };
 

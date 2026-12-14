@@ -18,6 +18,8 @@ import PermissionsNavLink from "./components/views/PermissionsNavLink";
 import PermissionsView from "./components/views/PermissionsView";
 import { ConfigLoader } from "./configs/ConfigLoader";
 import { permissionsEndpoints } from "./endpoints/permissionsEndpoints";
+import { eventSubscriptionsEndpoints } from "./management/eventSubscriptionsEndpoints";
+import { openApiEndpoints } from "./management/openapi";
 import { EventContextMiddleware } from "./events/EventContext";
 import { APIKeyUtils } from "./utils/APIKeyUtils";
 import { CollectionCatalog } from "./utils/CollectionCatalog";
@@ -119,6 +121,9 @@ const config = {
       },
     },
     ...permissionsEndpoints,
+    // Management API (Phase 5): /api/management/v1
+    ...eventSubscriptionsEndpoints,
+    ...openApiEndpoints,
   ],
   admin: {
     disable: EnvUtils.GetAsBoolean(process.env.PAYLOAD_DISABLE_ADMIN) || false,

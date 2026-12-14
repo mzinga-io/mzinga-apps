@@ -511,6 +511,28 @@ Each subscription delivers on its own: it is never merged with an env or Admin >
 
 **HTTP target policy** (optional, per tenant): `HOOKS_ALLOWED_URL_PATTERNS` (comma-separated hosts or `*.domain` patterns) limits where event subscriptions can send; `HOOKS_REQUIRE_HTTPS=true` rejects `http://` URLs except for allowed hosts. Unset means no restriction.
 
+**Management API** (`/api/management/v1`, admins only: admin users, or API clients with the `admin` role, `Authorization: api-clients API-Key <key>`). The OpenAPI document is at `GET /api/management/v1/openapi.json`.
+
+| Method and path                                                                          | Purpose                                                                                            |
+| ---------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| `GET /event-subscriptions?collection=&event=&enabled=&source=api\|env\|all&limit=&page=` | List; `env`/`all` add the `HOOKSURL_*` subscriptions, read-only, without credentials               |
+| `POST /event-subscriptions`                                                              | Create                                                                                             |
+| `PUT /event-subscriptions/by-key/:key`                                                   | Create or replace by key (idempotent, for Terraform and GitOps); omitted fields get their defaults |
+| `GET`, `PATCH`, `DELETE /event-subscriptions/:id`                                        | Read, update part, delete                                                                          |
+| `GET /event-types`                                                                       | Every collection with its hooks and top-level fields                                               |
+
+```json
+{
+  "key": "orders-to-erp",
+  "collection": "orders",
+  "events": ["afterChange", "afterDelete"],
+  "target": { "type": "http", "url": "https://erp.example.com/mzinga" },
+  "envelopeVersion": 2
+}
+```
+
+Responses carry an `ETag`; `PUT`, `PATCH` and `DELETE` accept `If-Match` and answer `412` when the subscription changed meanwhile. Unknown fields are rejected. Errors have one shape: `{ "errors": [{ "code", "message", "path" }] }`.
+
 ### Supported Hook Types
 
 - `BEFOREVALIDATE`, `BEFORECHANGE`, `AFTERCHANGE`, `AFTERREAD` (field-level)
