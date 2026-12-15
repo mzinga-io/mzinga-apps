@@ -35,6 +35,31 @@ export const RequireAdmin = (req: PayloadRequest, res: Response): boolean => {
   return true;
 };
 
+const roleIdsOf = (user: PayloadRequest["user"]): string[] =>
+  ((user?.roles as unknown[]) || [])
+    .map((r) => (typeof r === "string" ? r : (r as { id?: string })?.id))
+    .filter(Boolean) as string[];
+
+/** Admins, or callers with one of `roles` (for example the `auditRead` roles). */
+export const RequireAdminOr = (
+  req: PayloadRequest,
+  res: Response,
+  roles: string[],
+  description: string,
+): boolean => {
+  res.set("Cache-Control", "no-store");
+  if (!req.user) {
+    Fail(res, 401, "unauthorized", "Authentication required");
+    return false;
+  }
+  const own = roleIdsOf(req.user);
+  if (!own.includes("admin") && !own.some((r) => roles.includes(r))) {
+    Fail(res, 403, "forbidden", `The admin role or ${description} is required`);
+    return false;
+  }
+  return true;
+};
+
 /** Strong ETag from the document's id and last update. */
 export const ETagOf = (doc: { id?: unknown; updatedAt?: string }) =>
   `"${String(doc.id)}-${doc.updatedAt ? Date.parse(doc.updatedAt) : 0}"`;

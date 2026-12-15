@@ -27,6 +27,9 @@ import { CollectionCatalog } from "./utils/CollectionCatalog";
 import { ConfigUtils } from "./utils/ConfigUtils";
 import { EnvUtils } from "./utils/EnvUtils";
 import { MZingaLogger } from "./utils/MZingaLogger";
+import { AttachAuditHooks } from "./audit/AuditHooks";
+import { RecordAudit } from "./audit/AuditLog";
+import { auditLogEndpoints } from "./management/auditLogEndpoints";
 // Kept as require: this file is also bundled in the admin UI, where "path" is replaced.
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const path = require("path");
@@ -104,17 +107,11 @@ const config = {
           );
           return { statusCode: 401 };
         }
-        await payload.create({
-          collection: Slugs.AdminOperations,
-          data: {
-            operation: "restart-instance",
-            user: {
-              relationTo: Slugs.Users,
-              value: user.id,
-            },
-          },
-          locale: "en",
-        });
+        await RecordAudit(
+          payload,
+          { action: "restart-instance", details: { mode: "process-exit" } },
+          { user: user as any, context: req.context },
+        );
         MZingaLogger.Instance?.info(
           `Restarting instance. Requested by user: ${user.id}`,
         );
@@ -125,6 +122,7 @@ const config = {
     // Management API (Phase 5): /api/management/v1
     ...eventSubscriptionsEndpoints,
     ...deliveriesEndpoints,
+    ...auditLogEndpoints,
     ...openApiEndpoints,
   ],
   admin: {
@@ -271,6 +269,8 @@ const buildConfigAsync = async () => {
   utils.AttachWebHooks(builtConfig.collections);
   // Only collections with custom.externalIdField get POST /api/<slug>/upsert.
   utils.AttachIngestionEndpoints(builtConfig.collections);
+  // Audit log (AO1): administration collections, including custom entity definitions.
+  AttachAuditHooks(builtConfig.collections);
 
   return builtConfig;
 };

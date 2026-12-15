@@ -41,6 +41,7 @@ const collections = [
   Admin.DBIndexes,
   Admin.WebHooks,
   Admin.EventSubscriptions,
+  Admin.AuditLog,
   ScheduledTasks.ScheduledTasks,
 ];
 export { collections };

@@ -1,7 +1,11 @@
 import { MZingaLogger } from "./MZingaLogger";
 
 /** Global capabilities a role can grant (see the `roles` collection). */
-export type RoleCapability = "adminPanel" | "contentWrite" | "apiKeySelfService";
+export type RoleCapability =
+  | "adminPanel"
+  | "contentWrite"
+  | "apiKeySelfService"
+  | "auditRead";
 
 export type RoleCapabilities = Record<RoleCapability, boolean>;
 
@@ -17,6 +21,7 @@ const none: RoleCapabilities = {
   adminPanel: false,
   contentWrite: false,
   apiKeySelfService: false,
+  auditRead: false,
 };
 
 /**
@@ -27,19 +32,34 @@ export const BUILT_IN_ROLES: Record<string, BuiltInRole> = {
   admin: {
     label: "Admin",
     description: "Full access, including administration.",
-    capabilities: { adminPanel: true, contentWrite: true, apiKeySelfService: false },
+    capabilities: {
+      adminPanel: true,
+      contentWrite: true,
+      apiKeySelfService: false,
+      auditRead: true,
+    },
   },
   editor: {
     label: "Editor",
     description:
       "Creates, reads, updates and deletes resources (content, forms, custom entity records). No administration.",
-    capabilities: { adminPanel: true, contentWrite: true, apiKeySelfService: false },
+    capabilities: {
+      adminPanel: true,
+      contentWrite: true,
+      apiKeySelfService: false,
+      auditRead: false,
+    },
   },
   "mzinga-owner": {
     label: "Mzinga owner",
     description:
       "Control-plane instance only: manages its own organizations, projects, environments and assets.",
-    capabilities: { adminPanel: true, contentWrite: false, apiKeySelfService: false },
+    capabilities: {
+      adminPanel: true,
+      contentWrite: false,
+      apiKeySelfService: false,
+      auditRead: false,
+    },
   },
   public: {
     label: "Public",
@@ -69,6 +89,7 @@ const toCapabilities = (doc: Partial<RoleCapabilities>): RoleCapabilities => ({
   adminPanel: doc.adminPanel === true,
   contentWrite: doc.contentWrite === true,
   apiKeySelfService: doc.apiKeySelfService === true,
+  auditRead: doc.auditRead === true,
 });
 
 const parseList = (value: string | undefined): string[] =>
