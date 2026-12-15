@@ -5,6 +5,18 @@ We welcome responsible disclosures and are committed to resolving security issue
 
 ---
 
+## 📦 Supported Versions
+
+| Version                              | Security fixes                    |
+| ------------------------------------ | --------------------------------- |
+| Latest mzinga-apps release (0.x)     | Yes                               |
+| Older releases                       | No: upgrade to the latest release |
+| Helm chart `mzinga` (latest release) | Yes                               |
+
+Fixes ship as a new mzinga-apps release (container images) and, when the chart changes or its default image moves, a new `mzinga` chart release. The core packages (`mzinga`, `@mzinga/*`) follow [mzinga-core's policy](https://github.com/mzinga-io/mzinga-core/blob/main/SECURITY.md).
+
+---
+
 ## 📬 Reporting a Vulnerability
 
 If you believe you’ve found a security issue in this project, please contact us **privately** at:
