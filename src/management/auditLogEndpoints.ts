@@ -27,7 +27,7 @@ const View = (doc: Record<string, any>) => ({
   id: doc.id,
   time: doc.createdAt,
   action: doc.action,
-  collection: doc.collection ?? null,
+  collection: doc.collectionSlug ?? null,
   documentId: doc.documentId ?? null,
   outcome: doc.outcome,
   actor: doc.actor || { type: "system" },
@@ -52,7 +52,7 @@ export const listAuditLog = async (req: PayloadRequest, res: Response) => {
     const where: Record<string, unknown> = {};
     for (const [param, field] of [
       ["action", "action"],
-      ["collection", "collection"],
+      ["collection", "collectionSlug"],
       ["documentId", "documentId"],
       ["actor", "actor.id"],
       ["correlationId", "correlationId"],

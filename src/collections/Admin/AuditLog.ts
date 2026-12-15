@@ -35,7 +35,7 @@ const AuditLog: CollectionConfig = {
     defaultColumns: [
       "createdAt",
       "action",
-      "collection",
+      "collectionSlug",
       "documentId",
       "actor",
       "outcome",
@@ -66,7 +66,14 @@ const AuditLog: CollectionConfig = {
       index: true,
       admin: readOnly,
     },
-    { name: "collection", type: "text", index: true, admin: readOnly },
+    // Not "collection": Mongoose reserves that path name on documents.
+    {
+      name: "collectionSlug",
+      label: "Collection",
+      type: "text",
+      index: true,
+      admin: readOnly,
+    },
     { name: "documentId", type: "text", index: true, admin: readOnly },
     {
       name: "outcome",
