@@ -134,6 +134,19 @@ jobs:
           kubelogin convert-kubeconfig -l azurecli
           kubectl config use-context aks-newesis-corporate-we-admin
 
+      - name: Wake the e2e environment
+        # kube-green (SleepInfo `working-hours`) scales the namespace to 0 in the
+        # evening, at night and at weekends. Deploy and tests need one replica of
+        # each; kube-green puts the namespace back to sleep at its next sleep time.
+        run: |
+          for deployment in mzinga-api mzinga-bo; do
+            replicas=$(kubectl get deployment "$deployment" -n "$TEST_NAMESPACE" -o jsonpath='{.spec.replicas}')
+            if [[ "${replicas:-0}" == "0" ]]; then
+              echo "$deployment is scaled to 0 (kube-green sleep): scaling to 1"
+              kubectl scale deployment "$deployment" -n "$TEST_NAMESPACE" --replicas=1 --request-timeout "1m"
+            fi
+          done
+
       - name: Deploy API and Backoffice
         id: deploy
         run: |
