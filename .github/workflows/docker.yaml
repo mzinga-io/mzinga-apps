@@ -58,6 +58,9 @@ jobs:
   build-api:
     needs: set-version
     runs-on: [self-hosted]
+    permissions:
+      contents: read
+      security-events: write
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -76,9 +79,35 @@ jobs:
           docker build --network host -f api.Dockerfile -t $ACR_NAME.azurecr.io/${{ needs.set-version.outputs.api_image }}:${{ needs.set-version.outputs.version }} .
           docker push $ACR_NAME.azurecr.io/${{ needs.set-version.outputs.api_image }}:${{ needs.set-version.outputs.version }}
 
+      # Release images only: results go to code scanning (maintainers only),
+      # the log shows no findings. Report-only: never fails the build.
+      - name: Scan API image
+        if: ${{ github.event_name != 'pull_request' }}
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        continue-on-error: true
+        with:
+          image-ref: ${{ env.ACR_NAME }}.azurecr.io/${{ needs.set-version.outputs.api_image }}:${{ needs.set-version.outputs.version }}
+          scanners: vuln
+          severity: CRITICAL,HIGH,MEDIUM
+          limit-severities-for-sarif: true
+          format: sarif
+          output: trivy-api.sarif
+          exit-code: "0"
+
+      - name: Upload API scan to code scanning
+        if: ${{ github.event_name != 'pull_request' && hashFiles('trivy-api.sarif') != '' }}
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        continue-on-error: true
+        with:
+          sarif_file: trivy-api.sarif
+          category: trivy-api
+
   build-backoffice:
     needs: set-version
     runs-on: [self-hosted]
+    permissions:
+      contents: read
+      security-events: write
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -96,6 +125,29 @@ jobs:
         run: |
           docker build --network host -f backoffice.Dockerfile -t $ACR_NAME.azurecr.io/${{ needs.set-version.outputs.bo_image }}:${{ needs.set-version.outputs.version }} .
           docker push $ACR_NAME.azurecr.io/${{ needs.set-version.outputs.bo_image }}:${{ needs.set-version.outputs.version }}
+
+      # Release images only: results go to code scanning (maintainers only),
+      # the log shows no findings. Report-only: never fails the build.
+      - name: Scan Backoffice image
+        if: ${{ github.event_name != 'pull_request' }}
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        continue-on-error: true
+        with:
+          image-ref: ${{ env.ACR_NAME }}.azurecr.io/${{ needs.set-version.outputs.bo_image }}:${{ needs.set-version.outputs.version }}
+          scanners: vuln
+          severity: CRITICAL,HIGH,MEDIUM
+          limit-severities-for-sarif: true
+          format: sarif
+          output: trivy-backoffice.sarif
+          exit-code: "0"
+
+      - name: Upload Backoffice scan to code scanning
+        if: ${{ github.event_name != 'pull_request' && hashFiles('trivy-backoffice.sarif') != '' }}
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        continue-on-error: true
+        with:
+          sarif_file: trivy-backoffice.sarif
+          category: trivy-backoffice
 
   e2e:
     # Deploy, test and decide share one job so they can hold the e2e
