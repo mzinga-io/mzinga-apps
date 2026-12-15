@@ -287,6 +287,23 @@ export const OpenApiPaths: Record<string, Record<string, object>> = {
       },
     },
   },
+  "/instances/restart": {
+    post: {
+      summary:
+        "Rolling restart of the tenant's Mzinga Deployments (needs the chart's restart permission)",
+      responses: {
+        "202": {
+          description: "Restart started: operationId, restartedAt, deployments",
+        },
+        "501": {
+          description:
+            "Not running in Kubernetes, or restart not enabled in the chart",
+        },
+        "502": { description: "One or more Deployments couldn't be patched" },
+        ...errors,
+      },
+    },
+  },
   "/roles": {
     get: {
       summary:

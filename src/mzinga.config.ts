@@ -31,6 +31,11 @@ import { AttachAuditHooks } from "./audit/AuditHooks";
 import { RecordAudit } from "./audit/AuditLog";
 import { auditLogEndpoints } from "./management/auditLogEndpoints";
 import { rolesEndpoints } from "./management/rolesEndpoints";
+import {
+  instancesEndpoints,
+  RequestRestart,
+  SendRestartOutcome,
+} from "./management/instancesEndpoints";
 // Kept as require: this file is also bundled in the admin UI, where "path" is replaced.
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const path = require("path");
@@ -96,17 +101,27 @@ const config = {
     {
       path: "/admin/restart-instance",
       method: "post",
-      handler: async (req) => {
+      // Dashboard button. Rolling restart of the tenant's Deployments when
+      // the chart allows it (AO2); otherwise, as before, this pod exits.
+      // Removed in 2.0 in favour of POST /api/management/v1/instances/restart.
+      handler: async (req, res) => {
         const { user } = req;
         if (!user) {
           MZingaLogger.Instance?.debug("No req.user found. Skipping");
-          return { statusCode: 401 };
+          res.status(401).json({ errors: [{ message: "Unauthorized" }] });
+          return;
         }
         if (!user.roles?.includes("admin") || user.collection !== Slugs.Users) {
           MZingaLogger.Instance?.debug(
             `User ${user.id} not an admin. Skipping`,
           );
-          return { statusCode: 401 };
+          res.status(401).json({ errors: [{ message: "Unauthorized" }] });
+          return;
+        }
+        const outcome = await RequestRestart(req, "restart-instance");
+        if (outcome.supported) {
+          SendRestartOutcome(res, outcome);
+          return;
         }
         await RecordAudit(
           payload,
@@ -116,7 +131,8 @@ const config = {
         MZingaLogger.Instance?.info(
           `Restarting instance. Requested by user: ${user.id}`,
         );
-        process.exit(1);
+        res.status(202).json({ mode: "process-exit" });
+        setTimeout(() => process.exit(1), 500);
       },
     },
     ...permissionsEndpoints,
@@ -125,6 +141,7 @@ const config = {
     ...deliveriesEndpoints,
     ...auditLogEndpoints,
     ...rolesEndpoints,
+    ...instancesEndpoints,
     ...openApiEndpoints,
   ],
   admin: {
@@ -171,6 +188,7 @@ const config = {
             child_process: false,
             crypto: false,
             fs: false,
+            https: false,
             util: require.resolve("util/"),
             worker_threads: false,
             tty: require.resolve("tty-browserify"),

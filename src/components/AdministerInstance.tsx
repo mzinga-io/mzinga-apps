@@ -48,9 +48,23 @@ const AdministerInstance: React.FC = () => {
         hideProgressBar: true,
       }
     );
-    await fetch(`${serverURL}${api}/admin/restart-instance`, {
+    const response = await fetch(`${serverURL}${api}/admin/restart-instance`, {
       method: "POST",
-    });
+    }).catch(() => null);
+    const body = response ? await response.json().catch(() => ({})) : {};
+    if (response?.status === 202 && body.operationId) {
+      // Rolling restart: pods are replaced one at a time.
+      toast.dismiss();
+      toast.success(
+        "Rolling restart started: the instances are replaced one at a time. With two or more replicas the backoffice stays available.",
+        { autoClose: 10000 }
+      );
+      setIsRestarting(false);
+    } else if (response && !response.ok) {
+      toast.dismiss();
+      toast.error("The restart failed. Check the audit log for details.");
+      setIsRestarting(false);
+    }
   };
   return (
     userInfo &&

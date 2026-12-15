@@ -263,6 +263,12 @@ Mzinga records changes to administration collections and operations in the **Aud
 - **Retention:** `AUDIT_LOG_RETENTION_DAYS` (default 365; `0` keeps entries forever). It applies to entries written after the change.
 - **Admin operations:** the old `admin-operations` collection is read-only. Its records are copied into the audit log at startup, and it's removed in Mzinga 2.0.
 
+### Restarting an instance
+
+The **Restart instance** button on the dashboard (admins) and `POST /api/management/v1/instances/restart` (management API, admins) do a rolling restart of the tenant's Mzinga Deployments, the same as `kubectl rollout restart`: pods are replaced one at a time, so with two or more replicas there is no downtime. The response (`202`) carries an `operationId`, and every restart is recorded in the audit log.
+
+This needs Kubernetes and the Helm chart's restart permission (`restart.enabled`, on by default), which gives api and backoffice a ServiceAccount allowed to `get` and `patch` only their own Deployments (`MZINGA_RESTART_DEPLOYMENTS`). Without it, the management endpoint answers `501` and the button keeps the old behaviour: only the pod that served the request restarts.
+
 ### API clients (application credentials)
 
 Applications and integrations authenticate as **API clients** (Admin > API clients, `/api/api-clients`, managed by admins only), not as users: an API client has a name, roles and a key, but no email, no password, and can never open the backoffice.
