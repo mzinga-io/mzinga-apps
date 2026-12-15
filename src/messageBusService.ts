@@ -2,6 +2,7 @@ import type { Publisher } from "rabbitmq-client";
 import { Connection } from "rabbitmq-client";
 import { CLOUDEVENTS_CONTENT_TYPE } from "./events/envelope";
 import type { EventEnvelope } from "./events/envelope";
+import { RedactUrlCredentials } from "./utils/LogRedaction";
 import { MZingaLogger } from "./utils/MZingaLogger";
 const {
   TENANT = "unknown",
@@ -107,7 +108,10 @@ class MessageBusService {
         connectionTimeout: +(RABBITMQ_CONNECTION_TIMEOUT || 10_000),
       };
       MZingaLogger.Instance?.debug(
-        `RabbitMQ connection config: ${JSON.stringify(connectionConfig)}`,
+        `RabbitMQ connection config: ${JSON.stringify({
+          ...connectionConfig,
+          url: RedactUrlCredentials(url),
+        })}`,
       );
       this.connection = new Connection(connectionConfig);
       this.connection.on("error", (err) => {
