@@ -7,6 +7,7 @@ import {
   WebHooks,
 } from "../../../src/hooks/WebHooks";
 import { messageBusService } from "../../../src/messageBusService";
+import { MZingaLogger } from "../../../src/utils/MZingaLogger";
 
 jest.mock("rabbitmq-client", () => ({
   Connection: jest.fn(),
@@ -300,6 +301,47 @@ describe("hooks", () => {
           operation: "update",
         }),
       });
+    });
+
+    it("keeps credentials and query strings of HTTP targets out of the logs", async () => {
+      const target = "https://u:s3cr3t@hooks.example.com/in?token=s3cr3t";
+      const info = jest
+        .spyOn(MZingaLogger.Instance, "info")
+        .mockImplementation(() => undefined);
+      const debug = jest
+        .spyOn(MZingaLogger.Instance, "debug")
+        .mockImplementation(() => undefined);
+      try {
+        const webHooks = new WebHooks(
+          { HOOKSURL_STORIES_AFTERCHANGE: target },
+          registry,
+        );
+        const collection = webHooks.AttachToCollection(buildCollection());
+        const dispatch = dispatchersOf(collection.hooks.afterChange)[0];
+        await dispatch({ doc: { id: "1" } });
+        fetchMock.mockImplementation(() =>
+          Promise.resolve({
+            ok: false,
+            status: 500,
+            statusText: "Error",
+          } as Response),
+        );
+        await dispatch({ doc: { id: "2" } });
+        fetchMock.mockImplementation(() => Promise.reject(new Error("down")));
+        await dispatch({ doc: { id: "3" } });
+        await new Promise((resolve) => setImmediate(resolve));
+
+        expect(fetchMock).toHaveBeenCalledWith(target, expect.anything());
+        const logged = [...info.mock.calls, ...debug.mock.calls]
+          .flat()
+          .map(String)
+          .join("\n");
+        expect(logged).toContain("https://hooks.example.com/in");
+        expect(logged).not.toContain("s3cr3t");
+      } finally {
+        info.mockRestore();
+        debug.mockRestore();
+      }
     });
 
     it("never throws when an HTTP target fails", async () => {

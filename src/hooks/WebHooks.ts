@@ -20,6 +20,7 @@ import {
 import type { EventSubscriptionDoc } from "../events/subscriptions/SubscriptionModel";
 import { messageBusService } from "../messageBusService";
 import { MZingaLogger } from "../utils/MZingaLogger";
+import { SafeUrl } from "../utils/LogRedaction";
 
 export const FIELD_LEVEL_HOOKS = [
   "beforeValidate",
@@ -144,16 +145,6 @@ const ParseTarget = (value: string): WebHookTarget | undefined => {
     return { type: "rabbitmq" };
   }
   return { type: "http", url: trimmed };
-};
-
-/** Scheme, host and path only: no credentials or query string. */
-const SafeUrl = (url: string): string => {
-  try {
-    const { protocol, host, pathname } = new URL(url);
-    return `${protocol}//${host}${pathname}`;
-  } catch {
-    return "<invalid url>";
-  }
 };
 
 const TargetIdentity = (target: WebHookTarget): string =>
@@ -731,17 +722,17 @@ export class WebHooks {
       .then((response) => {
         if (!response.ok) {
           MZingaLogger.Instance?.info(
-            `[URLHOOK] There was an error requesting: ${url} (key: ${key}) ${response.status}=${response.statusText}`,
+            `[URLHOOK] There was an error requesting: ${SafeUrl(url)} (key: ${key}) ${response.status}=${response.statusText}`,
           );
           return;
         }
         MZingaLogger.Instance?.debug(
-          `[URLHOOK] ${url} (key: ${key}): ${JSON.stringify(eventData)}`,
+          `[URLHOOK] ${SafeUrl(url)} (key: ${key}): ${JSON.stringify(eventData)}`,
         );
       })
       .catch((e) => {
         MZingaLogger.Instance?.info(
-          `[URLHOOK] There was an error requesting: ${url} (key: ${key}) ${e.message}`,
+          `[URLHOOK] There was an error requesting: ${SafeUrl(url)} (key: ${key}) ${e.message}`,
         );
       });
   }
