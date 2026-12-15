@@ -264,10 +264,20 @@ const buildConfigAsync = async () => {
         `Fetching: "${serverURL}/configs/custom-collections"`,
       );
     }
-    const response = Env.IS_BUILD_PROCESS
-      ? { json: () => [] }
-      : await fetch(`${serverURL}/configs/custom-collections`);
-    additionalCollections = await response.json();
+    const response: { ok?: boolean; status?: number; json: () => unknown } =
+      Env.IS_BUILD_PROCESS
+        ? { json: () => [] }
+        : await fetch(`${serverURL}/configs/custom-collections`);
+    // A closed endpoint (CUSTOM_COLLECTIONS_CONFIG_ACCESS=internal) or an
+    // error answer means no custom entities here, not a broken config.
+    if (response.ok === false) {
+      MZingaLogger.Instance?.warn(
+        `"${serverURL}/configs/custom-collections" answered ${response.status}: no custom entities loaded`,
+      );
+    } else {
+      const body = await response.json();
+      additionalCollections = Array.isArray(body) ? body : [];
+    }
     utils.FilterValidCollections(config, additionalCollections);
   } catch (e) {
     MZingaLogger.Instance?.error(e);
