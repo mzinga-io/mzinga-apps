@@ -1,7 +1,10 @@
 import type { Payload } from "mzinga";
-import { Slugs } from "../collections/Slugs";
 import { MZingaLogger } from "../utils/MZingaLogger";
 import { AUDIT_LOG_SLUG, AUDIT_WRITE_CONTEXT, ExpiresAt } from "./AuditLog";
+
+// server.ts loads this module before Payload starts, so it must not import
+// collections or configs (they pull in admin components that require .scss).
+const ADMIN_OPERATIONS_SLUG = "admin-operations";
 
 /**
  * Startup: TTL index on `expiresAt`, then copies the restart records of
@@ -32,13 +35,13 @@ export const ImportAdminOperations = async (
   payload: Payload,
   env: { [key: string]: string | undefined } = process.env,
 ): Promise<number> => {
-  if (!payload?.collections?.[Slugs.AdminOperations]) {
+  if (!payload?.collections?.[ADMIN_OPERATIONS_SLUG]) {
     return 0;
   }
   let imported = 0;
   try {
     const operations = await payload.find({
-      collection: Slugs.AdminOperations,
+      collection: ADMIN_OPERATIONS_SLUG,
       depth: 0,
       overrideAccess: true,
       pagination: false,
