@@ -15,6 +15,7 @@ import net from "net";
 import path from "path";
 import vm from "vm";
 import { GetCustomCollections } from "./customizations/CustomCollections";
+import { RegisterConfigRoutes } from "./endpoints/configRoutes";
 import type { OutboxRelay } from "./events/outbox/OutboxRelay";
 import { StartOutbox } from "./events/outbox/StartOutbox";
 import { StartAudit } from "./audit/StartAudit";
@@ -72,21 +73,7 @@ const envConfigFileName = "env-config.js";
 const envConfigPath = path.resolve(__dirname, `./${envConfigFileName}`);
 app.use(`/${envConfigFileName}`, express.static(envConfigPath));
 
-const debugHooks = (req, res) => {
-  const { collection, field, hook } = req.params;
-  const { body } = req;
-  MZingaLogger.Instance?.debug(
-    `[WEBHOOKS] ${collection}${field ? `.${field}` : ""}.${hook}: ${JSON.stringify(
-      body,
-    )}`,
-  );
-  res.send("OK");
-};
-app.use("/debug/hooks/:collection/:field/:hook", debugHooks);
-app.use("/debug/hooks/:collection/:hook", debugHooks);
-app.get("/configs/custom-collections", async (_, res) => {
-  res.json(await GetCustomCollections(customEntities));
-});
+RegisterConfigRoutes(app, () => GetCustomCollections(customEntities));
 let outboxRelay: OutboxRelay | null = null;
 const start = async () => {
   if (process.env.RABBITMQ_URL) {
