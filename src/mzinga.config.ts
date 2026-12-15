@@ -30,6 +30,7 @@ import { MZingaLogger } from "./utils/MZingaLogger";
 import { AttachAuditHooks } from "./audit/AuditHooks";
 import { RecordAudit } from "./audit/AuditLog";
 import { auditLogEndpoints } from "./management/auditLogEndpoints";
+import { rolesEndpoints } from "./management/rolesEndpoints";
 // Kept as require: this file is also bundled in the admin UI, where "path" is replaced.
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const path = require("path");
@@ -123,6 +124,7 @@ const config = {
     ...eventSubscriptionsEndpoints,
     ...deliveriesEndpoints,
     ...auditLogEndpoints,
+    ...rolesEndpoints,
     ...openApiEndpoints,
   ],
   admin: {

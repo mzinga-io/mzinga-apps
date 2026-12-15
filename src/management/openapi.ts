@@ -287,6 +287,22 @@ export const OpenApiPaths: Record<string, Record<string, object>> = {
       },
     },
   },
+  "/roles": {
+    get: {
+      summary:
+        "Roles with their capabilities (read-only; built-in roles included)",
+      responses: { "200": { description: "All roles" }, ...errors },
+    },
+  },
+  "/roles/{id}": {
+    get: {
+      summary: "One role",
+      parameters: [
+        { name: "id", in: "path", required: true, schema: { type: "string" } },
+      ],
+      responses: { "200": { description: "The role" }, ...errors },
+    },
+  },
   "/audit-log": {
     get: {
       summary: "Audit log entries, newest first (admins and auditRead roles)",
