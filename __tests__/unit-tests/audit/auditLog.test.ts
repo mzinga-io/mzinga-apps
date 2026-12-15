@@ -157,7 +157,7 @@ describe("audit log: values and diffs", () => {
     );
     expect(entry).toEqual({
       action: "update",
-      collection: "roles",
+      collectionSlug: "roles",
       documentId: "7",
       outcome: "success",
       actor: { type: "api-client", id: "c1", label: "erp" },
@@ -419,7 +419,7 @@ describe("management API: audit log", () => {
     id: "a1",
     createdAt: "2026-12-15T10:00:00.000Z",
     action: "update",
-    collection: "roles",
+    collectionSlug: "roles",
     documentId: "r1",
     outcome: "success",
     actor: { type: "user", id: "u1" },

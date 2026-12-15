@@ -188,7 +188,7 @@ export const BuildEntry = (entry: AuditEntry, options: RecordOptions) => {
   const expiresAt = ExpiresAt(options.env || process.env);
   return {
     action: entry.action,
-    ...(entry.collection ? { collection: entry.collection } : {}),
+    ...(entry.collection ? { collectionSlug: entry.collection } : {}),
     ...(entry.documentId !== undefined
       ? { documentId: String(entry.documentId) }
       : {}),
