@@ -287,6 +287,60 @@ export const OpenApiPaths: Record<string, Record<string, object>> = {
       },
     },
   },
+  "/audit-log": {
+    get: {
+      summary: "Audit log entries, newest first (admins and auditRead roles)",
+      parameters: [
+        {
+          name: "action",
+          in: "query",
+          description:
+            "For example create, update, delete, rotate-secret, replay-delivery, restart-instance.",
+          schema: { type: "string" },
+        },
+        { name: "collection", in: "query", schema: { type: "string" } },
+        { name: "documentId", in: "query", schema: { type: "string" } },
+        {
+          name: "actor",
+          in: "query",
+          description: "Actor id (user or API client).",
+          schema: { type: "string" },
+        },
+        { name: "correlationId", in: "query", schema: { type: "string" } },
+        {
+          name: "outcome",
+          in: "query",
+          schema: { type: "string", enum: ["success", "failure"] },
+        },
+        {
+          name: "since",
+          in: "query",
+          schema: { type: "string", format: "date-time" },
+        },
+        {
+          name: "until",
+          in: "query",
+          schema: { type: "string", format: "date-time" },
+        },
+        {
+          name: "limit",
+          in: "query",
+          schema: { type: "integer", default: 50, maximum: 200 },
+        },
+        { name: "page", in: "query", schema: { type: "integer", default: 1 } },
+      ],
+      responses: { "200": { description: "A page of entries" }, ...errors },
+    },
+  },
+  "/audit-log/{id}": {
+    get: {
+      summary: "One audit log entry",
+      parameters: [
+        { name: "id", in: "path", required: true, schema: { type: "string" } },
+      ],
+      responses: { "200": { description: "The entry" }, ...errors },
+    },
+  },
   "/deliveries/stats": {
     get: {
       summary: "Pending and dead counts, age of the oldest pending event",

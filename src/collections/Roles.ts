@@ -217,6 +217,16 @@ const Roles: CollectionConfig = {
           type: "checkbox",
           defaultValue: false,
         },
+        {
+          name: "auditRead",
+          label: "Can read the audit log",
+          type: "checkbox",
+          defaultValue: false,
+          admin: {
+            description:
+              "Read-only, in the backoffice and through the management API. Admins can always read it.",
+          },
+        },
       ],
     },
   ],

@@ -1,4 +1,9 @@
 import type { Response } from "express";
+import {
+  AUDIT_ACTION_CONTEXT,
+  AUDIT_DETAILS_CONTEXT,
+  RecordAudit,
+} from "../audit/AuditLog";
 import type { Endpoint } from "mzinga/config";
 import type { FieldBase } from "mzinga/dist/fields/config/types";
 import type { PayloadRequest } from "mzinga/types";
@@ -427,6 +432,11 @@ export const rotateSecret = async (req: PayloadRequest, res: Response) => {
     );
     const context = ContextOf(req);
     context[SECRET_WRITE_CONTEXT] = true;
+    context[AUDIT_ACTION_CONTEXT] = "rotate-secret";
+    context[AUDIT_DETAILS_CONTEXT] = {
+      secretVersion: version,
+      graceSeconds: grace,
+    };
     const doc = (await req.payload.update({
       collection: EVENT_SUBSCRIPTIONS_SLUG,
       id: existing.id,
@@ -438,6 +448,8 @@ export const rotateSecret = async (req: PayloadRequest, res: Response) => {
       ...local(req),
     })) as unknown as EventSubscriptionDoc;
     delete context[SECRET_WRITE_CONTEXT];
+    delete context[AUDIT_ACTION_CONTEXT];
+    delete context[AUDIT_DETAILS_CONTEXT];
     req.payload.logger?.info(
       `[MANAGEMENT] Signing secret of subscription ${existing.id} rotated to version ${version} by ${req.user?.collection}:${req.user?.id}`,
     );
@@ -523,6 +535,16 @@ export const sendTestEvent = async (req: PayloadRequest, res: Response) => {
         },
       ],
     });
+    await RecordAudit(
+      req.payload,
+      {
+        action: "send-test-event",
+        collection: EVENT_SUBSCRIPTIONS_SLUG,
+        documentId: resource.id,
+        details: { eventId: envelope.id },
+      },
+      { user: req.user as any, context: req.context },
+    );
     res.status(202).json({ eventId: envelope.id });
   } catch (error) {
     SendError(req, res, error);
