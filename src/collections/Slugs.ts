@@ -31,6 +31,7 @@ const Slugs = {
     FormSubmissions: "form-submissions",
   },
   AdminOperations: "admin-operations",
+  AuditLog: "audit-log",
   AdminDBIndexes: "admin-dbindexes",
   AdminWebHooks: "admin-webhooks",
   EventSubscriptions: "event-subscriptions",

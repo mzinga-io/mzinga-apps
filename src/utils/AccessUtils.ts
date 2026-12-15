@@ -96,6 +96,11 @@ export class AccessUtils {
     return rolesWith("adminPanel", loadEnv().PAYLOAD_PUBLIC_ADMIN_PANEL_ROLES);
   }
 
+  /** Roles that can read the audit log besides `admin`: `auditRead` roles. */
+  static GetAuditReadRoles(): string[] {
+    return rolesWith("auditRead", undefined);
+  }
+
   GetIsAdmin: Access<any, User> = ({ req: { user } }) => {
     return user?.roles?.includes("admin");
   };

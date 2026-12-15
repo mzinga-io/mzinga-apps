@@ -238,6 +238,9 @@ Built-in roles are created at startup and can't be changed or deleted:
 | **Can open the backoffice** (`adminPanel`) | Logging in to the admin panel. |
 | **Can create, edit and delete content** (`contentWrite`) | Writing resources and reading drafts, form submissions and version history (built-in: `admin`, `editor`). |
 | **Can manage their own API key** (`apiKeySelfService`) | Enabling, disabling and changing the user's own API key. Admins can always manage every user's key. |
+| **Can read the audit log** (`auditRead`) | Reading the audit log, in the backoffice and through the management API. Admins can always read it. |
+
+The management API lists roles read-only: `GET /api/management/v1/roles` (built-in and custom roles with all their capabilities) and `GET /api/management/v1/roles/:id`, for admins.
 
 A role without capabilities grants nothing on its own: use it in custom entity `accessByRoles`. Only admins can change a user's roles. A user can't be given a role that doesn't exist; roles from single sign-on that don't exist in Mzinga are ignored (logged as a warning).
 
@@ -249,6 +252,22 @@ A role without capabilities grants nothing on its own: use it in custom entity `
 | `PAYLOAD_PUBLIC_ADMIN_PANEL_ROLES` | Replaces the built-in list `admin,editor,mzinga-owner`; custom roles with **Can open the backoffice** are added. | `adminPanel` |
 | `PAYLOAD_PUBLIC_CONTENT_WRITE_ROLES` | Replaces the built-in list `admin,editor`; custom roles with **Can create, edit and delete content** are added. Don't add `public`: it's the frontend role. | `contentWrite` |
 | `PAYLOAD_PUBLIC_API_KEY_SELF_SERVICE_ROLES` | Roles whose users can manage their own API key, in addition to custom roles with the capability. | `apiKeySelfService` |
+
+### Audit log
+
+Mzinga records changes to administration collections and operations in the **Audit log** collection (Admin group, `audit-log`). Nobody can create, change or delete entries through the API, GraphQL or the backoffice, admins included: only Mzinga writes them.
+
+- **Recorded:** creates, updates and deletes of roles, API clients, access rules, admin webhooks, event subscriptions, DB indexes and custom entity definitions; role changes on users; instance restarts; signing secret rotations, test events, delivery replays and reads of delivery bodies.
+- **Each entry:** time, action, collection and document ID, outcome, actor (user, API client or system), origin and correlation ID (from `X-Correlation-Id`, or the trace ID), the changed fields with their old and new values, and details. Secrets (keys, passwords, tokens, signing secrets) are always shown as `[redacted]`.
+- **Reading:** admins and roles with **Can read the audit log**, in the backoffice or with `GET /api/management/v1/audit-log` (filters `action`, `collection`, `documentId`, `actor`, `outcome`, `correlationId`, `since`, `until`; newest first) and `GET /api/management/v1/audit-log/:id`. To stream entries to a SIEM, subscribe to the `audit-log` collection like any other.
+- **Retention:** `AUDIT_LOG_RETENTION_DAYS` (default 365; `0` keeps entries forever). It applies to entries written after the change.
+- **Admin operations:** the old `admin-operations` collection is read-only. Its records are copied into the audit log at startup, and it's removed in Mzinga 2.0.
+
+### Restarting an instance
+
+The **Restart instance** button on the dashboard (admins) and `POST /api/management/v1/instances/restart` (management API, admins) do a rolling restart of the tenant's Mzinga Deployments, the same as `kubectl rollout restart`: pods are replaced one at a time, so with two or more replicas there is no downtime. The response (`202`) carries an `operationId`, and every restart is recorded in the audit log.
+
+This needs Kubernetes and the Helm chart's restart permission (`restart.enabled`, on by default), which gives api and backoffice a ServiceAccount allowed to `get` and `patch` only their own Deployments (`MZINGA_RESTART_DEPLOYMENTS`). Without it, the management endpoint answers `501` and the button keeps the old behaviour: only the pod that served the request restarts.
 
 ### API clients (application credentials)
 

@@ -1,4 +1,5 @@
 import type { Response } from "express";
+import { RecordAudit } from "../audit/AuditLog";
 import type { Endpoint } from "mzinga/config";
 import type { PayloadRequest } from "mzinga/types";
 import { Outbox } from "../events/outbox/OutboxStore";
@@ -221,10 +222,14 @@ export const getDelivery = async (req: PayloadRequest, res: Response) => {
     }
     const includeBody = StringParam(req.query?.include) === "body";
     if (includeBody) {
-      // Bodies can hold personal data: every read is logged (to the audit
-      // log once AO1 ships).
+      // Bodies can hold personal data: every read is recorded.
       MZingaLogger.Instance?.info(
         `[MANAGEMENT] Event ${record.eventId} body read by ${req.user?.collection}:${req.user?.id}`,
+      );
+      await RecordAudit(
+        req.payload,
+        { action: "read-delivery-body", details: { eventId: record.eventId } },
+        { user: req.user as any, context: req.context },
       );
     }
     res.status(200).json({
@@ -259,6 +264,11 @@ export const replayDelivery = async (req: PayloadRequest, res: Response) => {
     MZingaLogger.Instance?.info(
       `[MANAGEMENT] Event ${eventId}: ${replayed} destination(s) replayed by ${req.user?.collection}:${req.user?.id}`,
     );
+    await RecordAudit(
+      req.payload,
+      { action: "replay-delivery", details: { eventId, replayed } },
+      { user: req.user as any, context: req.context },
+    );
     res.status(200).json({ eventId, replayed });
   } catch (error) {
     SendError(req, res, error);
@@ -286,6 +296,20 @@ export const replaySubscriptionDeliveries = async (
     const replayed = await store.ReplayForSubscription(id, { since, until });
     MZingaLogger.Instance?.info(
       `[MANAGEMENT] Subscription ${id}: ${replayed} dead deliveries replayed by ${req.user?.collection}:${req.user?.id}`,
+    );
+    await RecordAudit(
+      req.payload,
+      {
+        action: "replay-deliveries",
+        collection: "event-subscriptions",
+        documentId: id,
+        details: {
+          replayed,
+          ...(since ? { since } : {}),
+          ...(until ? { until } : {}),
+        },
+      },
+      { user: req.user as any, context: req.context },
     );
     res.status(200).json({ subscriptionId: id, replayed });
   } catch (error) {

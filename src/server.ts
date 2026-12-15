@@ -17,6 +17,7 @@ import vm from "vm";
 import { GetCustomCollections } from "./customizations/CustomCollections";
 import type { OutboxRelay } from "./events/outbox/OutboxRelay";
 import { StartOutbox } from "./events/outbox/StartOutbox";
+import { StartAudit } from "./audit/StartAudit";
 import { CustomEntities } from "./customizations/CustomEntities";
 import { eventSubscriptionsSync, webHooksSync } from "./hooks/WebHooksSync";
 import { messageBusService } from "./messageBusService";
@@ -137,6 +138,8 @@ const start = async () => {
       // Never throws: if the rules can't be loaded, the pod reports not
       // ready (/probes/ready) until a refresh succeeds.
       await AccessRulesRegistry.Start(payload, process.env as any);
+      // Never throws: TTL index and the one-off copy of admin-operations.
+      await StartAudit(payload, process.env);
       try {
         await webHooksSync.Start(payload);
         await eventSubscriptionsSync.Start(payload);
