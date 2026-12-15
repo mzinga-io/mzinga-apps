@@ -6,11 +6,17 @@
  */
 export const EVENT_SUBSCRIPTIONS_SLUG = "event-subscriptions";
 
+/** Type (and RabbitMQ routing key) of the events sent by "Send test event". */
+export const TEST_EVENT_TYPE = "mzinga.test";
+
 /**
  * `req.context` key where collection hooks leave values for the management
  * API response only, such as a newly generated signing secret (shown once).
  */
 export const RESPONSE_EXTRAS_CONTEXT = "mzingaResponseExtras";
+
+/** `req.context` flag that lets Mzinga's own code write the encrypted secrets. */
+export const SECRET_WRITE_CONTEXT = "mzingaSecretWrite";
 
 /** `req.context` flag that allows changing a subscription owned by a pipeline (ES4). */
 export const MANAGED_WRITE_CONTEXT = "mzingaManagedWrite";

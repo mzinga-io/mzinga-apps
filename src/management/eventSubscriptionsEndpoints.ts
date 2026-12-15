@@ -6,7 +6,9 @@ import {
   EVENT_SUBSCRIPTIONS_SLUG,
   FromResource,
   RESPONSE_EXTRAS_CONTEXT,
+  SECRET_WRITE_CONTEXT,
   SafeUrl,
+  TEST_EVENT_TYPE,
   ToResource,
 } from "../events/subscriptions/SubscriptionModel";
 import type {
@@ -19,6 +21,9 @@ import {
   webHookRegistry,
 } from "../hooks/WebHooks";
 import { CollectionCatalog } from "../utils/CollectionCatalog";
+import { BuildEnvelope } from "../events/envelope";
+import { Outbox } from "../events/outbox/OutboxStore";
+import { RotateSecrets, SecretKeys } from "../events/subscriptions/Signing";
 import {
   CheckIfMatch,
   ETagOf,
@@ -359,6 +364,171 @@ export const deleteEventSubscription = async (
 const CreatedExtras = (req: PayloadRequest): Body =>
   (ContextOf(req)[RESPONSE_EXTRAS_CONTEXT] as Body) || {};
 
+const MAX_GRACE_SECONDS = 7 * 24 * 3600;
+const DEFAULT_GRACE_SECONDS = 24 * 3600;
+
+/**
+ * POST /event-subscriptions/:id/rotate-secret: new signing secret, returned
+ * once; the previous one also signs for `graceSeconds` (default 24 h).
+ */
+export const rotateSecret = async (req: PayloadRequest, res: Response) => {
+  if (!RequireAdmin(req, res)) return;
+  const body = (req.body || {}) as { graceSeconds?: unknown };
+  const grace =
+    body.graceSeconds === undefined
+      ? DEFAULT_GRACE_SECONDS
+      : Number(body.graceSeconds);
+  if (!Number.isInteger(grace) || grace < 0 || grace > MAX_GRACE_SECONDS) {
+    Fail(
+      res,
+      400,
+      "invalid",
+      `graceSeconds must be an integer from 0 to ${MAX_GRACE_SECONDS}`,
+      "graceSeconds",
+    );
+    return;
+  }
+  try {
+    const existing = (await req.payload
+      .findByID({
+        collection: EVENT_SUBSCRIPTIONS_SLUG,
+        id: String(req.params.id),
+        showHiddenFields: true,
+        ...local(req),
+      })
+      .catch((error) => {
+        if ((error as { status?: number })?.status === 404) return null;
+        if ((error as Error)?.name === "CastError") return null;
+        throw error;
+      })) as unknown as EventSubscriptionDoc | null;
+    if (!existing) {
+      Fail(res, 404, "not_found", "Subscription not found");
+      return;
+    }
+    if (!CheckIfMatch(req, res, existing)) return;
+    if (!existing.signingEnabled) {
+      Fail(
+        res,
+        409,
+        "conflict",
+        "Signing is not enabled on this subscription",
+        "signing.enabled",
+      );
+      return;
+    }
+    const now = new Date();
+    const version = (existing.secretVersion || 0) + 1;
+    const { secret, secrets } = RotateSecrets(
+      existing.signingSecrets,
+      version,
+      SecretKeys(process.env),
+      now,
+      grace,
+    );
+    const context = ContextOf(req);
+    context[SECRET_WRITE_CONTEXT] = true;
+    const doc = (await req.payload.update({
+      collection: EVENT_SUBSCRIPTIONS_SLUG,
+      id: existing.id,
+      data: {
+        signingSecrets: secrets,
+        secretVersion: version,
+        rotatedAt: now.toISOString(),
+      },
+      ...local(req),
+    })) as unknown as EventSubscriptionDoc;
+    delete context[SECRET_WRITE_CONTEXT];
+    req.payload.logger?.info(
+      `[MANAGEMENT] Signing secret of subscription ${existing.id} rotated to version ${version} by ${req.user?.collection}:${req.user?.id}`,
+    );
+    Send(res, 200, doc, { secret });
+  } catch (error) {
+    SendError(req, res, error);
+  }
+};
+
+/**
+ * POST /event-subscriptions/:id/test: a `mzinga.test` event for this
+ * subscription only, through the outbox. Not for v1 RabbitMQ subscriptions:
+ * their exchange is shared by every v1 consumer.
+ */
+export const sendTestEvent = async (req: PayloadRequest, res: Response) => {
+  if (!RequireAdmin(req, res)) return;
+  if (!Outbox.store) {
+    Fail(res, 503, "unavailable", "The outbox is not running on this instance");
+    return;
+  }
+  try {
+    const doc = await FindById(req, String(req.params.id));
+    if (!doc) {
+      Fail(res, 404, "not_found", "Subscription not found");
+      return;
+    }
+    const resource = ToResource(doc);
+    if (resource.target.type === "rabbitmq" && resource.envelopeVersion === 1) {
+      Fail(
+        res,
+        409,
+        "conflict",
+        "Test events are not sent to v1 RabbitMQ subscriptions: every v1 consumer would receive them",
+      );
+      return;
+    }
+    const data = {
+      test: true,
+      subscription: { id: resource.id, key: resource.key },
+      message: "Test event from Mzinga",
+    };
+    const envelope = BuildEnvelope({
+      type: TEST_EVENT_TYPE,
+      data,
+      subject: `${EVENT_SUBSCRIPTIONS_SLUG}/${resource.id}`,
+      context: {
+        origin: `${req.user?.collection === "api-clients" ? "apiclient" : "user"}:${req.user?.id}`,
+        hops: 0,
+      },
+      tenant: process.env.TENANT,
+      environment: process.env.ENV,
+    });
+    await Outbox.store.Insert({
+      eventId: envelope.id,
+      type: TEST_EVENT_TYPE,
+      subject: envelope.subject,
+      ...(resource.envelopeVersion === 2
+        ? { v2Body: JSON.stringify(envelope) }
+        : {
+            v1Body: JSON.stringify({
+              hook: {
+                envKey: TEST_EVENT_TYPE,
+                key: doc.collectionSlug,
+                type: "test",
+              },
+              data,
+            }),
+          }),
+      destinations: [
+        {
+          index: 0,
+          target:
+            resource.target.type === "http"
+              ? { type: "http", url: resource.target.url }
+              : { type: "rabbitmq" },
+          envelopeVersion: resource.envelopeVersion,
+          source: "subscription",
+          subscriptionId: resource.id,
+          subscriptionKey: resource.key,
+          status: "pending",
+          attempts: 0,
+          nextAttemptAt: new Date(),
+        },
+      ],
+    });
+    res.status(202).json({ eventId: envelope.id });
+  } catch (error) {
+    SendError(req, res, error);
+  }
+};
+
 /** What can be subscribed to: every collection with its hooks and top-level fields. */
 export const getEventTypes = async (req: PayloadRequest, res: Response) => {
   if (!RequireAdmin(req, res)) return;
@@ -382,6 +552,8 @@ export const eventSubscriptionsEndpoints: Endpoint[] = [
     method: "put",
     handler: putEventSubscriptionByKey,
   },
+  { path: `${BASE}/:id/rotate-secret`, method: "post", handler: rotateSecret },
+  { path: `${BASE}/:id/test`, method: "post", handler: sendTestEvent },
   { path: `${BASE}/:id`, method: "get", handler: getEventSubscription },
   { path: `${BASE}/:id`, method: "patch", handler: patchEventSubscription },
   { path: `${BASE}/:id`, method: "delete", handler: deleteEventSubscription },

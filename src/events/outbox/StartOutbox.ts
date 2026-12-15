@@ -4,6 +4,12 @@ import { CLOUDEVENTS_CONTENT_TYPE } from "../envelope";
 import type { EventEnvelope } from "../envelope";
 import { webHookRegistry } from "../../hooks/WebHooks";
 import { messageBusService } from "../../messageBusService";
+import {
+  ActiveSecrets,
+  Decrypt,
+  SecretKeys,
+  SignedHeaders,
+} from "../subscriptions/Signing";
 import type { EventSubscriptionDoc } from "../subscriptions/SubscriptionModel";
 import { MZingaLogger } from "../../utils/MZingaLogger";
 import { DEFAULT_RELAY_OPTIONS, OutboxRelay } from "./OutboxRelay";
@@ -59,6 +65,7 @@ export const CreateDeliver =
     subscriptions: SubscriptionLookup = webHookRegistry,
   ): Deliver =>
   async (record, destination): Promise<DeliveryResult> => {
+    let subscription: EventSubscriptionDoc | undefined;
     if (destination.source === "subscription" && destination.subscriptionId) {
       if (!subscriptions.HasSubscriptionDocuments()) {
         return {
@@ -67,7 +74,7 @@ export const CreateDeliver =
           attempted: false,
         };
       }
-      const subscription = subscriptions.GetSubscriptionDocument(
+      subscription = subscriptions.GetSubscriptionDocument(
         destination.subscriptionId,
       );
       if (!subscription || subscription.enabled === false) {
@@ -104,11 +111,22 @@ export const CreateDeliver =
       }
       return { ok: true };
     }
+    const headers: Record<string, string> = {
+      "Content-Type": v2 ? CLOUDEVENTS_CONTENT_TYPE : "application/json",
+    };
+    // Only v2 is signed: the v1 request stays byte-identical in 1.x (ES2).
+    if (v2) {
+      const secrets = SigningSecrets(env, destination, subscription);
+      if (secrets.length) {
+        Object.assign(
+          headers,
+          SignedHeaders(secrets, record.eventId, body, new Date()),
+        );
+      }
+    }
     const response = await fetchFn(destination.target.url, {
       method: "POST",
-      headers: {
-        "Content-Type": v2 ? CLOUDEVENTS_CONTENT_TYPE : "application/json",
-      },
+      headers,
       body,
       signal: AbortSignal.timeout(
         positive(env.OUTBOX_HTTP_TIMEOUT_MS, DEFAULT_HTTP_TIMEOUT_MS),
@@ -123,6 +141,29 @@ export const CreateDeliver =
     }
     return { ok: true, statusCode: response.status };
   };
+
+/**
+ * Secrets that sign a v2 HTTP delivery, newest first: the subscription's
+ * (decrypted), or HOOKS_SIGNING_SECRET for env subscriptions. Throws when a
+ * secret can't be decrypted (key missing): the attempt fails and is retried.
+ */
+export const SigningSecrets = (
+  env: Env,
+  destination: { source: string },
+  subscription?: EventSubscriptionDoc,
+): string[] => {
+  if (destination.source === "env") {
+    const secret = String(env.HOOKS_SIGNING_SECRET ?? "").trim();
+    return secret ? [secret] : [];
+  }
+  if (destination.source !== "subscription" || !subscription?.signingEnabled) {
+    return [];
+  }
+  const keys = SecretKeys(env);
+  return ActiveSecrets(subscription.signingSecrets, new Date()).map((s) =>
+    Decrypt(s, keys),
+  );
+};
 
 export const RelayOptionsFromEnv = (env: Env, owner: string) => ({
   owner,

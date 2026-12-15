@@ -159,6 +159,8 @@ export class WebHooksSync {
         page,
         sort: "createdAt",
         overrideAccess: true,
+        // event-subscriptions keep their encrypted signing secrets hidden.
+        showHiddenFields: true,
       });
       docs.push(...result.docs);
       hasNextPage = Boolean(result.hasNextPage);
