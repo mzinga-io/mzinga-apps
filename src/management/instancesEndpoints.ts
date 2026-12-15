@@ -1,4 +1,4 @@
-import crypto from "node:crypto";
+import crypto from "crypto";
 import type { Response } from "express";
 import type { Endpoint } from "mzinga/config";
 import type { PayloadRequest } from "mzinga/types";

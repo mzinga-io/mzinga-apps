@@ -1,5 +1,5 @@
-import fs from "node:fs";
-import https from "node:https";
+import fs from "fs";
+import https from "https";
 
 /**
  * Rolling restart of the tenant's Mzinga Deployments (decision AO2): the same

@@ -188,6 +188,7 @@ const config = {
             child_process: false,
             crypto: false,
             fs: false,
+            https: false,
             util: require.resolve("util/"),
             worker_threads: false,
             tty: require.resolve("tty-browserify"),
