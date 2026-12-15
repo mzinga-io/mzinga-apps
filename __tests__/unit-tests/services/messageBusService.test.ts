@@ -66,6 +66,22 @@ describe("services", () => {
       expect(messageBusService.isConnected()).toBeFalsy();
     });
     describe("Connection", () => {
+      it("never logs the RabbitMQ password", async () => {
+        await messageBusService.connect(
+          "amqp://mzinga:s3cr3t@rabbitmq:5672/tenant?password=s3cr3t",
+        );
+        const logged = [
+          ...mockLogger.debug.mock.calls,
+          ...mockLogger.info.mock.calls,
+          ...mockLogger.error.mock.calls,
+        ]
+          .flat()
+          .map(String)
+          .join("\n");
+        expect(logged).toContain("amqp://mzinga:***@rabbitmq:5672/tenant");
+        expect(logged).not.toContain("s3cr3t");
+      });
+
       it("should successfully connect to RabbitMQ", async () => {
         const url = "amqp://localhost:5672";
         await messageBusService.connect(url);
