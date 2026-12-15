@@ -240,6 +240,8 @@ Built-in roles are created at startup and can't be changed or deleted:
 | **Can manage their own API key** (`apiKeySelfService`) | Enabling, disabling and changing the user's own API key. Admins can always manage every user's key. |
 | **Can read the audit log** (`auditRead`) | Reading the audit log, in the backoffice and through the management API. Admins can always read it. |
 
+The management API lists roles read-only: `GET /api/management/v1/roles` (built-in and custom roles with all their capabilities) and `GET /api/management/v1/roles/:id`, for admins.
+
 A role without capabilities grants nothing on its own: use it in custom entity `accessByRoles`. Only admins can change a user's roles. A user can't be given a role that doesn't exist; roles from single sign-on that don't exist in Mzinga are ignored (logged as a warning).
 
 **Deprecated variables** (removed in Mzinga 2.0). While set, they keep working:
