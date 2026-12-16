@@ -5,6 +5,7 @@ on:
   push:
     branches:
       - main
+      - release/2.0
     paths-ignore:
       - docker-compose.yml
 
@@ -19,20 +20,23 @@ env:
   TEST_NAMESPACE: mzinga-e2e-tests
   PAYLOAD_PUBLIC_SERVER_URL: https://admin-mzinga-e2e.mzinga.io
   ACR_NAME: newesissrl
+  # Mzinga 2.0 work (apps 1.0): pushes to release/2.0 and PRs into it.
+  # They test inside the job instead of the shared e2e namespace (R-2.0d).
+  RELEASE_2_0: ${{ github.ref == 'refs/heads/release/2.0' || github.base_ref == 'release/2.0' }}
 
 jobs:
   set-version:
     name: Set Version and Image Names
     runs-on: [self-hosted]
     outputs:
-      version: ${{ steps.gitversion.outputs.fullSemVer }}
+      version: ${{ steps.version20.outputs.version || steps.gitversion.outputs.fullSemVer }}
       api_image: mzinga/payload/gh/api${{ steps.setImageSuffix.outputs.image_suffix }}
       bo_image: mzinga/payload/gh/backoffice${{ steps.setImageSuffix.outputs.image_suffix }}
     steps:
       - name: set image suffix
         id: setImageSuffix
         run: |
-          if [[ "${{ github.event_name }}" == "pull_request" ]]; then
+          if [[ "${{ github.event_name }}" == "pull_request" || "$RELEASE_2_0" == "true" ]]; then
             echo "image_suffix=/unstable" >> $GITHUB_OUTPUT
           else
             echo "image_suffix=" >> $GITHUB_OUTPUT
@@ -41,19 +45,31 @@ jobs:
         with:
           fetch-depth: 0
 
+      # GitVersion would read 2.0 from the branch name; apps' next major is 1.0.
+      - name: Version for release/2.0
+        id: version20
+        if: ${{ env.RELEASE_2_0 == 'true' }}
+        run: |
+          if [[ "${{ github.event_name }}" == "pull_request" ]]; then
+            echo "version=1.0.0-pr.${{ github.event.pull_request.number }}.${{ github.run_number }}" >> $GITHUB_OUTPUT
+          else
+            echo "version=1.0.0-alpha.${{ github.run_number }}" >> $GITHUB_OUTPUT
+          fi
+
       - name: Setup .NET
+        if: ${{ env.RELEASE_2_0 != 'true' }}
         uses: actions/setup-dotnet@v6
         with:
           dotnet-version: '11.0.x'
       
       - uses: gittools/actions/gitversion/setup@v5.0.0
+        if: ${{ env.RELEASE_2_0 != 'true' }}
         with:
           versionSpec: '7.0.x'
           
       - id: gitversion
+        if: ${{ env.RELEASE_2_0 != 'true' }}
         uses: gittools/actions/gitversion/execute@v5.0.0
-
-      - run: echo "${{ steps.gitversion.outputs.fullSemVer }}" > version.txt
 
   build-api:
     needs: set-version
@@ -158,6 +174,7 @@ jobs:
     name: E2E (deploy, test, decide)
     needs: [build-api, build-backoffice, set-version]
     runs-on: [self-hosted]
+    if: ${{ github.ref != 'refs/heads/release/2.0' && github.base_ref != 'release/2.0' }}
     concurrency:
       group: ${{ github.workflow }}-e2e-environment
       queue: max
@@ -311,6 +328,81 @@ jobs:
             || echo "::error::Rollback of mzinga-bo failed"
 
           exit 1
+
+  integration:
+    # release/2.0 only (R-2.0d): the API image this run built, with its own
+    # MongoDB and RabbitMQ, all inside the job. Nothing is deployed.
+    name: Integration (API image in CI)
+    needs: [build-api, set-version]
+    runs-on: [self-hosted]
+    if: ${{ github.ref == 'refs/heads/release/2.0' || github.base_ref == 'release/2.0' }}
+    env:
+      API_IMAGE_REF: ${{ needs.set-version.outputs.api_image }}:${{ needs.set-version.outputs.version }}
+      SERVER_URL: http://127.0.0.1:3000
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '26'
+
+      - name: Docker login
+        run: echo "${{ secrets.ACR_PASSWORD }}" | docker login $ACR_NAME.azurecr.io -u ${{ secrets.ACR_USERNAME }} --password-stdin
+
+      - name: Start MongoDB and RabbitMQ
+        run: .github/scripts/ci-services.sh
+
+      - name: Start the API image
+        run: |
+          docker rm -f mzinga-ci-api >/dev/null 2>&1 || true
+          hooks=()
+          for collection in ORGANIZATIONS PROJECTS ENVIRONMENTS; do
+            for event in AFTERCHANGE AFTERDELETE; do
+              hooks+=(-e "HOOKSURL_${collection}_${event}=rabbitmq")
+            done
+          done
+          # Throwaway values for a database that lives only for this job.
+          docker run -d --name mzinga-ci-api --network mzinga-ci -p 3000:3000 \
+            -e PAYLOAD_SECRET="$(openssl rand -hex 32)" \
+            -e TENANT=ci \
+            -e PAYLOAD_DISABLE_ADMIN=true \
+            -e PAYLOAD_PUBLIC_SERVER_URL="$SERVER_URL" \
+            -e MONGODB_URI="mongodb://mongo:27017/mzinga?replicaSet=rs0" \
+            -e RABBITMQ_URL="amqp://mzinga-ci:mzinga-ci@rabbitmq:5672" \
+            "${hooks[@]}" \
+            "$ACR_NAME.azurecr.io/$API_IMAGE_REF"
+
+      - name: Create the test user and API key
+        run: |
+          key=$(.github/scripts/ci-api-key.sh)
+          echo "::add-mask::$key"
+          echo "API_KEY=$key" >> "$GITHUB_ENV"
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Run unit and integration tests
+        id: tests
+        env:
+          PAYLOAD_PUBLIC_SERVER_URL: ${{ env.SERVER_URL }}
+          RABBITMQ_URL: amqp://mzinga-ci:mzinga-ci@127.0.0.1:5672
+        run: npm run coverage
+
+      - name: Upload test results
+        if: ${{ !cancelled() && steps.tests.outcome != 'skipped' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: junit-results
+          path: junit.xml
+
+      - name: API log
+        if: ${{ failure() }}
+        run: docker logs --tail 300 mzinga-ci-api || true
+
+      - name: Stop containers
+        if: ${{ always() }}
+        run: |
+          docker rm -f mzinga-ci-api mzinga-ci-mongo mzinga-ci-rabbitmq >/dev/null 2>&1 || true
+          docker network rm mzinga-ci >/dev/null 2>&1 || true
 
   tag:
     name: Push Git Tag
