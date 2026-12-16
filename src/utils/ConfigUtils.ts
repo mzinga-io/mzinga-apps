@@ -1,9 +1,8 @@
 import { cachePlugin } from "@aengz/payload-redis-cache";
 import formBuilder from "@mzinga/plugin-form-builder";
 import seo from "@mzinga/plugin-seo";
-import { exportCollectionsPlugin } from "@newesissrl/payload-exportcollections-plugin";
-import LoginButton from "@newesissrl/payload-zitadel-plugin/dist/components/LoginButton";
-import { ZitadelStrategyPlugin } from "@newesissrl/payload-zitadel-plugin/dist/plugins/ZitadelStrategyPlugin";
+import { exportCollectionsPlugin } from "@mzinga/plugin-export-collections";
+import { OIDCStrategyPlugin, readSettings } from "@mzinga/plugin-oidc";
 import payload from "mzinga";
 import type { Config, SanitizedConfig } from "mzinga/config";
 import sanitizeCollection from "mzinga/dist/collections/config/sanitize";
@@ -810,17 +809,9 @@ export class ConfigUtils {
       ...this.GetDefaultFormSubmissionsAccess(),
       ...this.GetAccessForPlugins(extendsFormSubmissions),
     };
-    const zitadelPlugin = ZitadelStrategyPlugin({
-      ui: {
-        LoginButton: LoginButton,
-      },
-      auth: {
-        authorizeEndpoint:
-          this.config.Env?.PAYLOAD_PUBLIC_ZITADEL_AUTHORIZE_ENDPOINT,
-        clientID: this.config.Env?.PAYLOAD_PUBLIC_ZITADEL_CLIENT_ID,
-        redirectUri: this.config.Env?.PAYLOAD_PUBLIC_ZITADEL_REDIRECT_URI,
-        organizationId: this.config.Env?.PAYLOAD_PUBLIC_ZITADEL_ORGANIZATION_ID,
-      },
+    // The plugin reads its settings itself: `*_OIDC_*` variables first, the
+    // `PAYLOAD_PUBLIC_ZITADEL_*` names as fallback with a warning (P2, P7).
+    const oidcPlugin = OIDCStrategyPlugin({
       fieldsMappings: [
         {
           from: "given_name",
@@ -931,9 +922,7 @@ export class ConfigUtils {
       }),
     );
     plugins.push(
-      exportCollectionsPlugin({
-        rootDir: this.config.Env?.TENANT,
-      }),
+      exportCollectionsPlugin(),
     );
     const collectionsSlugs = [
       Slugs.Stories,
@@ -977,13 +966,9 @@ export class ConfigUtils {
         );
       }
     }
-    if (
-      this.config.Env?.PAYLOAD_PUBLIC_ZITADEL_CLIENT_ID &&
-      EnvUtils.GetAsBoolean(
-        this.config.Env?.PAYLOAD_PUBLIC_ENABLE_ZITADEL_PLUGIN,
-      )
-    ) {
-      plugins.push(zitadelPlugin);
+    const oidc = readSettings(this.config.Env || process.env);
+    if (oidc.enabled && oidc.clientID) {
+      plugins.push(oidcPlugin);
     }
     plugins.push(CloudStoragePlugin.Get(this.config.Env));
     return plugins;

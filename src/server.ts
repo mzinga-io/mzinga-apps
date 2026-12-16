@@ -1,6 +1,6 @@
 import { initRedis } from "@aengz/payload-redis-cache";
 import nodemailerSendgrid from "@newesissrl/nodemailer-sendgrid";
-import { ZitadelRoutes } from "@newesissrl/payload-zitadel-plugin/dist/routes";
+import { OIDCRoutes, readSettings } from "@mzinga/plugin-oidc";
 import assert from "assert";
 import cookieParser from "cookie-parser";
 import dotenv from "dotenv";
@@ -145,11 +145,9 @@ const start = async () => {
   });
   DBUtils.createUpdatedAtDescIndexes(payload);
   GraphQLUtils.generateSchema(payload);
-  if (
-    process.env.PAYLOAD_PUBLIC_ZITADEL_REDIRECT_URI &&
-    EnvUtils.GetAsBoolean(process.env.PAYLOAD_PUBLIC_ENABLE_ZITADEL_PLUGIN)
-  ) {
-    ZitadelRoutes(app);
+  const oidc = readSettings(process.env);
+  if (oidc.enabled && oidc.redirectUri) {
+    OIDCRoutes(app);
   }
   app.get("/probes/backoffice/health", async (_, res) => {
     if (!(await fs.stat(envConfigPath))) {

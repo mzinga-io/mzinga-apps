@@ -1,5 +1,4 @@
 import fs from "fs/promises";
-import { createRequire } from "module";
 import type { Payload } from "mzinga";
 import type { PayloadRequest } from "mzinga/types";
 import path from "path";
@@ -57,21 +56,8 @@ const getFiles = (doc: UploadDoc) => {
   }));
 };
 
-/** The parts of the Mongo and Postgres adapters used by setPrefix. */
-type PrefixWritableDB = Payload["db"] & {
-  drizzle?: {
-    update: (table: unknown) => {
-      set: (values: { prefix: string }) => {
-        where: (condition: unknown) => Promise<unknown>;
-      };
-    };
-  };
-  tableNameMap?: Map<string, string>;
-  tables?: Record<string, { id: unknown; prefix?: unknown }>;
-};
-
 /**
- * Sets only the `prefix` column/field, without running collection hooks,
+ * Sets only the `prefix` field, without running collection hooks,
  * so no webhooks or other side effects fire for these documents.
  */
 const setPrefix = async (
@@ -80,22 +66,8 @@ const setPrefix = async (
   id: string | number,
   prefix: string,
 ) => {
-  const db = payload.db as PrefixWritableDB;
-  if (db.name === "postgres") {
-    // updateOne() rewrites relationship and locale rows from `data`, so a partial
-    // update is not safe there. Update the single text column instead.
-    const pgRequire = createRequire(require.resolve("@mzinga/db-postgres"));
-    const { eq } = pgRequire("drizzle-orm");
-    const toSnakeCase = pgRequire("to-snake-case");
-    const table = db.tables?.[db.tableNameMap?.get(toSnakeCase(slug)) ?? ""];
-    if (!table?.prefix || !db.drizzle) {
-      throw new Error(`table for "${slug}" has no prefix column`);
-    }
-    await db.drizzle.update(table).set({ prefix }).where(eq(table.id, id));
-    return;
-  }
-  // MongoDB: findOneAndUpdate with a plain object is a partial $set.
-  await db.updateOne({
+  // findOneAndUpdate with a plain object is a partial $set.
+  await payload.db.updateOne({
     collection: slug,
     data: { prefix },
     req: {} as PayloadRequest,
