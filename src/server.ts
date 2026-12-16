@@ -1,3 +1,5 @@
+// Must stay the first import: other modules read the environment when loaded.
+import "./mzingaEnv";
 import { initRedis } from "@aengz/payload-redis-cache";
 import nodemailerSendgrid from "@newesissrl/nodemailer-sendgrid";
 import { OIDCRoutes, readSettings } from "@mzinga/plugin-oidc";
