@@ -86,6 +86,7 @@
     "http-status": "^2.1.0",
     "jsoneditor-react": "^3.1.2",
     "monaco-editor": "^0.56.0",
+    "mongodb": "4.17.2",
     "mzinga": "2.0.0-alpha.1",
     "node-polyfill-webpack-plugin": "^4.0.0",
     "nodemailer": "^7.0.13",

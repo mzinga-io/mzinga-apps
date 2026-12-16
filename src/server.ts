@@ -22,6 +22,7 @@ import type { OutboxRelay } from "./events/outbox/OutboxRelay";
 import { StartOutbox } from "./events/outbox/StartOutbox";
 import { StartAudit } from "./audit/StartAudit";
 import { CustomEntities } from "./customizations/CustomEntities";
+import { ImportCustomEntityFiles } from "./customizations/ImportCustomEntityFiles";
 import { eventSubscriptionsSync, webHooksSync } from "./hooks/WebHooksSync";
 import { messageBusService } from "./messageBusService";
 import { DBUtils } from "./utils/DBUtils";
@@ -123,6 +124,14 @@ const start = async () => {
         await RolesRegistry.Start(payload, process.env as any);
       } catch (error) {
         MZingaLogger.Instance?.error(`[ROLES] Could not load roles: ${error}`);
+      }
+      // After the roles: definitions are validated against them.
+      try {
+        await ImportCustomEntityFiles(payload, customEntities);
+      } catch (error) {
+        MZingaLogger.Instance?.error(
+          `[CUSTOM-ENTITIES] Could not move definition files into the collection: ${error}`,
+        );
       }
       // Never throws: if the rules can't be loaded, the pod reports not
       // ready (/probes/ready) until a refresh succeeds.
