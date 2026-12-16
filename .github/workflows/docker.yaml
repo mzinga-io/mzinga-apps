@@ -367,6 +367,7 @@ jobs:
           # Same port inside and outside, so PAYLOAD_PUBLIC_SERVER_URL works from both.
           docker run -d --name mzinga-ci-api --network mzinga-ci -p "$API_HOST_PORT:$API_HOST_PORT" \
             -e PORT="$API_HOST_PORT" \
+            --add-host "mongo:$MONGO_IP" --add-host "rabbitmq:$RABBITMQ_IP" \
             -e PAYLOAD_SECRET="$(openssl rand -hex 32)" \
             -e TENANT=ci \
             -e PAYLOAD_DISABLE_ADMIN=true \

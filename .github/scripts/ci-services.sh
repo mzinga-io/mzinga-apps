@@ -17,7 +17,8 @@ RABBITMQ_HOST_PORT=${RABBITMQ_HOST_PORT:-35672}
 docker rm -f mzinga-ci-mongo mzinga-ci-rabbitmq >/dev/null 2>&1 || true
 docker network inspect "$NETWORK" >/dev/null 2>&1 || docker network create "$NETWORK" >/dev/null
 
-docker run -d --name mzinga-ci-mongo --network "$NETWORK" --network-alias mongo \
+# --hostname: mongod must resolve its own replica set member name without DNS.
+docker run -d --name mzinga-ci-mongo --network "$NETWORK" --network-alias mongo --hostname mongo \
   "$MONGO_IMAGE" --replSet rs0 --bind_ip_all >/dev/null
 docker run -d --name mzinga-ci-rabbitmq --network "$NETWORK" --network-alias rabbitmq \
   -e RABBITMQ_DEFAULT_USER="$RABBITMQ_USER" -e RABBITMQ_DEFAULT_PASS="$RABBITMQ_PASSWORD" \
@@ -39,9 +40,24 @@ for _ in $(seq 1 30); do
 done
 [ "$primary" = true ] || { echo "MongoDB did not become primary"; exit 1; }
 
+rabbitmq_ready=false
 for _ in $(seq 1 60); do
-  docker exec mzinga-ci-rabbitmq rabbitmq-diagnostics -q check_port_connectivity >/dev/null 2>&1 && { echo "MongoDB and RabbitMQ are ready"; exit 0; }
+  if docker exec mzinga-ci-rabbitmq rabbitmq-diagnostics -q check_port_connectivity >/dev/null 2>&1; then
+    rabbitmq_ready=true
+    break
+  fi
   sleep 2
 done
-echo "RabbitMQ did not start"
-exit 1
+[ "$rabbitmq_ready" = true ] || { echo "RabbitMQ did not start"; exit 1; }
+
+# Docker's embedded DNS isn't reliable on the Docker-in-Docker runners
+# (getaddrinfo EAI_AGAIN): containers that need these services get the
+# addresses with --add-host instead.
+ip_of() { docker inspect -f "{{(index .NetworkSettings.Networks \"$NETWORK\").IPAddress}}" "$1"; }
+MONGO_IP=$(ip_of mzinga-ci-mongo)
+RABBITMQ_IP=$(ip_of mzinga-ci-rabbitmq)
+echo "MongoDB ($MONGO_IP) and RabbitMQ ($RABBITMQ_IP) are ready"
+if [ -n "${GITHUB_ENV:-}" ]; then
+  echo "MONGO_IP=$MONGO_IP" >> "$GITHUB_ENV"
+  echo "RABBITMQ_IP=$RABBITMQ_IP" >> "$GITHUB_ENV"
+fi
