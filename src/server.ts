@@ -22,7 +22,12 @@ import type { OutboxRelay } from "./events/outbox/OutboxRelay";
 import { StartOutbox } from "./events/outbox/StartOutbox";
 import { StartAudit } from "./audit/StartAudit";
 import { CustomEntities } from "./customizations/CustomEntities";
+import {
+  CustomEntitiesSync,
+  CustomEntitiesSyncInterval,
+} from "./customizations/CustomEntitiesSync";
 import { ImportCustomEntityFiles } from "./customizations/ImportCustomEntityFiles";
+import { IsLiveRegistrationEnabled } from "./customizations/LiveCustomEntities";
 import { eventSubscriptionsSync, webHooksSync } from "./hooks/WebHooksSync";
 import { messageBusService } from "./messageBusService";
 import { DBUtils } from "./utils/DBUtils";
@@ -34,6 +39,11 @@ import { AccessRulesRegistry } from "./utils/AccessRulesRegistry";
 import { RolesRegistry } from "./utils/RolesRegistry";
 DBUtils.fixBooleanType();
 const customEntities = new CustomEntities(process.env.TENANT);
+const customEntitiesSync = IsLiveRegistrationEnabled(process.env)
+  ? new CustomEntitiesSync(customEntities, {
+      intervalMs: CustomEntitiesSyncInterval(process.env),
+    })
+  : null;
 const mongoURLRegex = new RegExp(/mongodb:\/\/([\S]*):(\d*)\//i);
 dotenv.config();
 ProcessUtils.LogUnhandledRejections(MZingaLogger.Instance);
@@ -133,6 +143,9 @@ const start = async () => {
           `[CUSTOM-ENTITIES] Could not move definition files into the collection: ${error}`,
         );
       }
+      // Plain custom entities, registered at runtime (LR1). Before the access
+      // rules, which may target them. Never throws.
+      await customEntitiesSync?.Start(payload);
       // Never throws: if the rules can't be loaded, the pod reports not
       // ready (/probes/ready) until a refresh succeeds.
       await AccessRulesRegistry.Start(payload, process.env as any);
@@ -210,6 +223,10 @@ const start = async () => {
       res.status(503).send("Access rules not loaded");
       return;
     }
+    if (customEntitiesSync && !customEntitiesSync.IsReady()) {
+      res.status(503).send("Custom entities not loaded");
+      return;
+    }
     const { url } = req.payload.db;
     if (!url) {
       res.sendStatus(500);
@@ -250,6 +267,7 @@ const start = async () => {
 start().catch(ProcessUtils.ExitOnStartupFailure(MZingaLogger.Instance));
 process.on("SIGINT", async function () {
   AccessRulesRegistry.Stop();
+  await customEntitiesSync?.Stop();
   await webHooksSync.Stop();
   await eventSubscriptionsSync.Stop();
   await outboxRelay?.Stop();

@@ -5,6 +5,7 @@ import {
   CustomEntitiesJsonEditorCell,
   CustomEntitiesJsonEditorField,
 } from "../components/fields/CustomEntitiesJsonEditor";
+import { DefinitionReferences } from "../customizations/LiveCustomEntities";
 import { bySlugEndpoints } from "../endpoints";
 import { SlugField } from "../fields";
 import { AccessUtils, ConfigUtils, SlugUtils } from "../utils";
@@ -71,6 +72,42 @@ const CustomEntities: CollectionConfig = {
           throw warning.message;
         }
         return data;
+      },
+    ],
+    // A collection can't be removed while others point to it: the definition
+    // would be gone but the collection would stay until a restart.
+    beforeDelete: [
+      async ({ req, id }) => {
+        const { payload } = req;
+        const doc: any = await payload.findByID({
+          collection: Slugs.CustomEntities,
+          id,
+          depth: 0,
+          overrideAccess: true,
+          req,
+        });
+        const slug = doc?.jsonDefinition?.json?.slug || doc?.slug;
+        if (!slug || doc?.jsonDefinition?.json?.extends) {
+          return;
+        }
+        const others = await payload.find({
+          collection: Slugs.CustomEntities,
+          depth: 0,
+          pagination: false,
+          overrideAccess: true,
+          where: { id: { not_equals: id } },
+          req,
+        });
+        const referencedBy = others.docs
+          .map((other: any) => other?.jsonDefinition?.json)
+          .filter((json) => json && DefinitionReferences(json).has(slug))
+          .map((json) => json.slug || "(extension)");
+        if (referencedBy.length) {
+          throw new APIError(
+            `"${slug}" is referenced by ${referencedBy.join(", ")}: remove those relationships first.`,
+            400,
+          );
+        }
       },
     ],
   },

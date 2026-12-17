@@ -27,6 +27,11 @@ import { ConfigUtils } from "./utils/ConfigUtils";
 import { EnvUtils } from "./utils/EnvUtils";
 import { MZingaLogger } from "./utils/MZingaLogger";
 import { AttachAuditHooks } from "./audit/AuditHooks";
+import {
+  IsLiveRegistrationEnabled,
+  SetCustomEntityTransforms,
+  SplitCustomEntities,
+} from "./customizations/LiveCustomEntities";
 import { RecordAudit } from "./audit/AuditLog";
 import { auditLogEndpoints } from "./management/auditLogEndpoints";
 import { rolesEndpoints } from "./management/rolesEndpoints";
@@ -286,7 +291,15 @@ const buildConfigAsync = async () => {
       const body = await response.json();
       additionalCollections = Array.isArray(body) ? body : [];
     }
-    utils.FilterValidCollections(config, additionalCollections);
+    // On the server, plain custom entities are registered at runtime once
+    // mzinga is up (CustomEntitiesSync): they can then change without a
+    // restart. The admin UI in the browser still gets every definition.
+    const startupCollections =
+      typeof window === "undefined" &&
+      IsLiveRegistrationEnabled(process.env as Record<string, string>)
+        ? SplitCustomEntities(additionalCollections).startup
+        : additionalCollections;
+    utils.FilterValidCollections(config, startupCollections);
   } catch (e) {
     MZingaLogger.Instance?.error(e);
   }
@@ -312,6 +325,17 @@ const buildConfigAsync = async () => {
   utils.AttachIngestionEndpoints(builtConfig.collections);
   // Audit log (AO1): administration collections, including custom entity definitions.
   AttachAuditHooks(builtConfig.collections);
+  // The same steps for custom entities registered at runtime.
+  SetCustomEntityTransforms({
+    transform: (current, definition) =>
+      utils.AttachIngestionEndpoints([
+        utils.TransformCollection(current, definition),
+      ])[0],
+    attach: (collection) => {
+      utils.AttachWebHooks([collection]);
+      AttachAuditHooks([collection]);
+    },
+  });
 
   return builtConfig;
 };

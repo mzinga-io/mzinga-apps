@@ -57,6 +57,8 @@ export const ToAccessRule = (doc: any): AccessRule => ({
  */
 class Registry {
   private rules: AccessRule[] = [];
+  /** Rules as last loaded, before validation (Reapply needs the ones that targeted a missing collection). */
+  private loaded: AccessRule[] = [];
   private index = new Map<string, AccessRule[]>();
   private installed = new Map<string, Installed>();
   private warned = new Set<string>();
@@ -189,6 +191,18 @@ class Registry {
     this.installed.delete(key);
   }
 
+  /**
+   * Applies the last loaded rules again, for collections registered, updated
+   * or removed at runtime: the new collection objects get their wrappers at
+   * once, not at the next refresh.
+   */
+  Reapply(config: any): void {
+    if (this.state !== "ready") {
+      return;
+    }
+    this.SetRules(this.loaded, config);
+  }
+
   /** Reads the enabled rules from the database. */
   async Load(payload: any): Promise<AccessRule[]> {
     if (!payload?.collections?.[ACCESS_RULES_SLUG]) {
@@ -206,6 +220,7 @@ class Registry {
 
   async Refresh(payload: any): Promise<void> {
     const rules = await this.Load(payload);
+    this.loaded = rules;
     this.SetRules(rules, payload?.config);
     this.state = "ready";
   }
@@ -255,6 +270,7 @@ class Registry {
       this.restore(key, installed);
     }
     this.rules = [];
+    this.loaded = [];
     this.index = new Map();
     this.warned = new Set();
     this.state = "idle";
