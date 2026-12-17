@@ -1,6 +1,6 @@
 import type { PayloadRequest } from "mzinga/types";
 import { AccessUtils, Roles } from "../../../src/utils/AccessUtils";
-import { RolesUtils } from "../../../src/utils/RolesUtils";
+import { RolesRegistry } from "../../../src/utils/RolesRegistry";
 
 const withRoles = (roles?: string[], id = "user-1") =>
   ({
@@ -14,19 +14,7 @@ describe("utils", () => {
 
     afterEach(() => {
       process.env = { ...originalEnv };
-    });
-
-    describe("ParseRoles", () => {
-      it("trims, drops empty values and duplicates", () => {
-        expect(AccessUtils.ParseRoles(" admin, editor ,,admin", [])).toEqual([
-          "admin",
-          "editor",
-        ]);
-      });
-      it("returns the fallback for missing or empty values", () => {
-        expect(AccessUtils.ParseRoles(undefined, ["x"])).toEqual(["x"]);
-        expect(AccessUtils.ParseRoles(" , ", ["x"])).toEqual(["x"]);
-      });
+      RolesRegistry.SetCustomRoles([]);
     });
 
     describe("GetIsStaff / GetEdit", () => {
@@ -47,11 +35,23 @@ describe("utils", () => {
           expect(edit[op](withRoles([Roles.Public]))).toBe(false);
         }
       });
-      it("follows PAYLOAD_PUBLIC_CONTENT_WRITE_ROLES", () => {
+      it("ignores PAYLOAD_PUBLIC_CONTENT_WRITE_ROLES (no longer read)", () => {
         process.env.PAYLOAD_PUBLIC_CONTENT_WRITE_ROLES = "admin,editor,public";
-        expect(access.GetEdit().create(withRoles([Roles.Public]))).toBe(true);
+        expect(access.GetEdit().create(withRoles([Roles.Public]))).toBe(false);
         process.env.PAYLOAD_PUBLIC_CONTENT_WRITE_ROLES = "admin";
-        expect(access.GetEdit().create(withRoles([Roles.Editor]))).toBe(false);
+        expect(access.GetEdit().create(withRoles([Roles.Editor]))).toBe(true);
+        expect(AccessUtils.GetContentWriteRoles().sort()).toEqual([
+          "admin",
+          "editor",
+        ]);
+      });
+      it("lets custom roles with contentWrite write", () => {
+        RolesRegistry.SetCustomRoles([
+          { id: "writer", contentWrite: true },
+          { id: "reader" },
+        ]);
+        expect(access.GetEdit().create(withRoles(["writer"]))).toBe(true);
+        expect(access.GetEdit().create(withRoles(["reader"]))).toBe(false);
       });
       it("field-level staff check matches the collection-level one", () => {
         expect(
@@ -75,10 +75,19 @@ describe("utils", () => {
         );
         expect(access.GetCanAccessAdminPanel(withRoles())).toBe(false);
       });
-      it("follows PAYLOAD_PUBLIC_ADMIN_PANEL_ROLES", () => {
-        process.env.PAYLOAD_PUBLIC_ADMIN_PANEL_ROLES = "admin";
+      it("ignores PAYLOAD_PUBLIC_ADMIN_PANEL_ROLES (no longer read)", () => {
+        process.env.PAYLOAD_PUBLIC_ADMIN_PANEL_ROLES = "admin,public";
         expect(access.GetCanAccessAdminPanel(withRoles([Roles.Editor]))).toBe(
+          true,
+        );
+        expect(access.GetCanAccessAdminPanel(withRoles([Roles.Public]))).toBe(
           false,
+        );
+      });
+      it("lets custom roles with adminPanel in", () => {
+        RolesRegistry.SetCustomRoles([{ id: "reviewer", adminPanel: true }]);
+        expect(access.GetCanAccessAdminPanel(withRoles(["reviewer"]))).toBe(
+          true,
         );
       });
     });
@@ -127,17 +136,6 @@ describe("utils", () => {
           and: [{ _status: { equals: "published" } }, access.GetIsPrivateWhere()],
         });
       });
-    });
-  });
-
-  describe("RolesUtils de-duplication", () => {
-    it("drops duplicates between additional and default roles", () => {
-      expect(
-        RolesUtils.GetRolesFieldOptions(
-          { PAYLOAD_PUBLIC_ADDITIONAL_ROLES: "editor, approver" },
-          ["admin", "editor"],
-        ),
-      ).toEqual(["editor", "approver", "admin"]);
     });
   });
 });

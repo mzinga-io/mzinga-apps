@@ -37,11 +37,11 @@ export const getPermissions = async (req: PayloadRequest, res: Response) => {
     return;
   }
   try {
-    const matrix = await PermissionsMatrix.Compute(
-      req,
-      { role, collection, rules: AccessRulesRegistry.Rules() },
-      process.env as { [key: string]: string },
-    );
+    const matrix = await PermissionsMatrix.Compute(req, {
+      role,
+      collection,
+      rules: AccessRulesRegistry.Rules(),
+    });
     res.status(200).json(matrix);
   } catch (error) {
     req.payload.logger?.error(`[PERMISSIONS] Matrix failed: ${error}`);

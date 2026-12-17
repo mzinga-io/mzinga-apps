@@ -5,16 +5,22 @@ import {
   RawUserKeySource,
 } from "../scripts/migrateUserApiKeys";
 import { MigrateWebhooks, RawWebhooksSource } from "../scripts/migrateWebhooks";
+import { MigrateRolesFromEnvironment } from "../utils/RolesRegistry";
 import { LegacyMigration, RunLegacyMigrations } from "./LegacyMigrations";
 
 // server.ts loads this module before Mzinga starts: light imports only (no
 // collections or configs, which pull in the admin UI styles).
 
 /**
- * The 1.x migrations apps 1.0 runs at startup (M2-1). The roles seed from
- * the environment lists runs in RolesRegistry.Start, before these.
+ * The 1.x migrations apps 1.0 runs at startup (M2-1), in order. The built-in
+ * roles are seeded by RolesRegistry.Start, before these.
  */
 export const LEGACY_MIGRATIONS: LegacyMigration[] = [
+  {
+    // First: the other steps and the access checks need the roles.
+    name: "roles-from-environment",
+    run: (payload) => MigrateRolesFromEnvironment(payload, process.env),
+  },
   {
     // Before the event-subscriptions sync starts, so the migrated
     // subscriptions are live from the first request.
@@ -28,7 +34,7 @@ export const LEGACY_MIGRATIONS: LegacyMigration[] = [
       const failed = plan.filter((p) => p.status === "failed");
       for (const f of failed) {
         payload.logger.warn(
-          `[MIGRATIONS] admin-webhooks "${f.key}" (${f.collection} -> ${f.target}) was not migrated: ${f.error}. Its rows stay in admin-webhooks; fix the target or the URL rules and run migrateWebhooks --apply.`,
+          `[MIGRATIONS] admin-webhooks "${f.key}" (${f.collection} -> ${f.target}) was not migrated: ${f.error}. Its rows stay in admin-webhooks; fix the target or the URL rules and run "node dist/scripts/migrateWebhooks.js --apply" in the API container.`,
         );
       }
       return `${created} subscription(s) created, ${plan.length - created - failed.length} already there, ${failed.length} not migrated; migrated rows are disabled in admin-webhooks`;

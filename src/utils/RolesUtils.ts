@@ -1,33 +1,9 @@
 import { APIError } from "mzinga/errors";
 import type { FieldHook } from "mzinga/types";
-import type { EnvConfig } from "../types";
 import { MZingaLogger } from "./MZingaLogger";
 import { RolesRegistry } from "./RolesRegistry";
 
-const loadEnv = (): { [key: string]: string } => {
-  const _w = typeof window !== "undefined" ? window : process;
-  return (_w as any)._env_ || (_w as any).env || {};
-};
-
 export const RolesUtils = {
-  /**
-   * Role options for the users `roles` field: the roles in
-   * `PAYLOAD_PUBLIC_ADDITIONAL_ROLES` (comma-separated), then the default
-   * roles. Values are trimmed; empty values and duplicates are dropped, so a
-   * tenant that already lists a built-in role (e.g. `editor`) keeps working.
-   *
-   * @deprecated Roles are records in the `roles` collection; use
-   * RolesRegistry.Known().
-   */
-  GetRolesFieldOptions(env: EnvConfig, defaultRoles: string[]): string[] {
-    const additionalRolesFromEnv = env?.["PAYLOAD_PUBLIC_ADDITIONAL_ROLES"];
-    const roles = (additionalRolesFromEnv ? additionalRolesFromEnv.split(",") : [])
-      .concat(defaultRoles || [])
-      .map((r) => r.trim())
-      .filter(Boolean);
-    return Array.from(new Set(roles));
-  },
-
   /** Roles named in a custom entity definition's `accessByRoles` (own and `extends`). */
   GetUsedRoles(definition: any): string[] {
     const used = [definition?.accessByRoles, definition?.extends?.accessByRoles]
@@ -57,8 +33,7 @@ export const RolesUtils = {
           .filter((r) => typeof r === "string" && r),
       ),
     ) as string[];
-    const env = loadEnv();
-    const unknown = roles.filter((r) => !RolesRegistry.IsKnown(r, env));
+    const unknown = roles.filter((r) => !RolesRegistry.IsKnown(r));
     if (!unknown.length) {
       return roles;
     }

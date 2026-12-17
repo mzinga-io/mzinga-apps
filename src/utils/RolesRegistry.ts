@@ -2,10 +2,7 @@ import { MZingaLogger } from "./MZingaLogger";
 
 /** Global capabilities a role can grant (see the `roles` collection). */
 export type RoleCapability =
-  | "adminPanel"
-  | "contentWrite"
-  | "apiKeySelfService"
-  | "auditRead";
+  "adminPanel" | "contentWrite" | "apiKeySelfService" | "auditRead";
 
 export type RoleCapabilities = Record<RoleCapability, boolean>;
 
@@ -78,6 +75,17 @@ export const BUILT_IN_ROLES: Record<string, BuiltInRole> = {
 /** Lowercase letters, digits and dashes; starts with a letter; 2 to 50 characters. */
 export const ROLE_ID_PATTERN = /^[a-z][a-z0-9-]{1,49}$/;
 
+/**
+ * The 1.x environment lists, read once by MigrateRolesFromEnvironment. The
+ * capability is the one the list granted (null: the list created roles).
+ */
+export const LEGACY_ROLE_LISTS: Record<string, RoleCapability | null> = {
+  PAYLOAD_PUBLIC_ADDITIONAL_ROLES: null,
+  PAYLOAD_PUBLIC_ADMIN_PANEL_ROLES: "adminPanel",
+  PAYLOAD_PUBLIC_CONTENT_WRITE_ROLES: "contentWrite",
+  PAYLOAD_PUBLIC_API_KEY_SELF_SERVICE_ROLES: "apiKeySelfService",
+};
+
 const DEFAULT_REFRESH_INTERVAL_MS = 30_000;
 
 type RoleDoc = {
@@ -114,19 +122,17 @@ class Registry {
   private timer: ReturnType<typeof setInterval> | undefined;
 
   /** Every role a user or a definition may refer to. */
-  Known(env: { [key: string]: string } = {}): string[] {
+  Known(): string[] {
     return Array.from(
       new Set([
         ...Object.keys(BUILT_IN_ROLES),
         ...Array.from(this.custom.keys()),
-        // Until the startup seed has copied them into the collection.
-        ...parseList(env.PAYLOAD_PUBLIC_ADDITIONAL_ROLES),
       ]),
     );
   }
 
-  IsKnown(role: string, env: { [key: string]: string } = {}): boolean {
-    return this.Known(env).includes(role);
+  IsKnown(role: string): boolean {
+    return this.Known().includes(role);
   }
 
   IsBuiltIn(role: string): boolean {
@@ -170,11 +176,10 @@ class Registry {
   }
 
   /**
-   * Creates the built-in roles and the roles listed in
-   * PAYLOAD_PUBLIC_ADDITIONAL_ROLES when they're missing, and restores the
-   * built-in roles' fixed values. Idempotent.
+   * Creates the built-in roles when they're missing and restores their fixed
+   * values. Idempotent.
    */
-  async Seed(payload: any, env: { [key: string]: string } = {}): Promise<void> {
+  async Seed(payload: any): Promise<void> {
     if (!payload?.collections?.[ROLES_SLUG]) {
       return;
     }
@@ -217,37 +222,23 @@ class Registry {
         });
       }
     }
-    for (const id of parseList(env.PAYLOAD_PUBLIC_ADDITIONAL_ROLES)) {
-      if (this.IsBuiltIn(id) || byId.has(id)) {
-        continue;
-      }
-      if (!ROLE_ID_PATTERN.test(id)) {
-        MZingaLogger.Instance?.warn(
-          `[ROLES] Can't create role "${id}" from PAYLOAD_PUBLIC_ADDITIONAL_ROLES: use lowercase letters, digits and dashes`,
-        );
-        continue;
-      }
-      await payload.create({
-        collection: ROLES_SLUG,
-        data: { id, label: id, ...none },
-        overrideAccess: true,
-        context,
-      });
-      MZingaLogger.Instance?.info(
-        `[ROLES] Created role "${id}" from PAYLOAD_PUBLIC_ADDITIONAL_ROLES`,
-      );
-    }
-    if (parseList(env.PAYLOAD_PUBLIC_ADDITIONAL_ROLES).length) {
-      MZingaLogger.Instance?.warn(
-        "[ROLES] PAYLOAD_PUBLIC_ADDITIONAL_ROLES is deprecated: manage roles in Admin > Roles. It will be removed in Mzinga 2.0.",
-      );
-    }
   }
 
   /** Seeds, loads, and keeps the registry fresh. Call once at startup. */
-  async Start(payload: any, env: { [key: string]: string } = {}): Promise<void> {
-    await this.Seed(payload, env);
+  async Start(
+    payload: any,
+    env: { [key: string]: string } = {},
+  ): Promise<void> {
+    await this.Seed(payload);
     await this.Refresh(payload);
+    const stillSet = Object.keys(LEGACY_ROLE_LISTS).filter(
+      (name) => parseList(env[name]).length,
+    );
+    if (stillSet.length) {
+      MZingaLogger.Instance?.warn(
+        `[ROLES] ${stillSet.join(", ")} ${stillSet.length > 1 ? "are" : "is"} no longer read: roles and their capabilities are managed in Admin > Roles (copied from the environment once, at the upgrade to apps 1.0). Remove ${stillSet.length > 1 ? "them" : "it"}.`,
+      );
+    }
     this.Stop();
     const interval =
       Number(env.ROLES_REFRESH_INTERVAL_MS) || DEFAULT_REFRESH_INTERVAL_MS;
@@ -268,3 +259,99 @@ class Registry {
 }
 
 export const RolesRegistry = new Registry();
+
+/**
+ * Copies the 1.x role lists from the environment into the `roles` collection
+ * (M2-1, once, at the upgrade to apps 1.0): creates the custom roles they
+ * name and turns on the capability each list granted. Built-in roles keep
+ * their fixed capabilities; a list that left one out is reported, as that
+ * can't be expressed any more. Returns a summary.
+ */
+export const MigrateRolesFromEnvironment = async (
+  payload: any,
+  env: { [key: string]: string | undefined },
+): Promise<string> => {
+  if (!payload?.collections?.[ROLES_SLUG]) {
+    return "no roles collection";
+  }
+  const grants = new Map<string, Set<RoleCapability>>();
+  const warnings: string[] = [];
+  for (const [name, capability] of Object.entries(LEGACY_ROLE_LISTS)) {
+    const listed = parseList(env[name]);
+    if (!listed.length) {
+      continue;
+    }
+    for (const id of listed) {
+      if (RolesRegistry.IsBuiltIn(id)) {
+        if (capability && !BUILT_IN_ROLES[id].capabilities[capability]) {
+          warnings.push(
+            `${name} gave the built-in role ${id} ${capability}, which it doesn't have in apps 1.0: create a custom role with ${capability} and give it to those users`,
+          );
+        }
+        continue;
+      }
+      const set = grants.get(id) || new Set<RoleCapability>();
+      if (capability) {
+        set.add(capability);
+      }
+      grants.set(id, set);
+    }
+    if (capability) {
+      const left = RolesRegistry.BuiltInWith(capability).filter(
+        (id) => !listed.includes(id),
+      );
+      if (left.length) {
+        warnings.push(
+          `${name} left out ${left.join(", ")}, which keep ${capability} in apps 1.0`,
+        );
+      }
+    }
+  }
+  const existing = await payload.find({
+    collection: ROLES_SLUG,
+    depth: 0,
+    overrideAccess: true,
+    pagination: false,
+  });
+  const byId = new Map<string, any>(
+    (existing?.docs || []).map((doc: any) => [doc.id, doc]),
+  );
+  const context = { rolesSeed: true };
+  let created = 0;
+  let updated = 0;
+  for (const [id, capabilities] of Array.from(grants.entries())) {
+    if (!ROLE_ID_PATTERN.test(id)) {
+      warnings.push(
+        `can't create role "${id}": use lowercase letters, digits and dashes`,
+      );
+      continue;
+    }
+    const granted = Object.fromEntries(
+      Array.from(capabilities).map((c) => [c, true]),
+    );
+    const doc = byId.get(id);
+    if (!doc) {
+      await payload.create({
+        collection: ROLES_SLUG,
+        data: { id, label: id, ...none, ...granted },
+        overrideAccess: true,
+        context,
+      });
+      created++;
+    } else if (Array.from(capabilities).some((c) => doc[c] !== true)) {
+      await payload.update({
+        collection: ROLES_SLUG,
+        id,
+        data: granted,
+        overrideAccess: true,
+        context,
+      });
+      updated++;
+    }
+  }
+  for (const warning of warnings) {
+    MZingaLogger.Instance?.warn(`[ROLES] ${warning}`);
+  }
+  await RolesRegistry.Refresh(payload);
+  return `${created} role(s) created, ${updated} updated${warnings.length ? `, ${warnings.length} warning(s)` : ""}`;
+};

@@ -1,5 +1,6 @@
 import { transformToSafeAccess } from "../../../src/customizations/CustomEntities";
 import { ConfigUtils } from "../../../src/utils";
+import { RolesRegistry } from "../../../src/utils/RolesRegistry";
 
 const withRoles = (roles?: string[], id = "user-1") =>
   ({ req: { user: roles ? { id, roles } : undefined } }) as any;
@@ -92,7 +93,7 @@ describe("utils", () => {
           ),
         ).toEqual(["finanse", "ghost"]);
       });
-      it("accepts roles from PAYLOAD_PUBLIC_ADDITIONAL_ROLES", () => {
+      it("ignores PAYLOAD_PUBLIC_ADDITIONAL_ROLES (no longer read)", () => {
         const withExtra = new ConfigUtils([], {
           Env: { PAYLOAD_PUBLIC_ADDITIONAL_ROLES: "finance" },
         });
@@ -100,7 +101,19 @@ describe("utils", () => {
           withExtra.GetUnknownRoles(
             definition({ accessByRoles: { read: ["finance", "editor"] } }),
           ),
-        ).toEqual([]);
+        ).toEqual(["finance"]);
+      });
+      it("accepts custom roles from the roles collection", () => {
+        RolesRegistry.SetCustomRoles([{ id: "finance" }]);
+        try {
+          expect(
+            new ConfigUtils([], { Env: {} }).GetUnknownRoles(
+              definition({ accessByRoles: { read: ["finance", "editor"] } }),
+            ),
+          ).toEqual([]);
+        } finally {
+          RolesRegistry.SetCustomRoles([]);
+        }
       });
     });
 

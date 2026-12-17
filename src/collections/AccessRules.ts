@@ -177,10 +177,9 @@ const preview = async (req: PayloadRequest, res: Response) => {
     ...current.filter((r) => !id || r.id !== id),
     ...(draft.enabled === false ? [] : [{ ...(draft as AccessRule), id }]),
   ];
-  const env = process.env as { [key: string]: string };
   const options = { collection: draft.collectionSlug as string };
-  const before = await PermissionsMatrix.Compute(req, { ...options, rules: current }, env);
-  const after = await PermissionsMatrix.Compute(req, { ...options, rules: withDraft }, env);
+  const before = await PermissionsMatrix.Compute(req, { ...options, rules: current });
+  const after = await PermissionsMatrix.Compute(req, { ...options, rules: withDraft });
   const changes: any[] = [];
   const [b] = before.collections;
   const [a] = after.collections;

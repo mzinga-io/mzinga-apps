@@ -345,9 +345,8 @@ export class ConfigUtils {
    * nobody.
    */
   GetUnknownRoles(collection: CollectionConfigWithExtends): string[] {
-    const env = this.config?.Env || {};
     return RolesUtils.GetUsedRoles(collection).filter(
-      (r) => !RolesRegistry.IsKnown(r, env),
+      (r) => !RolesRegistry.IsKnown(r),
     );
   }
   TransformCollection(
@@ -924,9 +923,7 @@ export class ConfigUtils {
         },
       }),
     );
-    plugins.push(
-      exportCollectionsPlugin(),
-    );
+    plugins.push(exportCollectionsPlugin());
     const collectionsSlugs = [
       Slugs.Stories,
       Slugs.Videos,
