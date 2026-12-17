@@ -33,7 +33,8 @@ import {
   HeartbeatInterval,
   InstanceHeartbeat,
 } from "./operations/InstanceHeartbeat";
-import { eventSubscriptionsSync, webHooksSync } from "./hooks/WebHooksSync";
+import { eventSubscriptionsSync } from "./hooks/WebHooksSync";
+import { StartLegacyMigrations } from "./upgrade/StartLegacyMigrations";
 import { messageBusService } from "./messageBusService";
 import { DBUtils } from "./utils/DBUtils";
 import { EnvUtils } from "./utils/EnvUtils";
@@ -164,10 +165,12 @@ const start = async () => {
       // Never throws: if the rules can't be loaded, the pod reports not
       // ready (/probes/ready) until a refresh succeeds.
       await AccessRulesRegistry.Start(payload, process.env as any);
-      // Never throws: TTL index and the one-off copy of admin-operations.
-      await StartAudit(payload, process.env);
+      // M2-1: pending 1.x migrations (admin-webhooks, user API keys,
+      // admin-operations), once, before the subscriptions load. Never throws.
+      await StartLegacyMigrations(payload);
+      // Never throws: TTL index of the audit log.
+      await StartAudit(payload);
       try {
-        await webHooksSync.Start(payload);
         await eventSubscriptionsSync.Start(payload);
       } catch (error) {
         MZingaLogger.Instance?.error(
@@ -292,7 +295,6 @@ process.on("SIGINT", async function () {
   AccessRulesRegistry.Stop();
   await customEntitiesSync?.Stop();
   await instanceHeartbeat?.Stop();
-  await webHooksSync.Stop();
   await eventSubscriptionsSync.Stop();
   await outboxRelay?.Stop();
   await messageBusService.close();

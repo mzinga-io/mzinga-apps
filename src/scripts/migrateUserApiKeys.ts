@@ -38,22 +38,100 @@ export type UserKeyMigration = {
   status: "create" | "exists";
 };
 
+type KeyUser = {
+  id: string;
+  email?: string;
+  roles?: string[];
+  /** The plain key. */
+  apiKey?: string;
+};
+
+/** Where users with an enabled key are read, and their key turned off. */
+export type UserKeySource = {
+  find: () => Promise<KeyUser[]>;
+  disable: (id: string) => Promise<void>;
+};
+
+/** Through the users collection, while it has API keys (core decrypts them). */
+export const PayloadUserKeySource = (mz: any): UserKeySource => ({
+  find: async () =>
+    ((
+      await mz.find({
+        collection: USERS_SLUG,
+        where: { enableAPIKey: { equals: true } },
+        depth: 0,
+        overrideAccess: true,
+        pagination: false,
+        showHiddenFields: true,
+      })
+    )?.docs || []) as KeyUser[],
+  disable: async (id) => {
+    await mz.update({
+      collection: USERS_SLUG,
+      id,
+      data: { enableAPIKey: false },
+      overrideAccess: true,
+    });
+  },
+});
+
+/**
+ * Straight from MongoDB, decrypting the key with the Mzinga secret: since
+ * apps 1.0 the users collection has no API key fields unless they're turned
+ * back on, but the stored keys stay (M2-1).
+ */
+export const RawUserKeySource = (mz: any): UserKeySource => {
+  const collection = () => mz.db.connection.db.collection(USERS_SLUG);
+  // Stored ids (ObjectId or string) by their string form, from find().
+  const ids = new Map<string, unknown>();
+  return {
+    find: async () => {
+      const docs = await collection()
+        .find({ enableAPIKey: true, apiKey: { $type: "string" } })
+        .project({ email: 1, roles: 1, apiKey: 1 })
+        .toArray();
+      const users: KeyUser[] = [];
+      for (const doc of docs) {
+        let apiKey: string | undefined;
+        try {
+          apiKey = mz.decrypt(String(doc.apiKey));
+        } catch {
+          apiKey = undefined;
+        }
+        ids.set(String(doc._id), doc._id);
+        users.push({
+          id: String(doc._id),
+          email: doc.email,
+          roles: doc.roles,
+          apiKey,
+        });
+      }
+      return users;
+    },
+    disable: async (id) => {
+      if (ids.has(id)) {
+        await collection().updateOne(
+          { _id: ids.get(id) },
+          { $set: { enableAPIKey: false } },
+        );
+      }
+    },
+  };
+};
+
 /** Plans and (with apply) performs the migration. Exported for tests. */
 export const MigrateUserApiKeys = async (
   mz: any,
-  { apply, disableUserKeys }: { apply: boolean; disableUserKeys: boolean },
+  {
+    apply,
+    disableUserKeys,
+    source,
+  }: { apply: boolean; disableUserKeys: boolean; source?: UserKeySource },
 ): Promise<UserKeyMigration[]> => {
   await RolesRegistry.Refresh(mz);
-  const users = await mz.find({
-    collection: USERS_SLUG,
-    where: { enableAPIKey: { equals: true } },
-    depth: 0,
-    overrideAccess: true,
-    pagination: false,
-    showHiddenFields: true,
-  });
+  const from = source || PayloadUserKeySource(mz);
   const plan: UserKeyMigration[] = [];
-  for (const user of users?.docs || []) {
+  for (const user of await from.find()) {
     if (!user.apiKey) {
       continue;
     }
@@ -73,7 +151,9 @@ export const MigrateUserApiKeys = async (
       email: user.email,
       clientName,
       roles,
-      droppedRoles: (user.roles || []).filter((r: string) => !roles.includes(r)),
+      droppedRoles: (user.roles || []).filter(
+        (r: string) => !roles.includes(r),
+      ),
       status: existing?.totalDocs ? "exists" : "create",
     };
     plan.push(item);
@@ -96,12 +176,7 @@ export const MigrateUserApiKeys = async (
       context: { [KEY_WRITE_CONTEXT]: true },
     });
     if (disableUserKeys) {
-      await mz.update({
-        collection: USERS_SLUG,
-        id: user.id,
-        data: { enableAPIKey: false },
-        overrideAccess: true,
-      });
+      await from.disable(String(user.id));
     }
   }
   return plan;
@@ -125,7 +200,16 @@ const main = async () => {
     secret: process.env.PAYLOAD_SECRET || "",
   });
   const log = (m: string) => MZingaLogger.Instance?.info(`[API-KEYS] ${m}`);
-  const plan = await MigrateUserApiKeys(payload, { apply, disableUserKeys });
+  // Without user API keys (the apps 1.0 default), read MongoDB directly.
+  const source = (payload.collections as any)?.[USERS_SLUG]?.config?.auth
+    ?.useAPIKey
+    ? undefined
+    : RawUserKeySource(payload);
+  const plan = await MigrateUserApiKeys(payload, {
+    apply,
+    disableUserKeys,
+    source,
+  });
   log(
     `${apply ? "" : "Dry run: "}${plan.length} user(s) with an enabled API key`,
   );

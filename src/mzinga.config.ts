@@ -2,7 +2,6 @@ import { loader } from "@monaco-editor/react";
 import { webpackBundler } from "@mzinga/bundler-webpack";
 import { mongooseAdapter } from "@mzinga/db-mongodb";
 import { slateEditor } from "@mzinga/richtext-slate";
-import payload from "mzinga";
 import { buildConfig, Config } from "mzinga/config";
 import type { SanitizedCollectionConfig } from "mzinga/types";
 import { collections } from "./collections";
@@ -40,14 +39,9 @@ import {
   SetCustomEntityTransforms,
   SplitCustomEntities,
 } from "./customizations/LiveCustomEntities";
-import { RecordAudit } from "./audit/AuditLog";
 import { auditLogEndpoints } from "./management/auditLogEndpoints";
 import { rolesEndpoints } from "./management/rolesEndpoints";
-import {
-  instancesEndpoints,
-  RequestRestart,
-  SendRestartOutcome,
-} from "./management/instancesEndpoints";
+import { instancesEndpoints } from "./management/instancesEndpoints";
 // Kept as require: this file is also bundled in the admin UI, where "path" is replaced.
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const path = require("path");
@@ -108,43 +102,6 @@ const config = {
   },
   serverURL: PAYLOAD_PUBLIC_SERVER_URL,
   endpoints: [
-    {
-      path: "/admin/restart-instance",
-      method: "post",
-      // Dashboard button. Rolling restart of the tenant's Deployments when
-      // the chart allows it (AO2); otherwise, as before, this pod exits.
-      // Removed in 2.0 in favour of POST /api/management/v1/instances/restart.
-      handler: async (req, res) => {
-        const { user } = req;
-        if (!user) {
-          MZingaLogger.Instance?.debug("No req.user found. Skipping");
-          res.status(401).json({ errors: [{ message: "Unauthorized" }] });
-          return;
-        }
-        if (!user.roles?.includes("admin") || user.collection !== Slugs.Users) {
-          MZingaLogger.Instance?.debug(
-            `User ${user.id} not an admin. Skipping`,
-          );
-          res.status(401).json({ errors: [{ message: "Unauthorized" }] });
-          return;
-        }
-        const outcome = await RequestRestart(req, "restart-instance");
-        if (outcome.supported) {
-          SendRestartOutcome(res, outcome);
-          return;
-        }
-        await RecordAudit(
-          payload,
-          { action: "restart-instance", details: { mode: "process-exit" } },
-          { user: user as any, context: req.context },
-        );
-        MZingaLogger.Instance?.info(
-          `Restarting instance. Requested by user: ${user.id}`,
-        );
-        res.status(202).json({ mode: "process-exit" });
-        setTimeout(() => process.exit(1), 500);
-      },
-    },
     ...permissionsEndpoints,
     ...customCollectionsEndpoints,
     // Management API (Phase 5): /api/management/v1

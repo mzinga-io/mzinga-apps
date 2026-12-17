@@ -48,9 +48,10 @@ const AdministerInstance: React.FC = () => {
         hideProgressBar: true,
       }
     );
-    const response = await fetch(`${serverURL}${api}/admin/restart-instance`, {
-      method: "POST",
-    }).catch(() => null);
+    const response = await fetch(
+      `${serverURL}${api}/management/v1/instances/restart`,
+      { method: "POST", credentials: "include" }
+    ).catch(() => null);
     const body = response ? await response.json().catch(() => ({})) : {};
     if (response?.status === 202 && body.operationId) {
       // Rolling restart: pods are replaced one at a time.
@@ -58,6 +59,13 @@ const AdministerInstance: React.FC = () => {
       toast.success(
         "Rolling restart started: the instances are replaced one at a time. With two or more replicas the backoffice stays available.",
         { autoClose: 10000 }
+      );
+      setIsRestarting(false);
+    } else if (response?.status === 501) {
+      // Outside Kubernetes, or without the chart's restart permission.
+      toast.dismiss();
+      toast.warning(
+        "This installation can't restart itself: restart the Mzinga Deployments by hand."
       );
       setIsRestarting(false);
     } else if (response && !response.ok) {

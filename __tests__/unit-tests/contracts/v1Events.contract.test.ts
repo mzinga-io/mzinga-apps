@@ -33,6 +33,7 @@ import type {
   OutboxCollection,
   OutboxRecord,
 } from "../../../src/events/outbox/OutboxStore";
+import type { EventSubscriptionDoc } from "../../../src/events/subscriptions/SubscriptionModel";
 import { messageBusService } from "../../../src/messageBusService";
 
 jest.mock("rabbitmq-client", () => ({
@@ -61,6 +62,20 @@ const dispatcherOf = (hooks: unknown): Hook =>
 const collection = (): CollectionConfig => ({
   slug: "stories",
   fields: [{ name: "title", type: "text" }],
+});
+
+// A stored event-subscriptions document on envelope v1.
+const v1SubscriptionDoc = (
+  overrides: Partial<EventSubscriptionDoc>,
+): EventSubscriptionDoc => ({
+  id: "sub-1",
+  key: "stories-v1",
+  enabled: true,
+  collectionSlug: "stories",
+  events: ["afterChange"],
+  targetType: "http",
+  envelopeVersion: "1",
+  ...overrides,
 });
 
 const RABBITMQ_ENV = { RABBITMQ_URL: "amqp://localhost:5672" };
@@ -164,16 +179,12 @@ describe("contract: v1 events (EV1)", () => {
       },
     ],
     [
-      "backoffice subscription (admin-webhooks)",
+      "stored subscription on v1 (event-subscriptions)",
       () => {
         const registry = new WebHookRegistry();
         const webHooks = new WebHooks(RABBITMQ_ENV, registry);
-        registry.SetDbDocuments([
-          {
-            id: "sub-1",
-            collectionReference: "stories",
-            webhooks: [{ event: "afterChange", type: "rabbitmq" }],
-          },
+        registry.SetSubscriptionDocuments([
+          v1SubscriptionDoc({ targetType: "rabbitmq", url: null }),
         ]);
         return webHooks;
       },
@@ -237,22 +248,15 @@ describe("contract: v1 events (EV1)", () => {
         ),
     ],
     [
-      "backoffice subscription (admin-webhooks)",
+      "stored subscription on v1 (event-subscriptions)",
       () => {
         const registry = new WebHookRegistry();
         const webHooks = new WebHooks({}, registry);
-        registry.SetDbDocuments([
-          {
-            id: "sub-1",
-            collectionReference: "stories",
-            webhooks: [
-              {
-                event: "afterChange",
-                type: "http",
-                url: "https://receiver.example/hook",
-              },
-            ],
-          },
+        registry.SetSubscriptionDocuments([
+          v1SubscriptionDoc({
+            targetType: "http",
+            url: "https://receiver.example/hook",
+          }),
         ]);
         return webHooks;
       },

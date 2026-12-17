@@ -1,9 +1,8 @@
 import type { Payload } from "mzinga";
 import type { EventSubscriptionDoc } from "../events/subscriptions/SubscriptionModel";
 import { MZingaLogger } from "../utils/MZingaLogger";
-import { WebHookDocument, WebHookRegistry, webHookRegistry } from "./WebHooks";
+import { WebHookRegistry, webHookRegistry } from "./WebHooks";
 
-const WEBHOOKS_COLLECTION = "admin-webhooks";
 const PAGE_SIZE = 100;
 const DEFAULT_INTERVAL_MS = 30_000;
 const RELOAD_DEBOUNCE_MS = 250;
@@ -21,16 +20,16 @@ type WatchableDb = {
 };
 
 type SyncOptions = {
-  collection?: string;
-  /** Puts the loaded documents into the registry (default: admin-webhooks). */
-  apply?: (registry: WebHookRegistry, docs: unknown[]) => void;
+  collection: string;
+  /** Puts the loaded documents into the registry. */
+  apply: (registry: WebHookRegistry, docs: unknown[]) => void;
   /** Poll interval; 0 disables polling. */
   intervalMs?: number;
   debounceMs?: number;
 };
 
 /**
- * Keeps the registry in line with the admin-webhooks collection on every
+ * Keeps the registry in line with a subscriptions collection on every
  * instance (backoffice and API pods):
  * - MongoDB change stream on the collection, which only reports committed changes;
  * - a poll comparing count and latest updatedAt, as a safety net and for
@@ -52,12 +51,10 @@ export class WebHooksSync {
 
   constructor(
     private readonly registry: WebHookRegistry = webHookRegistry,
-    options: SyncOptions = {},
+    options: SyncOptions,
   ) {
-    this.collection = options.collection || WEBHOOKS_COLLECTION;
-    this.apply =
-      options.apply ||
-      ((registry, docs) => registry.SetDbDocuments(docs as WebHookDocument[]));
+    this.collection = options.collection;
+    this.apply = options.apply;
     this.intervalMs = options.intervalMs ?? DEFAULT_INTERVAL_MS;
     this.debounceMs = options.debounceMs ?? RELOAD_DEBOUNCE_MS;
   }
@@ -106,7 +103,7 @@ export class WebHooksSync {
     this.debounceTimer.unref?.();
   }
 
-  /** Loads all admin-webhooks documents into the registry. Concurrent calls are serialised. */
+  /** Loads all documents of the collection into the registry. Concurrent calls are serialised. */
   async Reload(): Promise<void> {
     if (this.reloading) {
       this.reloadAgain = true;
@@ -238,13 +235,6 @@ const rawInterval =
     ? process.env?.WEBHOOKS_SYNC_INTERVAL_MS
     : undefined;
 const parsedInterval = rawInterval ? Number(rawInterval) : NaN;
-export const webHooksSync = new WebHooksSync(webHookRegistry, {
-  intervalMs:
-    Number.isFinite(parsedInterval) && parsedInterval >= 0
-      ? parsedInterval
-      : DEFAULT_INTERVAL_MS,
-});
-
 /** Keeps the registry in line with event-subscriptions (ES1). */
 export const eventSubscriptionsSync = new WebHooksSync(webHookRegistry, {
   collection: "event-subscriptions",

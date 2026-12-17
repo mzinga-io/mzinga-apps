@@ -649,11 +649,6 @@ export class ConfigUtils {
   AddWebHooksCollectionOptions(config: Config | SanitizedConfig) {
     this.AddCollectionOptions(
       config,
-      Slugs.AdminWebHooks,
-      "collectionReference",
-    );
-    this.AddCollectionOptions(
-      config,
       Slugs.EventSubscriptions,
       "collectionSlug",
     );

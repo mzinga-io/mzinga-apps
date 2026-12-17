@@ -63,7 +63,7 @@ export type EventSubscriptionResource = {
   key: string;
   description: string | null;
   enabled: boolean;
-  source: "api" | "env" | "admin-webhooks";
+  source: "api" | "env";
   collection: string;
   field: string | null;
   events: string[];

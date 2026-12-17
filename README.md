@@ -265,17 +265,17 @@ A role without capabilities grants nothing on its own: use it in custom entity `
 
 Mzinga records changes to administration collections and operations in the **Audit log** collection (Admin group, `audit-log`). Nobody can create, change or delete entries through the API, GraphQL or the backoffice, admins included: only Mzinga writes them.
 
-- **Recorded:** creates, updates and deletes of roles, API clients, access rules, admin webhooks, event subscriptions, DB indexes and custom entity definitions; role changes on users; instance restarts; signing secret rotations, test events, delivery replays and reads of delivery bodies.
+- **Recorded:** creates, updates and deletes of roles, API clients, access rules, event subscriptions, DB indexes and custom entity definitions; role changes on users; instance restarts; signing secret rotations, test events, delivery replays and reads of delivery bodies.
 - **Each entry:** time, action, collection and document ID, outcome, actor (user, API client or system), origin and correlation ID (from `X-Correlation-Id`, or the trace ID), the changed fields with their old and new values, and details. Secrets (keys, passwords, tokens, signing secrets) are always shown as `[redacted]`.
 - **Reading:** admins and roles with **Can read the audit log**, in the backoffice or with `GET /api/management/v1/audit-log` (filters `action`, `collection`, `documentId`, `actor`, `outcome`, `correlationId`, `since`, `until`; newest first) and `GET /api/management/v1/audit-log/:id`. To stream entries to a SIEM, subscribe to the `audit-log` collection like any other.
 - **Retention:** `AUDIT_LOG_RETENTION_DAYS` (default 365; `0` keeps entries forever). It applies to entries written after the change.
-- **Admin operations:** the old `admin-operations` collection is read-only. Its records are copied into the audit log at startup, and it's removed in Mzinga 2.0.
+- **Admin operations:** the `admin-operations` collection was removed in Mzinga apps 1.0. Its records are copied into the audit log once at startup (see [Upgrading from 0.x](#upgrading-from-0x)).
 
 ### Restarting an instance
 
-The **Restart instance** button on the dashboard (admins) and `POST /api/management/v1/instances/restart` (management API, admins) do a rolling restart of the tenant's Mzinga Deployments, the same as `kubectl rollout restart`: pods are replaced one at a time, so with two or more replicas there is no downtime. The response (`202`) carries an `operationId`, and every restart is recorded in the audit log.
+The **Restart instance** button on the dashboard (admins) and `POST /api/management/v1/instances/restart` (management API, admins; `POST /api/admin/restart-instance` was removed in Mzinga apps 1.0) do a rolling restart of the tenant's Mzinga Deployments, the same as `kubectl rollout restart`: pods are replaced one at a time, so with two or more replicas there is no downtime. The response (`202`) carries an `operationId`, and every restart is recorded in the audit log.
 
-This needs Kubernetes and the Helm chart's restart permission (`restart.enabled`, on by default), which gives api and backoffice a ServiceAccount allowed to `get` and `patch` only their own Deployments (`MZINGA_RESTART_DEPLOYMENTS`). Without it, the management endpoint answers `501` and the button keeps the old behaviour: only the pod that served the request restarts.
+This needs Kubernetes and the Helm chart's restart permission (`restart.enabled`, on by default), which gives api and backoffice a ServiceAccount allowed to `get` and `patch` only their own Deployments (`MZINGA_RESTART_DEPLOYMENTS`). Without it, the endpoint answers `501` and the button says to restart the Deployments by hand.
 
 ### API clients (application credentials)
 
@@ -294,7 +294,7 @@ Applications and integrations authenticate as **API clients** (Admin > API clien
 
 A disabled, expired or revoked key is refused and the request continues as anonymous. **Last used at** is updated at most once a minute. A client reads its own record at `GET /api/api-clients/me`.
 
-**User API keys (off by default since Mzinga apps 1.0).** Applications use API clients. `PAYLOAD_PUBLIC_USER_API_KEYS_ENABLED=true` (or `MZINGA_PUBLIC_USER_API_KEYS_ENABLED`) turns user keys back on for one more major; it must be set for the backoffice build too, which shows the key fields. With it, `Authorization: users API-Key <key>` authenticates as the user that owns it, only while the user's **Enable API Key** is ticked. Only admins can issue, change or disable keys, unless one of the user's roles can manage its own API key. Each user key logs a deprecation warning once per process. To move them to API clients with the **same key** (integrations then change only the header):
+**User API keys (off by default since Mzinga apps 1.0).** Applications use API clients. `PAYLOAD_PUBLIC_USER_API_KEYS_ENABLED=true` (or `MZINGA_PUBLIC_USER_API_KEYS_ENABLED`) turns user keys back on for one more major; it must be set for the backoffice build too, which shows the key fields. With it, `Authorization: users API-Key <key>` authenticates as the user that owns it, only while the user's **Enable API Key** is ticked. Only admins can issue, change or disable keys, unless one of the user's roles can manage its own API key. Each user key logs a deprecation warning once per process. At its first start, Mzinga apps 1.0 gives every user with an enabled key an API client `user:<email>` with the same roles and the **same key**, so integrations change only the header (see [Upgrading from 0.x](#upgrading-from-0x)). The script does the same by hand, or as a dry run:
 
 ```bash
 npm run apikeys:migrate                                   # dry run
@@ -407,25 +407,35 @@ Publishing, changing or deleting a custom entity definition (**Admin > Custom En
 - **Cache plugin:** entities added this way aren't cached by the Redis cache plugin (they're always read from the database).
 - `CUSTOM_ENTITIES_LIVE_REGISTRATION=false` turns this off: every definition is read at startup, as in 1.x, and changes need a restart.
 
+## Upgrading from 0.x
+
+At its first start, Mzinga apps 1.0 runs the migrations that 0.x left to scripts (M2-1), so a tenant can upgrade from any 0.x release. Each runs once, on one instance, is logged (`[MIGRATIONS]`) and recorded in the `apps-migrations` collection; a migration that fails is retried at the next start.
+
+| Migration | What it does |
+|---|---|
+| Roles | Copies the 0.x role environment lists into the `roles` collection (as in 0.30). |
+| `admin-webhooks` → `event-subscriptions` | Each group of rows (same target, envelope version and field) becomes an event subscription with the row's envelope version; migrated rows are disabled in the stored documents. A group the event subscription rules reject (for example an `http://` URL with `HOOKS_REQUIRE_HTTPS`) is logged as a warning and its rows stay enabled: fix the target or the rules, then run `PAYLOAD_CONFIG_PATH=dist/mzinga.config.js node dist/scripts/migrateWebhooks.js --apply` in the API container. |
+| User API keys → API clients | Every user with an enabled key gets an API client `user:<email>` with the same roles and the same key. Integrations switch to `Authorization: api-clients API-Key <same key>`. The users keep their key, which works again only with `PAYLOAD_PUBLIC_USER_API_KEYS_ENABLED=true`. |
+| `admin-operations` → audit log | Copies the restart records into the audit log. |
+
+The old collections' documents stay in MongoDB; delete them once the upgrade is confirmed.
+
 ## Webhook Notifications in MZinga
 
 In the MZinga domain, the term **webhook notification** refers to both traditional HTTP webhooks (HTTP POST requests to external URLs) and events published to RabbitMQ. This is a broader definition than in most software projects, where "webhook" typically means only HTTP callbacks. In MZinga, both mechanisms are configured and triggered in the same way, allowing you to integrate with external systems using either HTTP or RabbitMQ.
 
 You can configure webhook notifications in two ways. Both can be used at the same time.
 
-### Option 1: In the admin UI (no restart)
+### Option 1: Event subscriptions (no restart)
 
-1. Open **Admin > Admin Webhooks** and create an entry.
-2. Choose the collection (custom entities are listed too). Then add one or more rows, each with:
-   - **event**: the hook type, for example `afterChange`;
-   - **type**: `HTTP` or `RabbitMQ`;
-   - **url**: the endpoint to call (HTTP only; must start with `http://` or `https://`);
-   - **fieldReference** (optional): a top-level field name, to use a field-level hook. Only field-level events are allowed with a field reference.
+Create them in **Admin > Event Subscriptions** or with the management API (see [Event subscriptions](#event-subscriptions)): a collection (custom entities are listed too), optionally a field, the events, and an HTTP or RabbitMQ target.
 
 Changes apply to every running instance (backoffice and API) without a restart:
 
-- With MongoDB as a replica set, instances follow a change stream on the `admin-webhooks` collection and apply changes within about a second.
+- With MongoDB as a replica set, instances follow a change stream on the `event-subscriptions` collection and apply changes within about a second.
 - Each instance also checks for changes every `WEBHOOKS_SYNC_INTERVAL_MS` milliseconds (default `30000`; `0` disables the check). This is the fallback when change streams are not available.
+
+The **Admin Webhooks** collection (`admin-webhooks`) was removed in Mzinga apps 1.0: its rows become event subscriptions at the first start (see [Upgrading from 0.x](#upgrading-from-0x)).
 
 ### Option 2: With environment variables (restart needed)
 
@@ -547,9 +557,9 @@ The relay runs in every API and backoffice process; several relays share the wor
 - Target `http` (with `url`) or `rabbitmq`, `envelopeVersion` (`1` by default in 1.x; `2` goes through the outbox), `enabled`.
 - `managedBy`: set for subscriptions owned by a pipeline; they can only be changed there.
 
-Each subscription delivers on its own: it is never merged with an env or Admin > WebHooks subscription to the same target.
+Each subscription delivers on its own: it is never merged with an env subscription to the same target.
 
-**Moving from Admin > WebHooks:** `npm run webhooks:migrate` lists what would change; `npm run webhooks:migrate -- --apply` creates the subscriptions (rows with the same target, version and field become one subscription) and disables the migrated rows, which stay in place and can be re-enabled. In the container image: `PAYLOAD_CONFIG_PATH=dist/mzinga.config.js node dist/scripts/migrateWebhooks.js`. Admin > WebHooks keeps working in 1.x and is removed in Mzinga 2.0.
+**Moving from Admin > WebHooks (0.x):** Mzinga apps 1.0 does it at the first start. `npm run webhooks:migrate` shows what it does (dry run): rows with the same target, version and field become one subscription, which keeps the row's envelope version (v1 unless set), and the migrated rows are disabled in the stored `admin-webhooks` documents.
 
 **HTTP target policy** (optional, per tenant): `HOOKS_ALLOWED_URL_PATTERNS` (comma-separated hosts or `*.domain` patterns) limits where event subscriptions can send; `HOOKS_REQUIRE_HTTPS=true` rejects `http://` URLs except for allowed hosts. Unset means no restriction.
 

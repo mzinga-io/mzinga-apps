@@ -206,7 +206,7 @@ describe("registry with event-subscriptions", () => {
     expect(registry.GetSubscriptionDocument("missing")).toBeUndefined();
   });
 
-  it("never merges a subscription with an env or admin-webhooks one", () => {
+  it("never merges a subscription with an env one", () => {
     const registry = new WebHookRegistry();
     registry.LoadFromEnv({
       HOOKSURL_ORDERS_AFTERCHANGE: "https://erp.example.com/hook",
@@ -217,22 +217,6 @@ describe("registry with event-subscriptions", () => {
       registry.Get("HOOKSURL_ORDERS_AFTERCHANGE").map((s) => s.source),
     ).toEqual(["env", "subscription", "subscription"]);
     expect(registry.GetEnv()).toHaveLength(1);
-  });
-
-  it("skips admin-webhooks rows disabled by the migration", () => {
-    const registry = new WebHookRegistry();
-    registry.SetDbDocuments([
-      {
-        id: "w1",
-        collectionReference: "orders",
-        webhooks: [
-          { event: "afterChange", type: "rabbitmq", disabled: true },
-          { event: "afterDelete", type: "rabbitmq" },
-        ],
-      },
-    ]);
-    expect(registry.Get("HOOKSURL_ORDERS_AFTERCHANGE")).toEqual([]);
-    expect(registry.Get("HOOKSURL_ORDERS_AFTERDELETE")).toHaveLength(1);
   });
 
   it("the sync loads event-subscriptions into the registry", async () => {

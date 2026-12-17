@@ -8,6 +8,7 @@ import {
 } from "@jest/globals";
 import { EventEmitter } from "events";
 import type { Payload } from "mzinga";
+import type { EventSubscriptionDoc } from "../../../src/events/subscriptions/SubscriptionModel";
 import { WebHookRegistry } from "../../../src/hooks/WebHooks";
 import { WebHooksSync } from "../../../src/hooks/WebHooksSync";
 
@@ -16,15 +17,34 @@ jest.mock("rabbitmq-client", () => ({
 }));
 
 const KEY = "HOOKSURL_STORIES_AFTERCHANGE";
+const COLLECTION = "event-subscriptions";
 
-const webhookDoc = (id: string, url: string, updatedAt: string) => ({
+const webhookDoc = (
+  id: string,
+  url: string,
+  updatedAt: string,
+): EventSubscriptionDoc & { updatedAt: string } => ({
   id,
-  collectionReference: "stories",
+  key: `stories-${id}`,
+  collectionSlug: "stories",
+  events: ["afterChange"],
+  targetType: "http",
+  url,
   updatedAt,
-  webhooks: [{ event: "afterChange", type: "http", url }],
 });
 
-/** Minimal stand-in for payload.find on admin-webhooks, with an optional change stream. */
+const newSync = (
+  registry: WebHookRegistry,
+  options: { intervalMs?: number; debounceMs?: number } = {},
+) =>
+  new WebHooksSync(registry, {
+    collection: COLLECTION,
+    apply: (r, docs) =>
+      r.SetSubscriptionDocuments(docs as EventSubscriptionDoc[]),
+    ...options,
+  });
+
+/** Minimal stand-in for payload.find on event-subscriptions, with an optional change stream. */
 const buildPayload = (
   initialDocs: ReturnType<typeof webhookDoc>[],
   options: { withChangeStream?: boolean; failWatch?: boolean } = {},
@@ -55,9 +75,9 @@ const buildPayload = (
     },
   );
   const payload = {
-    collections: { "admin-webhooks": {} },
+    collections: { [COLLECTION]: {} },
     db: options.withChangeStream
-      ? { collections: { "admin-webhooks": { watch } } }
+      ? { collections: { [COLLECTION]: { watch } } }
       : {},
     find,
   } as unknown as Payload & { collections: Record<string, object> };
@@ -77,20 +97,20 @@ describe("hooks", () => {
       jest.useRealTimers();
     });
 
-    it("loads every page of admin-webhooks on start", async () => {
+    it("loads every page of the collection on start", async () => {
       const docs = Array.from({ length: 150 }, (_, i) =>
         webhookDoc(String(i).padStart(3, "0"), `http://h/${i}`, "2026-01-01"),
       );
       const { payload } = buildPayload(docs);
-      sync = new WebHooksSync(registry, { intervalMs: 0 });
+      sync = newSync(registry, { intervalMs: 0 });
       await sync.Start(payload);
       expect(registry.Get(KEY)).toHaveLength(150);
     });
 
-    it("does nothing when admin-webhooks is disabled", async () => {
+    it("does nothing when the collection is disabled", async () => {
       const { payload, find } = buildPayload([]);
       payload.collections = {};
-      sync = new WebHooksSync(registry, { intervalMs: 0 });
+      sync = newSync(registry, { intervalMs: 0 });
       await sync.Start(payload);
       expect(find).not.toHaveBeenCalled();
     });
@@ -99,7 +119,7 @@ describe("hooks", () => {
       const { payload, state } = buildPayload([
         webhookDoc("1", "http://old", "2026-01-01"),
       ]);
-      sync = new WebHooksSync(registry, { intervalMs: 0 });
+      sync = newSync(registry, { intervalMs: 0 });
       await sync.Start(payload);
 
       state.docs = [webhookDoc("1", "http://new", "2026-01-02")];
@@ -119,7 +139,7 @@ describe("hooks", () => {
       const { payload, find } = buildPayload([
         webhookDoc("1", "http://a", "2026-01-01"),
       ]);
-      sync = new WebHooksSync(registry, { intervalMs: 0 });
+      sync = newSync(registry, { intervalMs: 0 });
       await sync.Start(payload);
       find.mockClear();
       await sync.Poll();
@@ -133,7 +153,7 @@ describe("hooks", () => {
         [webhookDoc("1", "http://a", "2026-01-01")],
         { withChangeStream: true },
       );
-      sync = new WebHooksSync(registry, { intervalMs: 0, debounceMs: 10 });
+      sync = newSync(registry, { intervalMs: 0, debounceMs: 10 });
       await sync.Start(payload);
       expect(watch).toHaveBeenCalledTimes(1);
 
@@ -148,7 +168,7 @@ describe("hooks", () => {
       const { payload, stream, watch } = buildPayload([], {
         withChangeStream: true,
       });
-      sync = new WebHooksSync(registry, { intervalMs: 0 });
+      sync = newSync(registry, { intervalMs: 0 });
       await sync.Start(payload);
       stream.emit("error", new Error("connection lost"));
       expect(stream.close).toHaveBeenCalled();
@@ -161,7 +181,7 @@ describe("hooks", () => {
         withChangeStream: true,
         failWatch: true,
       });
-      sync = new WebHooksSync(registry, { intervalMs: 0 });
+      sync = newSync(registry, { intervalMs: 0 });
       await sync.Start(payload);
       state.docs.push(webhookDoc("1", "http://a", "2026-01-01"));
       await sync.Poll();
@@ -170,7 +190,7 @@ describe("hooks", () => {
 
     it("serialises concurrent reloads and applies the latest state", async () => {
       const { payload, state } = buildPayload([]);
-      sync = new WebHooksSync(registry, { intervalMs: 0 });
+      sync = newSync(registry, { intervalMs: 0 });
       await sync.Start(payload);
       state.docs.push(webhookDoc("1", "http://a", "2026-01-01"));
       const first = sync.Reload();
@@ -183,7 +203,7 @@ describe("hooks", () => {
     it("polls on the configured interval", async () => {
       jest.useFakeTimers();
       const { payload, state } = buildPayload([]);
-      sync = new WebHooksSync(registry, { intervalMs: 1000 });
+      sync = newSync(registry, { intervalMs: 1000 });
       await sync.Start(payload);
       state.docs.push(webhookDoc("1", "http://a", "2026-01-01"));
       await jest.advanceTimersByTimeAsync(1100);

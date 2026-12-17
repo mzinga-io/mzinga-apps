@@ -64,10 +64,10 @@ export type WebHookSubscription = {
   /** Routing key, e.g. HOOKSURL_STORIES_AFTERCHANGE */
   key: string;
   target: WebHookTarget;
-  /** env: HOOKSURL_*; db: admin-webhooks; subscription: event-subscriptions (ES1). */
-  source: "env" | "db" | "subscription";
+  /** env: HOOKSURL_*; subscription: event-subscriptions (ES1). */
+  source: "env" | "subscription";
   envelopeVersion: EnvelopeVersion;
-  /** Id of the admin-webhooks or event-subscriptions document */
+  /** Id of the event-subscriptions document */
   subscriptionId?: string;
   /** event-subscriptions only */
   subscriptionKey?: string;
@@ -120,20 +120,6 @@ const TransactionSession = async (
   return session?.inTransaction?.() ? session : undefined;
 };
 
-export type WebHookDocument = {
-  id?: string;
-  collectionReference?: string;
-  webhooks?: {
-    event?: string;
-    type?: string;
-    url?: string;
-    fieldReference?: string;
-    envelopeVersion?: string | number;
-    /** Set by `npm run webhooks:migrate` once the row lives in event-subscriptions. */
-    disabled?: boolean;
-  }[];
-};
-
 export const BuildHookKey = (
   collectionSlug: string,
   hookType: string,
@@ -163,13 +149,12 @@ const SubscriptionIdentity = (subscription: WebHookSubscription): string =>
 
 /**
  * In-memory list of the active subscriptions, from env variables
- * (HOOKSURL_*) and from the admin-webhooks collection.
+ * (HOOKSURL_*) and from the event-subscriptions collection.
  * Dispatchers read it on every call, so changes apply without touching
  * the collection hooks.
  */
 export class WebHookRegistry {
   private envSubscriptions = new Map<string, WebHookSubscription[]>();
-  private dbSubscriptions = new Map<string, WebHookSubscription[]>();
   private apiSubscriptions = new Map<string, WebHookSubscription[]>();
   private subscriptionDocs = new Map<string, EventSubscriptionDoc>();
   private subscriptionsLoaded = false;
@@ -200,40 +185,6 @@ export class WebHookRegistry {
       }
     }
     this.envSubscriptions = subscriptions;
-    this.revision++;
-  }
-
-  /** Replaces the database subscriptions with the given admin-webhooks documents. */
-  SetDbDocuments(docs: WebHookDocument[] = []): void {
-    const subscriptions = new Map<string, WebHookSubscription[]>();
-    for (const doc of docs) {
-      if (!doc?.collectionReference) {
-        continue;
-      }
-      for (const hook of doc.webhooks || []) {
-        if (!hook?.event || !hook?.type || hook.disabled) {
-          continue;
-        }
-        const target = ParseTarget(
-          hook.type === RABBITMQ_TARGET ? RABBITMQ_TARGET : hook.url,
-        );
-        if (!target) {
-          continue;
-        }
-        this.Add(subscriptions, {
-          key: BuildHookKey(
-            doc.collectionReference,
-            hook.event,
-            hook.fieldReference || undefined,
-          ),
-          target,
-          source: "db",
-          envelopeVersion: ParseEnvelopeVersion(hook.envelopeVersion),
-          subscriptionId: doc.id,
-        });
-      }
-    }
-    this.dbSubscriptions = subscriptions;
     this.revision++;
   }
 
@@ -297,8 +248,8 @@ export class WebHookRegistry {
   }
 
   /**
-   * Active subscriptions for a key. Env and admin-webhooks first, with
-   * duplicates of the same target removed; then every event-subscriptions
+   * Active subscriptions for a key. Env first, with duplicates of the same
+   * target removed; then every event-subscriptions
    * entry, never merged with another one (each has its own delivery log).
    */
   Get(key: string): WebHookSubscription[] {
@@ -307,7 +258,6 @@ export class WebHookRegistry {
     const seen = new Set<string>();
     for (const subscription of [
       ...(this.envSubscriptions.get(normalizedKey) || []),
-      ...(this.dbSubscriptions.get(normalizedKey) || []),
     ]) {
       const identity = SubscriptionIdentity(subscription);
       if (seen.has(identity)) {
@@ -323,7 +273,6 @@ export class WebHookRegistry {
   GetAll(): WebHookSubscription[] {
     const keys = new Set(
       Array.from(this.envSubscriptions.keys())
-        .concat(Array.from(this.dbSubscriptions.keys()))
         .concat(Array.from(this.apiSubscriptions.keys())),
     );
     return Array.from(keys).flatMap((key) => this.Get(key));
