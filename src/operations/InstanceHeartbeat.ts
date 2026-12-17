@@ -9,6 +9,8 @@ import { MZingaLogger } from "../utils/MZingaLogger";
  */
 export const ADMIN_INSTANCES_COLLECTION = "admin-instances";
 const DEFAULT_INTERVAL_MS = 15_000;
+/** Stopped instances are deleted after an hour. */
+export const INSTANCE_TTL_SECONDS = 3600;
 
 export type InstanceDoc = {
   _id: string;
@@ -97,11 +99,13 @@ export class InstanceHeartbeat {
       return;
     }
     const intervalMs = this.options.intervalMs ?? DEFAULT_INTERVAL_MS;
-    // Stopped pods disappear by themselves.
+    // Stopped pods disappear by themselves. A fixed TTL: liveness comes from
+    // heartbeatAt, and a TTL that follows the interval would conflict with
+    // the existing index whenever the interval changes.
     await collection
       .createIndex(
         { heartbeatAt: 1 },
-        { expireAfterSeconds: Math.ceil((AliveWindow(intervalMs) * 4) / 1000) },
+        { expireAfterSeconds: INSTANCE_TTL_SECONDS },
       )
       .catch((error) =>
         MZingaLogger.Instance?.warn(

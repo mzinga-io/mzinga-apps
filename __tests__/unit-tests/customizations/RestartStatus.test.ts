@@ -180,7 +180,7 @@ describe("instance heartbeat", () => {
     await heartbeat.Start(payload);
     expect(instances.indexes[0]).toEqual({
       keys: { heartbeatAt: 1 },
-      options: { expireAfterSeconds: 120 },
+      options: { expireAfterSeconds: 3600 },
     });
     const alive = await LoadAliveInstances(payload, 10_000);
     expect(alive.map((i) => [i._id, i.version, i.definitions])).toEqual([

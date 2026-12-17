@@ -225,6 +225,7 @@ describe("CustomEntitiesSync", () => {
 
   it("registers plain definitions in dependency order and skips startup ones", async () => {
     payload.collections.members = { config: { slug: "members" } };
+    payload.collections.scans = { config: { slug: "scans" } };
     definitions = [
       def("loans", [rel("book", "books"), rel("member", "members")]),
       def("books", [rel("owner", "users")]),
@@ -311,6 +312,14 @@ describe("CustomEntitiesSync", () => {
     await sync.Reconcile();
     expect(sync.PendingRestart()).toEqual(["members", "scans"]);
     expect(registry.calls).toEqual([]);
+  });
+
+  it("doesn't report a restart-bound definition that failed to load at startup as served", async () => {
+    // members is an auth definition but isn't in the running config.
+    definitions = [def("members", [], { auth: true })];
+    await sync.Start(payload);
+    expect(sync.ServedDefinitions()).toEqual({});
+    expect(sync.PendingRestart()).toEqual(["members"]);
   });
 
   it("keeps a live entity that becomes an auth definition until the restart", async () => {

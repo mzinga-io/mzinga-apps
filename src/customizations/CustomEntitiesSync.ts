@@ -304,6 +304,9 @@ export class CustomEntitiesSync {
     // Registered here, now a definition that needs a restart: kept as it is until then.
     const keep = new Set<string>();
     const restartBound = new Map<string, string>();
+    // Restart-bound definitions this instance actually serves (a definition
+    // that failed to load at startup isn't served).
+    const servedAtStartup = new Set<string>();
     for (const definition of definitions) {
       if (!definition?.slug) {
         continue;
@@ -316,6 +319,9 @@ export class CustomEntitiesSync {
           keep.add(definition.slug);
         }
         restartBound.set(definition.slug, DefinitionHash(definition));
+        if (definition.extends || payload.collections[definition.slug]) {
+          servedAtStartup.add(definition.slug);
+        }
         continue;
       }
       bySlug.set(definition.slug, definition);
@@ -323,7 +329,9 @@ export class CustomEntitiesSync {
     // The first load matches the startup config (built moments before).
     if (!this.startupDefinitions) {
       this.startupDefinitions = new Map(
-        Array.from(restartBound).filter(([slug]) => !keep.has(slug)),
+        Array.from(restartBound).filter(
+          ([slug]) => !keep.has(slug) && servedAtStartup.has(slug),
+        ),
       );
     }
     this.pendingRestart = Array.from(restartBound)
