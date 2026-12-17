@@ -159,7 +159,7 @@ export class CustomEntities {
     return [...stored, ...files.map(({ slug, definition }) => ({ slug, definition }))];
   }
 
-  /** Configs as served by `GET /configs/custom-collections`. Throws when the database can't be read. */
+  /** Custom entity configs (see GetCustomCollections). Throws when the database can't be read. */
   async GetAll(): Promise<LoadResult[]> {
     const definitions = await this.LoadDefinitions();
     return [

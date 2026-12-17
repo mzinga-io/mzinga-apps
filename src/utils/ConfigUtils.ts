@@ -199,12 +199,12 @@ export class ConfigUtils {
       delete (field as FieldWithSafeAccess).readValueFromField;
     }
 
-    if (Object.prototype.hasOwnProperty.call(field, "fields")) {
+    if (Array.isArray((field as any).fields)) {
       (field as any).fields = (field as any).fields.map((subField) =>
         this.TransformToField(subField, true),
       );
     }
-    if (Object.prototype.hasOwnProperty.call(field, "tabs")) {
+    if (Array.isArray((field as any).tabs)) {
       (field as any).tabs = (field as any).tabs.map((tab) => {
         const result = {
           ...tab,
@@ -448,11 +448,18 @@ export class ConfigUtils {
     for (const collection of sortedCollections) {
       const { extends: _extends } = collection;
       let collectionConfig;
-      if (_extends) {
+      try {
         collectionConfig = this.TransformCollection(config, collection);
+      } catch (error) {
+        // One broken definition must not take the others down with it.
+        MZingaLogger.Instance?.error(
+          `Custom entity '${collection.slug}' isn't loaded: ${(error as Error)?.message}`,
+        );
         continue;
       }
-      collectionConfig = this.TransformCollection(config, collection);
+      if (_extends) {
+        continue;
+      }
       if (config.collections.some((c) => c.slug === collectionConfig.slug)) {
         // A duplicate slug would stop the whole instance at startup.
         MZingaLogger.Instance?.error(

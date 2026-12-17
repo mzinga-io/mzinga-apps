@@ -16,18 +16,17 @@ import { PayloadRequest } from "mzinga/types";
 import net from "net";
 import path from "path";
 import vm from "vm";
-import { GetCustomCollections } from "./customizations/CustomCollections";
 import { RegisterConfigRoutes } from "./endpoints/configRoutes";
 import type { OutboxRelay } from "./events/outbox/OutboxRelay";
 import { StartOutbox } from "./events/outbox/StartOutbox";
 import { StartAudit } from "./audit/StartAudit";
-import { CustomEntities } from "./customizations/CustomEntities";
 import {
   CustomEntitiesSync,
   CustomEntitiesSyncInterval,
 } from "./customizations/CustomEntitiesSync";
 import { ImportCustomEntityFiles } from "./customizations/ImportCustomEntityFiles";
 import { IsLiveRegistrationEnabled } from "./customizations/LiveCustomEntities";
+import { SharedCustomEntities } from "./customizations/ServerCustomCollections";
 import {
   HeartbeatInterval,
   InstanceHeartbeat,
@@ -42,7 +41,7 @@ import { ProcessUtils } from "./utils/ProcessUtils";
 import { AccessRulesRegistry } from "./utils/AccessRulesRegistry";
 import { RolesRegistry } from "./utils/RolesRegistry";
 DBUtils.fixBooleanType();
-const customEntities = new CustomEntities(process.env.TENANT);
+const customEntities = SharedCustomEntities();
 const customEntitiesSync = IsLiveRegistrationEnabled(process.env)
   ? new CustomEntitiesSync(customEntities, {
       intervalMs: CustomEntitiesSyncInterval(process.env),
@@ -98,7 +97,7 @@ const envConfigFileName = "env-config.js";
 const envConfigPath = path.resolve(__dirname, `./${envConfigFileName}`);
 app.use(`/${envConfigFileName}`, express.static(envConfigPath));
 
-RegisterConfigRoutes(app, () => GetCustomCollections(customEntities));
+RegisterConfigRoutes(app);
 let outboxRelay: OutboxRelay | null = null;
 const start = async () => {
   if (process.env.RABBITMQ_URL) {

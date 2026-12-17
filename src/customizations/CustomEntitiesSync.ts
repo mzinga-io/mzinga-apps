@@ -32,7 +32,7 @@ export type CustomEntitiesSyncOptions = {
   /** Poll interval; 0 disables polling. */
   intervalMs?: number;
   debounceMs?: number;
-  /** Loads the definitions (default: the same list as /configs/custom-collections). */
+  /** Loads the definitions (default: the same list as the config). */
   load?: () => Promise<CollectionConfigWithExtends[]>;
   /** Called after each reconcile (the instance heartbeat reports what changed). */
   onChange?: () => void;

@@ -2,8 +2,8 @@ import { MZingaLogger } from "../utils/MZingaLogger";
 import type { CustomEntities } from "./CustomEntities";
 
 /**
- * Custom entity configs, as served by `GET /configs/custom-collections`.
- * mzinga.config.ts fetches this route while it builds the config.
+ * Custom entity configs: read by mzinga.config.ts on the server and served
+ * to the admin UI by `GET /api/admin/custom-collections`.
  */
 export const GetCustomCollections = async (
   customEntities: CustomEntities,
