@@ -20,6 +20,7 @@ import {
 import type { EventSubscriptionDoc } from "../events/subscriptions/SubscriptionModel";
 import { messageBusService } from "../messageBusService";
 import { MZingaLogger } from "../utils/MZingaLogger";
+import { TransactionSession } from "../utils/TransactionUtils";
 import { SafeUrl } from "../utils/LogRedaction";
 
 export const FIELD_LEVEL_HOOKS = [
@@ -95,30 +96,6 @@ const IsFalse = (value: unknown): boolean =>
   );
 
 export const DEFAULT_MAX_HOPS = 5;
-
-/**
- * The MongoDB session of the hook's transaction, if it is still open. An
- * outbox record written with it commits or rolls back with the change.
- */
-const TransactionSession = async (
-  req: unknown,
-): Promise<OutboxSession | undefined> => {
-  const request = req as
-    | {
-        transactionID?: unknown;
-        payload?: { db?: { sessions?: Record<string, OutboxSession> } };
-      }
-    | undefined;
-  let id = request?.transactionID;
-  if (id instanceof Promise) {
-    id = await id.catch(() => undefined);
-  }
-  if (!id || (typeof id !== "string" && typeof id !== "number")) {
-    return undefined;
-  }
-  const session = request?.payload?.db?.sessions?.[String(id)];
-  return session?.inTransaction?.() ? session : undefined;
-};
 
 export const BuildHookKey = (
   collectionSlug: string,
@@ -529,7 +506,7 @@ export class WebHooks {
       return;
     }
     const store = Outbox.store;
-    const session = await TransactionSession(req);
+    const session = await TransactionSession<OutboxSession>(req);
     const createdAt = new Date();
     const destinations: OutboxDestination[] = subscriptions.map(
       (subscription, index) => ({
