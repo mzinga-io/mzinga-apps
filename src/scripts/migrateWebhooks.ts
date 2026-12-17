@@ -20,6 +20,7 @@ import {
   SlugifyKey,
 } from "../events/subscriptions/SubscriptionModel";
 import { MZingaLogger } from "../utils/MZingaLogger";
+import { ApplyMzingaEnvAliases } from "../utils/MzingaEnv";
 
 const ARGS = ["--apply"];
 const WEBHOOKS_SLUG = "admin-webhooks";
@@ -212,6 +213,8 @@ export const MigrateWebhooks = async (
 
 const main = async () => {
   dotenv.config();
+  // As in server.ts: MZINGA_* names (e.g. MZINGA_SECRET) fill PAYLOAD_*.
+  ApplyMzingaEnvAliases(process.env);
   const argv = process.argv.slice(2);
   const unknown = argv.filter((a) => !ARGS.includes(a));
   if (unknown.length) {

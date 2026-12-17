@@ -19,6 +19,7 @@ import { CloudStorageConfig } from "../storage/CloudStorageConfig";
 import { UploadsMigration } from "../storage/UploadsMigration";
 import { DBUtils } from "../utils/DBUtils";
 import { MZingaLogger } from "../utils/MZingaLogger";
+import { ApplyMzingaEnvAliases } from "../utils/MzingaEnv";
 
 const parseArgs = (argv: string[]) => {
   const dryRun = argv.includes("--dry-run");
@@ -40,6 +41,8 @@ const parseArgs = (argv: string[]) => {
 
 const main = async () => {
   dotenv.config();
+  // As in server.ts: MZINGA_* names (e.g. MZINGA_SECRET) fill PAYLOAD_*.
+  ApplyMzingaEnvAliases(process.env);
   const { dryRun, collections } = parseArgs(process.argv.slice(2));
 
   const settings = CloudStorageConfig.Parse(process.env as never);

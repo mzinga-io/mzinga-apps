@@ -24,6 +24,7 @@ import {
   KEY_WRITE_CONTEXT,
 } from "../utils/ApiClientKeys";
 import { MZingaLogger } from "../utils/MZingaLogger";
+import { ApplyMzingaEnvAliases } from "../utils/MzingaEnv";
 import { RolesRegistry } from "../utils/RolesRegistry";
 
 const ARGS = ["--apply", "--disable-user-keys"];
@@ -184,6 +185,8 @@ export const MigrateUserApiKeys = async (
 
 const main = async () => {
   dotenv.config();
+  // As in server.ts: MZINGA_* names (e.g. MZINGA_SECRET) fill PAYLOAD_*.
+  ApplyMzingaEnvAliases(process.env);
   const argv = process.argv.slice(2);
   const unknown = argv.filter((a) => !ARGS.includes(a));
   if (unknown.length) {
