@@ -8,12 +8,9 @@ import type { CustomEntities } from "./CustomEntities";
 export const GetCustomCollections = async (
   customEntities: CustomEntities,
 ): Promise<unknown[]> => {
-  const results = [];
-  try {
-    results.push(await customEntities.GetAll());
-  } catch {
-    // No custom entities available: return an empty list.
-  }
+  // Errors (database unreachable) reach the caller: a config built without
+  // the tenant's custom entities would silently hide their APIs.
+  const results = [await customEntities.GetAll()];
   return results
     .flat()
     .map((r) => {

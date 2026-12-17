@@ -9,7 +9,6 @@ import { bySlugEndpoints } from "../endpoints";
 import { SlugField } from "../fields";
 import { AccessUtils, ConfigUtils, SlugUtils } from "../utils";
 import { CollectionCatalog } from "../utils/CollectionCatalog";
-import { FSUtils } from "../utils/FSUtils";
 import { RolesRegistry } from "../utils/RolesRegistry";
 import { Slugs } from "./Slugs";
 
@@ -72,27 +71,6 @@ const CustomEntities: CollectionConfig = {
           throw warning.message;
         }
         return data;
-      },
-    ],
-    afterChange: [
-      ({ doc }) => {
-        const fsUtils = new FSUtils();
-        fsUtils.SaveToFolder(
-          "drops",
-          `${doc.slug}.js`,
-          `module.exports = ${JSON.stringify(
-            doc.jsonDefinition.json,
-            null,
-            2,
-          )};`,
-        );
-      },
-    ],
-    afterDelete: [
-      ({ doc }) => {
-        const fsUtils = new FSUtils();
-        fsUtils.DeleteFromFolder("drops", `${doc.slug}.js`);
-        fsUtils.DeleteFromFolder("definitions", `${doc.slug}.js`);
       },
     ],
   },

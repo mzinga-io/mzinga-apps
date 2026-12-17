@@ -255,6 +255,7 @@ const buildConfigAsync = async () => {
     ? `http://localhost:${Env.CONTAINER_PORT}`
     : Env.PAYLOAD_PUBLIC_CONFIG_SERVER_URL || config.serverURL;
   let additionalCollections = [];
+  let unavailable: Error | undefined;
   try {
     if (!Env.IS_BUILD_PROCESS) {
       MZingaLogger.Instance?.debug(
@@ -265,9 +266,19 @@ const buildConfigAsync = async () => {
       Env.IS_BUILD_PROCESS
         ? { json: () => [] }
         : await fetch(`${serverURL}/configs/custom-collections`);
-    // A closed endpoint (CUSTOM_COLLECTIONS_CONFIG_ACCESS=internal) or an
-    // error answer means no custom entities here, not a broken config.
-    if (response.ok === false) {
+    // The server can't start without its custom entities (the definitions
+    // are in the database since 2.0): fail, so the pod restarts and retries.
+    if (
+      response.ok === false &&
+      typeof window === "undefined" &&
+      (response.status ?? 0) >= 500
+    ) {
+      unavailable = new Error(
+        `"${serverURL}/configs/custom-collections" answered ${response.status}: custom entities couldn't be loaded`,
+      );
+    } else if (response.ok === false) {
+      // A closed endpoint (CUSTOM_COLLECTIONS_CONFIG_ACCESS=internal) means
+      // no custom entities here, not a broken config.
       MZingaLogger.Instance?.warn(
         `"${serverURL}/configs/custom-collections" answered ${response.status}: no custom entities loaded`,
       );
@@ -278,6 +289,9 @@ const buildConfigAsync = async () => {
     utils.FilterValidCollections(config, additionalCollections);
   } catch (e) {
     MZingaLogger.Instance?.error(e);
+  }
+  if (unavailable) {
+    throw unavailable;
   }
   CollectionCatalog.SetBuiltIn(collections.map((c) => c.slug));
   CollectionCatalog.SetCustomEntities(
