@@ -393,6 +393,16 @@ Import matches rules by `key`: new keys are created, changed ones updated. Add `
 
 **Custom entity slugs:** a custom entity can't use the slug of a built-in or plugin collection (for example `access-rules` or `roles`). An existing one that does is skipped at startup, with an error in the log, instead of stopping the instance.
 
+### Custom entity changes without a restart
+
+Publishing, changing or deleting a custom entity definition (**Admin > Custom Entities**, `/api/customEntities`) takes effect on every instance within about a second, without a restart: REST, GraphQL, webhooks, audit, access rules and the export endpoint follow. Each instance follows a change stream on the definitions and also checks every `CUSTOM_ENTITIES_SYNC_INTERVAL_MS` milliseconds (default `30000`; `0` disables the check). Until an instance has loaded the definitions at startup, `/probes/ready` answers 503.
+
+- **Restart needed:** auth and upload entities, extension (`extends`) definitions, and the plain entities they reference are read at startup only. A change to them is logged and applied at the next restart.
+- **Relationships:** an entity can only point to collections that exist. A definition can't be deleted while another definition references it: remove the relationship first.
+- **Admin UI:** the backoffice reads the definitions when the page loads; reload the page to see a new entity.
+- **Cache plugin:** entities added this way aren't cached by the Redis cache plugin (they're always read from the database).
+- `CUSTOM_ENTITIES_LIVE_REGISTRATION=false` turns this off: every definition is read at startup, as in 1.x, and changes need a restart.
+
 ## Webhook Notifications in MZinga
 
 In the MZinga domain, the term **webhook notification** refers to both traditional HTTP webhooks (HTTP POST requests to external URLs) and events published to RabbitMQ. This is a broader definition than in most software projects, where "webhook" typically means only HTTP callbacks. In MZinga, both mechanisms are configured and triggered in the same way, allowing you to integrate with external systems using either HTTP or RabbitMQ.
