@@ -190,7 +190,38 @@ describe("audit log: writing", () => {
     expect(req.context).toEqual({ a: 1 });
   });
 
-  it("never throws and skips when the collection is missing", async () => {
+  it("throws a failed write made inside an open transaction", async () => {
+    const payload = fakePayload();
+    payload.create.mockImplementationOnce(async () => {
+      throw new Error("Unable to acquire IX lock");
+    });
+    const req = {
+      transactionID: "tx",
+      payload: { db: { sessions: { tx: { inTransaction: () => true } } } },
+    };
+    await expect(
+      RecordAudit(payload as any, { action: "create" }, { req }),
+    ).rejects.toThrow("Unable to acquire IX lock");
+  });
+
+  it("only logs a failed write when the request has no open transaction", async () => {
+    const payload = fakePayload();
+    payload.create.mockImplementation(async () => {
+      throw new Error("db down");
+    });
+    const closed = {
+      transactionID: "tx",
+      payload: { db: { sessions: { tx: { inTransaction: () => false } } } },
+    };
+    await expect(
+      RecordAudit(payload as any, { action: "x" }, { req: closed }),
+    ).resolves.toBeUndefined();
+    await expect(
+      RecordAudit(payload as any, { action: "x" }, { req: {} }),
+    ).resolves.toBeUndefined();
+  });
+
+  it("doesn't throw outside a transaction and skips when the collection is missing", async () => {
     const payload = fakePayload();
     payload.create.mockImplementationOnce(async () => {
       throw new Error("db down");
