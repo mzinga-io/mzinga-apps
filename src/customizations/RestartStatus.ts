@@ -6,7 +6,7 @@ import {
   LoadAliveInstances,
 } from "../operations/InstanceHeartbeat";
 import { MZingaLogger } from "../utils/MZingaLogger";
-import { CUSTOM_ENTITIES_SLUG } from "./CustomEntitiesStore";
+import { CUSTOM_ENTITIES_SLUG } from "./CustomEntitiesConstants";
 import {
   DefinitionState,
   DefinitionVersion,
