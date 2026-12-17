@@ -397,7 +397,12 @@ Import matches rules by `key`: new keys are created, changed ones updated. Add `
 
 Publishing, changing or deleting a custom entity definition (**Admin > Custom Entities**, `/api/customEntities`) takes effect on every instance within about a second, without a restart: REST, GraphQL, webhooks, audit, access rules and the export endpoint follow. Each instance follows a change stream on the definitions and also checks every `CUSTOM_ENTITIES_SYNC_INTERVAL_MS` milliseconds (default `30000`; `0` disables the check). Until an instance has loaded the definitions at startup, `/probes/ready` answers 503.
 
-- **Restart needed:** auth and upload entities, extension (`extends`) definitions, and the plain entities they reference are read at startup only. A change to them is logged and applied at the next restart.
+- **Restart needed:** auth and upload entities, extension (`extends`) definitions, and the plain entities they reference are read at startup only. A change to them is applied at the next restart:
+  - every definition read through the API carries `applyStatus` (`applied`, `pending` for a few seconds, `pendingRestart`, `draft`, or `unknown` without instance reports) and `restartRequired`. Wait for `applied` before creating what depends on a new entity;
+  - the backoffice shows the definitions that wait for a restart (dashboard and Custom Entities list) with a **Restart now** button for admins;
+  - API clients call `POST /api/management/v1/instances/restart` once after their changes, or add `restart=true` to the write (`POST`, `PATCH` or `DELETE` on `/api/customEntities`): the response's `restart` says whether a restart started (`not_needed`, `not_supported` without the chart's restart permission);
+  - `GET /api/management/v1/instances` (admins) lists the running instances and the pending definitions. Instances report what they serve every `INSTANCE_HEARTBEAT_INTERVAL_MS` milliseconds (default `15000`) in the `admin-instances` MongoDB collection.
+  - Restarts are never automatic.
 - **Relationships:** an entity can only point to collections that exist. A definition can't be deleted while another definition references it: remove the relationship first.
 - **Admin UI:** the backoffice reads the definitions when the page loads; reload the page to see a new entity.
 - **Cache plugin:** entities added this way aren't cached by the Redis cache plugin (they're always read from the database).

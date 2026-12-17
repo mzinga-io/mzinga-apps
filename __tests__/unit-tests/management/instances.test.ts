@@ -199,6 +199,7 @@ describe("management API: POST /instances/restart", () => {
 
   it("is registered and documented", () => {
     expect(instancesEndpoints.map((e) => `${e.method} ${e.path}`)).toEqual([
+      "get /management/v1/instances",
       "post /management/v1/instances/restart",
     ]);
     const paths = OpenApiDocument().paths as Record<
@@ -206,5 +207,6 @@ describe("management API: POST /instances/restart", () => {
       Record<string, unknown>
     >;
     expect(Object.keys(paths["/instances/restart"])).toEqual(["post"]);
+    expect(Object.keys(paths["/instances"])).toEqual(["get"]);
   });
 });

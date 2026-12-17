@@ -1,13 +1,15 @@
 import fs from "fs";
-import { CollectionConfig } from "mzinga/types";
 import path from "path";
-import { LoadResult, SafeAccess } from "../types";
+import { LoadResult } from "../types";
 import { FSUtils } from "../utils/FSUtils";
 import { MZingaLogger } from "../utils/MZingaLogger";
 import {
   CustomEntitiesStore,
   MongoCustomEntitiesStore,
 } from "./CustomEntitiesStore";
+import { ToCollectionConfig } from "./DefinitionConfig";
+
+export { ToCollectionConfig, transformToSafeAccess } from "./DefinitionConfig";
 
 const traverseDataObject = (inputData) => {
   const result = [];
@@ -63,28 +65,6 @@ const traverseDataObject = (inputData) => {
     }
   });
   return result;
-};
-
-const stringified = (fn?: Function) => fn?.toString();
-const transformToJSON = (field: any) => {
-  return {
-    ...field,
-    ...(field.fields ? { fields: field.fields.map(transformToJSON) } : {}),
-    tabs: field.tabs
-      ? field.tabs.map((tab) => {
-          return {
-            ...tab,
-            safeAdminCondition: stringified(tab.safeAdminCondition),
-            fields: tab.fields.map(transformToJSON),
-          };
-        })
-      : undefined,
-    safeAdminCondition: stringified(field.safeAdminCondition),
-    safeAdminHidden: stringified(field.safeAdminHidden),
-    safeAccess: transformToSafeAccess(field.safeAccess),
-    safeFilterOptions: stringified(field.safeFilterOptions),
-    safeHooksBeforeChange: field.safeHooksBeforeChange?.map(stringified),
-  };
 };
 
 export type FileDefinitionSource = "definitions" | "drops" | "payloads";
@@ -192,45 +172,3 @@ export class CustomEntities {
     ];
   }
 }
-
-/** The config built from a definition, with functions turned into strings. */
-export const ToCollectionConfig = (data: Record<string, any>, slug: string) => {
-  const fields = data.fields || [];
-  const admin = data.admin || undefined;
-  return {
-    slug: data.slug || slug,
-    safeAccess: transformToSafeAccess(data.safeAccess),
-    accessByRoles: data.accessByRoles,
-    versions: data.versions,
-    extends: data.extends
-      ? {
-          ...data.extends,
-          safeAdminHidden: (data.extends.admin?.hidden || "").toString(),
-          access: transformToSafeAccess(data.extends.access),
-        }
-      : undefined,
-    labels: data.labels || undefined,
-    admin: {
-      ...admin,
-      useAsTitle: admin?.useAsTitle || "title",
-    },
-    upload: data.upload,
-    auth: data.auth,
-    fields: fields.map(transformToJSON),
-  };
-};
-export const transformToSafeAccess = (
-  access: Partial<CollectionConfig["access"]>,
-): SafeAccess => {
-  return access
-    ? {
-        admin: access.admin?.toString(),
-        create: access.create?.toString(),
-        read: access.read?.toString(),
-        delete: access.delete?.toString(),
-        update: access.update?.toString(),
-        readVersions: access.readVersions?.toString(),
-        unlock: access.unlock?.toString(),
-      }
-    : undefined;
-};

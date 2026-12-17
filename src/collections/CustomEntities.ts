@@ -6,6 +6,12 @@ import {
   CustomEntitiesJsonEditorField,
 } from "../components/fields/CustomEntitiesJsonEditor";
 import { DefinitionReferences } from "../customizations/LiveCustomEntities";
+import {
+  AnnotateDefinition,
+  RemovalNeedsRestart,
+  RestartIfRequested,
+} from "../customizations/RestartStatus";
+import RestartPending from "../components/RestartPending";
 import { bySlugEndpoints } from "../endpoints";
 import { SlugField } from "../fields";
 import { AccessUtils, ConfigUtils, SlugUtils } from "../utils";
@@ -23,6 +29,10 @@ const CustomEntities: CollectionConfig = {
     useAsTitle: "name",
     defaultColumns: ["name", SlugField.Name, "status", "jsonDefinition"],
     group: "Configuration",
+    components: {
+      // LR3: definitions that wait for a restart, with the restart button.
+      BeforeList: [RestartPending],
+    },
   },
   hooks: {
     beforeValidate: [
@@ -72,6 +82,18 @@ const CustomEntities: CollectionConfig = {
           throw warning.message;
         }
         return data;
+      },
+    ],
+    // LR3: `applyStatus` and `restartRequired` on every definition read.
+    afterRead: [({ req, doc }) => AnnotateDefinition(req.payload, doc)],
+    // LR3: `restart=true` on the write starts the restart when it's needed.
+    afterChange: [
+      ({ req, doc }) => RestartIfRequested(req, doc, doc?.restartRequired === true),
+    ],
+    afterDelete: [
+      async ({ req, doc }) => {
+        doc.restartRequired = await RemovalNeedsRestart(req.payload, doc);
+        return RestartIfRequested(req, doc, doc.restartRequired);
       },
     ],
     // A collection can't be removed while others point to it: the definition

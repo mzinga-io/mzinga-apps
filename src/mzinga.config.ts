@@ -8,6 +8,7 @@ import type { SanitizedCollectionConfig } from "mzinga/types";
 import { collections } from "./collections";
 import { Slugs } from "./collections/Slugs";
 import AdministerInstance from "./components/AdministerInstance";
+import RestartPending from "./components/RestartPending";
 import Avatar from "./components/Avatar";
 import PoweredByMzinga from "./components/PoweredByMzinga";
 import UnauthorizedUploadField from "./components/fields/UnauthorizedUploadField";
@@ -161,7 +162,7 @@ const config = {
       ...(Env.CAN_HIDE_PRESENTED_BY
         ? {}
         : { beforeNavLinks: [PoweredByMzinga] }),
-      beforeDashboard: [AdministerInstance],
+      beforeDashboard: [RestartPending, AdministerInstance],
       afterNavLinks: [PermissionsNavLink],
       views: {
         Permissions: {
