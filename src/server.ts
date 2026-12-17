@@ -18,6 +18,8 @@ import path from "path";
 import vm from "vm";
 import { RegisterConfigRoutes } from "./endpoints/configRoutes";
 import type { OutboxRelay } from "./events/outbox/OutboxRelay";
+import type { TaskScheduler } from "./scheduler/TaskScheduler";
+import { StartScheduler } from "./scheduler/StartScheduler";
 import { StartOutbox } from "./events/outbox/StartOutbox";
 import { StartAudit } from "./audit/StartAudit";
 import {
@@ -99,6 +101,7 @@ app.use(`/${envConfigFileName}`, express.static(envConfigPath));
 
 RegisterConfigRoutes(app);
 let outboxRelay: OutboxRelay | null = null;
+let taskScheduler: TaskScheduler | null = null;
 const start = async () => {
   if (process.env.RABBITMQ_URL) {
     // Try connecting to RabbitMQ if env is set
@@ -176,6 +179,13 @@ const start = async () => {
         outboxRelay = await StartOutbox(payload, process.env);
       } catch (error) {
         MZingaLogger.Instance?.error(`[OUTBOX] Could not start: ${error}`);
+      }
+      // Scheduled tasks (ST1), after the subscriptions so the first slots
+      // reach them. Off with SCHEDULER_ENABLED=false.
+      try {
+        taskScheduler = StartScheduler(payload, process.env);
+      } catch (error) {
+        MZingaLogger.Instance?.error(`[SCHEDULER] Could not start: ${error}`);
       }
     },
   });
@@ -278,6 +288,7 @@ const start = async () => {
 };
 start().catch(ProcessUtils.ExitOnStartupFailure(MZingaLogger.Instance));
 process.on("SIGINT", async function () {
+  await taskScheduler?.Stop();
   AccessRulesRegistry.Stop();
   await customEntitiesSync?.Stop();
   await instanceHeartbeat?.Stop();
@@ -291,7 +302,7 @@ process.on("SIGINT", async function () {
 // two seconds), then terminate as before.
 process.once("SIGTERM", async function () {
   await Promise.race([
-    instanceHeartbeat?.Stop(),
+    Promise.all([instanceHeartbeat?.Stop(), taskScheduler?.Stop()]),
     new Promise((resolve) => setTimeout(resolve, 2000).unref()),
   ]);
   process.kill(process.pid, "SIGTERM");

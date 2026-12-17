@@ -605,6 +605,23 @@ Statuses: `pending`, `delivered`, `dead` (gave up after `OUTBOX_MAX_ATTEMPTS`), 
 
 ---
 
+## Scheduled tasks
+
+Each entry in **Admin → Scheduled Tasks** has a cron `schedule` (5 fields, minute precision, default `*/5 * * * *`), a `timezone` (IANA name, default `UTC`) and an `enabled` flag. A loop built into the server checks every minute for due tasks and updates the task's `lastExecution` through the Local API, so the usual hooks fire: subscribe to that change with `HOOKSURL_SCHEDULED-TASKS_FIELD_LASTEXECUTION_AFTERCHANGE` (RabbitMQ or HTTP) or an event subscription, and act on the task name.
+
+- `lastExecution` is the scheduled slot time (e.g. `10:05:00.000Z`), not the moment the update ran, so `id` + `lastExecution` identifies a run.
+- `nextRunAt` (read-only) shows the next slot. It's recomputed when the schedule, the time zone or `enabled` changes.
+- Any number of pods can run the loop: each slot fires once (the pod that moves `nextRunAt` first fires it).
+- Slots missed while no pod was running fire once, then the task jumps to the next future slot; no backfill. Delivery is at most once: a slot whose update fails isn't retried.
+- Entries created before Mzinga 1.0 behave as `*/5 * * * *` in UTC; their first slot is scheduled without firing.
+
+| Variable | Default | Description |
+|---|---|---|
+| `SCHEDULER_ENABLED` | `true` | Set to `false` to turn the loop off in this process (for example in API pods when a dedicated scheduler Deployment runs it). |
+| `SCHEDULER_INTERVAL_MS` | `60000` | How often the loop looks for due tasks (at least 1000). |
+
+The Helm chart's `time-based-executions` CronJob, which touched every task every 5 minutes with an API key, isn't needed any more: running both fires each task twice.
+
 ## Bulk upsert by external ID
 
 Collections that hold data owned by another system (an ERP, a CRM, a data pipeline) can accept idempotent bulk writes keyed on that system's identifier.
