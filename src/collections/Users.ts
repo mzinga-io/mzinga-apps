@@ -15,8 +15,8 @@ export const UserApiKeysEnabled = EnvUtils.GetAsBoolean(
 const access = new AccessUtils();
 
 // API keys are credentials that bypass SSO and never expire: only admins
-// can issue or change them, plus users with a role listed in
-// PAYLOAD_PUBLIC_API_KEY_SELF_SERVICE_ROLES for their own key. Merged with
+// can issue or change them, plus users with an `apiKeySelfService` role
+// (Admin > Roles) for their own key. Merged with
 // core's built-in API key fields. A key also works only while
 // `enableAPIKey` is true (see APIKeyUtils.RequireEnabledAPIKey).
 const UserApiKeyFields: Field[] = [
@@ -67,7 +67,7 @@ const Users: CollectionConfig = {
   },
   access: {
     ...access.GetIsAdminOrSelf(),
-    // Only staff roles (PAYLOAD_PUBLIC_ADMIN_PANEL_ROLES) can open the admin
+    // Only roles with `adminPanel` (Admin > Roles) can open the admin
     // panel. Without this, every logged-in user could, including users
     // auto-created by SSO.
     admin: access.GetCanAccessAdminPanel,

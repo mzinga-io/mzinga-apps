@@ -23,82 +23,44 @@ export const Roles = {
   Integration: "integration",
 };
 
-// Same lookup as ConfigLoader.LoadEnv, which can't be imported here without a
-// circular import through utils/index.
-const loadEnv = (): { [key: string]: string } => {
-  const _w = typeof window !== "undefined" ? window : process;
-  return (_w as any)._env_ || (_w as any).env || {};
-};
-
 const hasAnyRole = (user: Partial<User> | undefined, roles: string[]) => {
   return Boolean(user?.roles?.some((r) => roles.includes(r)));
 };
 
 /**
- * Roles with a capability: the built-in roles that have it (or, while it's
- * set, the deprecated environment list that overrides them), plus the custom
+ * Roles with a capability: the built-in roles that have it, plus the custom
  * roles from the `roles` collection that have it.
  */
-const rolesWith = (
-  capability: RoleCapability,
-  envValue: string | undefined,
-): string[] => {
-  const base = AccessUtils.ParseRoles(
-    envValue,
-    RolesRegistry.BuiltInWith(capability),
+const rolesWith = (capability: RoleCapability): string[] =>
+  Array.from(
+    new Set([
+      ...RolesRegistry.BuiltInWith(capability),
+      ...RolesRegistry.CustomWith(capability),
+    ]),
   );
-  return Array.from(new Set([...base, ...RolesRegistry.CustomWith(capability)]));
-};
 
 export class AccessUtils {
-  /**
-   * Parses a comma-separated role list: trims values, drops empty ones and
-   * duplicates. Returns `fallback` when the value is missing or empty.
-   */
-  static ParseRoles(value: string | undefined, fallback: string[]): string[] {
-    const roles = (value || "")
-      .split(",")
-      .map((r) => r.trim())
-      .filter(Boolean);
-    return roles.length ? Array.from(new Set(roles)) : fallback;
-  }
-
-  /**
-   * Roles that can write resources: `contentWrite` roles (built-in: `admin`,
-   * `editor`). `PAYLOAD_PUBLIC_CONTENT_WRITE_ROLES` (deprecated) replaces the
-   * built-in list while it's set.
-   */
+  /** Roles that can write resources: `contentWrite` roles (built-in: `admin`, `editor`). */
   static GetContentWriteRoles(): string[] {
-    return rolesWith(
-      "contentWrite",
-      loadEnv().PAYLOAD_PUBLIC_CONTENT_WRITE_ROLES,
-    );
+    return rolesWith("contentWrite");
   }
 
   /**
-   * Roles whose users can enable, disable and change their own API key:
-   * `apiKeySelfService` roles (none built-in: only admins manage API keys).
-   * `PAYLOAD_PUBLIC_API_KEY_SELF_SERVICE_ROLES` (deprecated) still applies.
+   * Roles whose users can enable, disable and change their own API key (when
+   * user API keys are on): `apiKeySelfService` roles (none built-in).
    */
   static GetAPIKeySelfServiceRoles(): string[] {
-    return rolesWith(
-      "apiKeySelfService",
-      loadEnv().PAYLOAD_PUBLIC_API_KEY_SELF_SERVICE_ROLES,
-    );
+    return rolesWith("apiKeySelfService");
   }
 
-  /**
-   * Roles that can open the admin panel: `adminPanel` roles (built-in:
-   * `admin`, `editor`, `mzinga-owner`). `PAYLOAD_PUBLIC_ADMIN_PANEL_ROLES`
-   * (deprecated) replaces the built-in list while it's set.
-   */
+  /** Roles that can open the admin panel: `adminPanel` roles (built-in: `admin`, `editor`, `mzinga-owner`). */
   static GetAdminPanelRoles(): string[] {
-    return rolesWith("adminPanel", loadEnv().PAYLOAD_PUBLIC_ADMIN_PANEL_ROLES);
+    return rolesWith("adminPanel");
   }
 
   /** Roles that can read the audit log besides `admin`: `auditRead` roles. */
   static GetAuditReadRoles(): string[] {
-    return rolesWith("auditRead", undefined);
+    return rolesWith("auditRead");
   }
 
   GetIsAdmin: Access<any, User> = ({ req: { user } }) => {
@@ -128,7 +90,7 @@ export class AccessUtils {
 
   /**
    * API key fields: admins for any user; users with a self-service role
-   * (`PAYLOAD_PUBLIC_API_KEY_SELF_SERVICE_ROLES`) for their own user only.
+   * (`apiKeySelfService`) for their own user only.
    */
   GetCanManageAPIKeyFieldLevelAccess: FieldAccess<
     { id: string },
@@ -180,7 +142,7 @@ export class AccessUtils {
   };
 
   GetIsAdminOnly(
-    customAccessIsAdminOnly?: CollectionConfig["access"]
+    customAccessIsAdminOnly?: CollectionConfig["access"],
   ): CollectionConfig["access"] {
     return {
       create: this.GetIsAdmin,
@@ -191,7 +153,7 @@ export class AccessUtils {
     };
   }
   GetIsAdminOrSelf(
-    customAccessIsAdminOrSelf?: CollectionConfig["access"]
+    customAccessIsAdminOrSelf?: CollectionConfig["access"],
   ): CollectionConfig["access"] {
     return {
       create: this.GetIsAdmin,
@@ -203,7 +165,7 @@ export class AccessUtils {
     };
   }
   GetIsAdminOrBy(
-    customAccessIsAdminOrBy?: CollectionConfig["access"]
+    customAccessIsAdminOrBy?: CollectionConfig["access"],
   ): CollectionConfig["access"] {
     return {
       create: this.GetIsAdminOrByAccess,
@@ -252,7 +214,7 @@ export class AccessUtils {
     };
   }
   GetIsAdminOrSelfFieldLevel(
-    customAccessIsAdminOrSelfFieldLevel?: FieldBase["access"]
+    customAccessIsAdminOrSelfFieldLevel?: FieldBase["access"],
   ): FieldBase["access"] {
     return {
       read: this.GetIsAdminOrSelfFieldLevelAccess,
@@ -265,12 +227,12 @@ export class AccessUtils {
     return Boolean(user);
   }
   /**
-   * Writes on resources: staff only (`PAYLOAD_PUBLIC_CONTENT_WRITE_ROLES`,
+   * Writes on resources: staff only (`contentWrite` roles,
    * default `admin,editor`). `public` is the frontend role: it reads through
    * the API and never writes resources.
    */
   GetEdit(
-    customAccessEdit?: CollectionConfig["access"]
+    customAccessEdit?: CollectionConfig["access"],
   ): CollectionConfig["access"] {
     return {
       create: this.GetIsStaff,
@@ -349,7 +311,7 @@ export class AccessUtils {
 
   GetReadWithWheres(
     wheres: (Where | Function)[],
-    customAccess?: CollectionConfig["access"]
+    customAccess?: CollectionConfig["access"],
   ): CollectionConfig["access"] {
     return {
       read: ({ req: { user } }) => {

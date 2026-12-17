@@ -252,14 +252,7 @@ The management API lists roles read-only: `GET /api/management/v1/roles` (built-
 
 A role without capabilities grants nothing on its own: use it in custom entity `accessByRoles`. Only admins can change a user's roles. A user can't be given a role that doesn't exist; roles from single sign-on that don't exist in Mzinga are ignored (logged as a warning).
 
-**Deprecated variables** (removed in Mzinga 2.0). While set, they keep working:
-
-| Key | Behavior | Replaced by |
-|---|---|---|
-| `PAYLOAD_PUBLIC_ADDITIONAL_ROLES` | At startup, each listed role that doesn't exist yet is created as a custom role without capabilities. | Roles collection |
-| `PAYLOAD_PUBLIC_ADMIN_PANEL_ROLES` | Replaces the built-in list `admin,editor,mzinga-owner`; custom roles with **Can open the backoffice** are added. | `adminPanel` |
-| `PAYLOAD_PUBLIC_CONTENT_WRITE_ROLES` | Replaces the built-in list `admin,editor`; custom roles with **Can create, edit and delete content** are added. Don't add `public`: it's the frontend role. | `contentWrite` |
-| `PAYLOAD_PUBLIC_API_KEY_SELF_SERVICE_ROLES` | Roles whose users can manage their own API key, in addition to custom roles with the capability. | `apiKeySelfService` |
+**Removed variables.** Mzinga apps 1.0 no longer reads `PAYLOAD_PUBLIC_ADDITIONAL_ROLES`, `PAYLOAD_PUBLIC_ADMIN_PANEL_ROLES`, `PAYLOAD_PUBLIC_CONTENT_WRITE_ROLES` or `PAYLOAD_PUBLIC_API_KEY_SELF_SERVICE_ROLES`: roles and their capabilities live only in the `roles` collection. Their values are copied there once, at the first start of 1.0 (see [Upgrading from 0.x](#upgrading-from-0x)), and a warning is logged while they're still set.
 
 ### Audit log
 
@@ -413,8 +406,8 @@ At its first start, Mzinga apps 1.0 runs the migrations that 0.x left to scripts
 
 | Migration | What it does |
 |---|---|
-| Roles | Copies the 0.x role environment lists into the `roles` collection (as in 0.30). |
-| `admin-webhooks` → `event-subscriptions` | Each group of rows (same target, envelope version and field) becomes an event subscription with the row's envelope version; migrated rows are disabled in the stored documents. A group the event subscription rules reject (for example an `http://` URL with `HOOKS_REQUIRE_HTTPS`) is logged as a warning and its rows stay enabled: fix the target or the rules, then run `PAYLOAD_CONFIG_PATH=dist/mzinga.config.js node dist/scripts/migrateWebhooks.js --apply` in the API container. |
+| Roles from the environment | Copies the 0.x role lists into the `roles` collection: creates the roles named in `PAYLOAD_PUBLIC_ADDITIONAL_ROLES`, `PAYLOAD_PUBLIC_ADMIN_PANEL_ROLES`, `PAYLOAD_PUBLIC_CONTENT_WRITE_ROLES` and `PAYLOAD_PUBLIC_API_KEY_SELF_SERVICE_ROLES`, and gives each custom role the capability of the list it was in. Built-in roles keep their capabilities: a list that left one out (for example `PAYLOAD_PUBLIC_ADMIN_PANEL_ROLES=admin`, without `editor`) is logged as a warning, because that can't be expressed any more. After the upgrade the variables are no longer read; remove them. |
+| `admin-webhooks` → `event-subscriptions` | Each group of rows (same target, envelope version and field) becomes an event subscription with the row's envelope version; migrated rows are disabled in the stored documents. A group the event subscription rules reject (for example an `http://` URL with `HOOKS_REQUIRE_HTTPS`) is logged as a warning and its rows stay enabled: fix the target or the rules, then run `node dist/scripts/migrateWebhooks.js --apply` in the API container (with `PAYLOAD_CONFIG_PATH=dist/mzinga.config.js`), or `npm run webhooks:migrate -- --apply` from a checkout. |
 | User API keys → API clients | Every user with an enabled key gets an API client `user:<email>` with the same roles and the same key. Integrations switch to `Authorization: api-clients API-Key <same key>`. The users keep their key, which works again only with `PAYLOAD_PUBLIC_USER_API_KEYS_ENABLED=true`. |
 | `admin-operations` → audit log | Copies the restart records into the audit log. |
 

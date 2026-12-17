@@ -230,10 +230,41 @@ describe("MongoMigrationClaims", () => {
 describe("LEGACY_MIGRATIONS", () => {
   it("lists the 1.x migrations in order", () => {
     expect(LEGACY_MIGRATIONS.map((m) => m.name)).toEqual([
+      "roles-from-environment",
       "admin-webhooks-to-event-subscriptions",
       "user-api-keys-to-api-clients",
       "admin-operations-to-audit-log",
     ]);
+  });
+
+  it("copies the 1.x role lists from process.env first", async () => {
+    const original = process.env.PAYLOAD_PUBLIC_CONTENT_WRITE_ROLES;
+    process.env.PAYLOAD_PUBLIC_CONTENT_WRITE_ROLES = "admin,editor,writer";
+    try {
+      const create = jest.fn<Fn>(async () => ({}));
+      const mz = {
+        collections: { roles: {} },
+        find: jest.fn<Fn>(async () => ({ docs: [] })),
+        create,
+        update: jest.fn<Fn>(),
+      };
+      const [roles] = LEGACY_MIGRATIONS;
+      expect(await roles.run(mz as never)).toBe(
+        "1 role(s) created, 0 updated",
+      );
+      expect(create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          collection: "roles",
+          data: expect.objectContaining({ id: "writer", contentWrite: true }),
+        }),
+      );
+    } finally {
+      if (original === undefined) {
+        delete process.env.PAYLOAD_PUBLIC_CONTENT_WRITE_ROLES;
+      } else {
+        process.env.PAYLOAD_PUBLIC_CONTENT_WRITE_ROLES = original;
+      }
+    }
   });
 
   it("all run on a database without legacy data", async () => {
@@ -255,6 +286,7 @@ describe("LEGACY_MIGRATIONS", () => {
       claims,
     );
     expect(outcome).toEqual({
+      "roles-from-environment": "done",
       "admin-webhooks-to-event-subscriptions": "done",
       "user-api-keys-to-api-clients": "done",
       "admin-operations-to-audit-log": "done",
@@ -265,6 +297,11 @@ describe("LEGACY_MIGRATIONS", () => {
       "admin-operations",
     ]);
     expect(mz.create).not.toHaveBeenCalled();
+    expect(claims.Done).toHaveBeenCalledWith(
+      "roles-from-environment",
+      "no roles collection",
+      expect.any(Date),
+    );
     expect(claims.Done).toHaveBeenCalledWith(
       "admin-operations-to-audit-log",
       "0 record(s) copied into the audit log",
