@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, jest } from "@jest/globals";
 import type { CollectionConfig, Field, FieldBase } from "mzinga/types";
+import type { EventSubscriptionDoc } from "../../../src/events/subscriptions/SubscriptionModel";
 import {
   BuildHookKey,
   DISPATCHER_MARKER,
@@ -14,6 +15,19 @@ jest.mock("rabbitmq-client", () => ({
 }));
 
 const RABBITMQ_ENV = { RABBITMQ_URL: "amqp://localhost:5672" };
+
+const subscriptionDoc = (
+  overrides: Partial<EventSubscriptionDoc> = {},
+): EventSubscriptionDoc => ({
+  id: "1",
+  key: "stories-hook",
+  collectionSlug: "stories",
+  events: ["afterChange"],
+  targetType: "http",
+  url: "http://example.com/webhook",
+  envelopeVersion: "1",
+  ...overrides,
+});
 
 const buildCollection = (
   overrides: Partial<CollectionConfig> = {},
@@ -66,48 +80,42 @@ describe("hooks", () => {
       });
     });
 
-    it("merges database subscriptions with env subscriptions without duplicates (env on v1 with HOOKS_ENVELOPE_VERSION=1)", () => {
+    it("keeps env and event-subscriptions entries apart, deduping env only (env on v1 with HOOKS_ENVELOPE_VERSION=1)", () => {
       const registry = new WebHookRegistry();
       registry.LoadFromEnv({
         HOOKS_ENVELOPE_VERSION: "1",
-        HOOKSURL_STORIES_BEFOREVALIDATE: "http://example.com/webhook",
+        HOOKSURL_STORIES_BEFOREVALIDATE:
+          "http://example.com/webhook,http://example.com/webhook",
       });
-      registry.SetDbDocuments([
-        {
-          id: "1",
-          collectionReference: "stories",
-          webhooks: [
-            { event: "beforeValidate", type: "rabbitmq" },
-            {
-              event: "beforeValidate",
-              type: "http",
-              url: "http://example.com/webhook",
-            },
-          ],
-        },
+      registry.SetSubscriptionDocuments([
+        subscriptionDoc({
+          events: ["beforeValidate"],
+          targetType: "rabbitmq",
+          url: null,
+        }),
+        subscriptionDoc({
+          id: "2",
+          key: "stories-copy",
+          events: ["beforeValidate"],
+          url: "http://example.com/webhook",
+        }),
       ]);
       const subscriptions = registry.Get("HOOKSURL_STORIES_BEFOREVALIDATE");
       expect(subscriptions.map((s) => [s.source, s.target.type])).toEqual([
         ["env", "http"],
-        ["db", "rabbitmq"],
+        ["subscription", "rabbitmq"],
+        ["subscription", "http"],
       ]);
     });
 
     it("maps field references to field keys", () => {
       const registry = new WebHookRegistry();
-      registry.SetDbDocuments([
-        {
-          id: "1",
-          collectionReference: "stories",
-          webhooks: [
-            {
-              event: "beforeChange",
-              type: "http",
-              url: "http://example.com/webhook2",
-              fieldReference: "title",
-            },
-          ],
-        },
+      registry.SetSubscriptionDocuments([
+        subscriptionDoc({
+          events: ["beforeChange"],
+          url: "http://example.com/webhook2",
+          field: "title",
+        }),
       ]);
       expect(
         registry.Get("HOOKSURL_STORIES_FIELD_TITLE_BEFORECHANGE"),
@@ -115,43 +123,29 @@ describe("hooks", () => {
       expect(registry.Get("HOOKSURL_STORIES_BEFORECHANGE")).toHaveLength(0);
     });
 
-    it("replaces database subscriptions on update and removes them on delete", () => {
+    it("replaces event-subscriptions entries on update and removes them on delete", () => {
       const registry = new WebHookRegistry();
       const key = "HOOKSURL_STORIES_AFTERCHANGE";
-      registry.SetDbDocuments([
-        {
-          id: "1",
-          collectionReference: "stories",
-          webhooks: [{ event: "afterChange", type: "http", url: "http://old" }],
-        },
+      registry.SetSubscriptionDocuments([
+        subscriptionDoc({ url: "http://old" }),
       ]);
-      registry.SetDbDocuments([
-        {
-          id: "1",
-          collectionReference: "stories",
-          webhooks: [{ event: "afterChange", type: "http", url: "http://new" }],
-        },
+      registry.SetSubscriptionDocuments([
+        subscriptionDoc({ url: "http://new" }),
       ]);
       expect(registry.Get(key).map((s) => s.target)).toEqual([
         { type: "http", url: "http://new" },
       ]);
-      registry.SetDbDocuments([]);
+      registry.SetSubscriptionDocuments([]);
       expect(registry.Get(key)).toHaveLength(0);
     });
 
-    it("ignores incomplete database entries", () => {
+    it("ignores incomplete event-subscriptions documents", () => {
       const registry = new WebHookRegistry();
-      registry.SetDbDocuments([
-        { id: "1", webhooks: [{ event: "afterChange", type: "rabbitmq" }] },
-        {
-          id: "2",
-          collectionReference: "stories",
-          webhooks: [
-            { type: "rabbitmq" },
-            { event: "afterChange" },
-            { event: "afterChange", type: "http" },
-          ],
-        },
+      registry.SetSubscriptionDocuments([
+        subscriptionDoc({ id: "" }),
+        subscriptionDoc({ id: "2", collectionSlug: "" }),
+        subscriptionDoc({ id: "3", url: null }),
+        subscriptionDoc({ id: "4", events: [] }),
       ]);
       expect(registry.GetAll()).toHaveLength(0);
     });
@@ -160,7 +154,7 @@ describe("hooks", () => {
       const registry = new WebHookRegistry();
       const start = registry.GetRevision();
       registry.LoadFromEnv({});
-      registry.SetDbDocuments([]);
+      registry.SetSubscriptionDocuments([]);
       expect(registry.GetRevision()).toBe(start + 2);
     });
   });
@@ -242,18 +236,12 @@ describe("hooks", () => {
       const webHooks = new WebHooks({}, registry);
       const collection = webHooks.AttachToCollection(buildCollection());
       const dispatcher = dispatchersOf(collection.hooks.afterChange)[0];
-      registry.SetDbDocuments([
-        {
-          id: "1",
-          collectionReference: "stories",
-          webhooks: [
-            { event: "afterChange", type: "http", url: "http://example.com" },
-          ],
-        },
+      registry.SetSubscriptionDocuments([
+        subscriptionDoc({ url: "http://example.com" }),
       ]);
       await dispatcher({ doc: { id: "1" }, operation: "update" });
       expect(fetchMock).toHaveBeenCalledTimes(1);
-      registry.SetDbDocuments([]);
+      registry.SetSubscriptionDocuments([]);
       await dispatcher({ doc: { id: "1" }, operation: "update" });
       expect(fetchMock).toHaveBeenCalledTimes(1);
     });

@@ -317,10 +317,10 @@ describe("utils", () => {
     });
     it("AddWebHooksCollectionOptions should list custom entities as webhook targets", () => {
       const webHooksCollection = {
-        slug: Slugs.AdminWebHooks,
+        slug: Slugs.EventSubscriptions,
         fields: [
           {
-            name: "collectionReference",
+            name: "collectionSlug",
             type: "select",
             options: [{ label: "Stories", value: Slugs.Stories }],
           },
@@ -342,7 +342,7 @@ describe("utils", () => {
       ).options;
       expect(options.map((o) => o.value)).toEqual([
         Slugs.Stories,
-        Slugs.AdminWebHooks,
+        Slugs.EventSubscriptions,
         "players",
         "teams",
       ]);
