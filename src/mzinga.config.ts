@@ -1,7 +1,6 @@
 import { loader } from "@monaco-editor/react";
 import { webpackBundler } from "@mzinga/bundler-webpack";
 import { mongooseAdapter } from "@mzinga/db-mongodb";
-import { postgresAdapter } from "@mzinga/db-postgres";
 import { slateEditor } from "@mzinga/richtext-slate";
 import payload from "mzinga";
 import { buildConfig, Config } from "mzinga/config";
@@ -55,17 +54,15 @@ loader.config({
 const isReadPreferenceSecondary = () => {
   return MONGODB_URI.indexOf("readPreference=secondary") > -1;
 };
-const dbConfig = { db: null };
-if (POSTGRES_URI) {
-  MZingaLogger.Instance?.debug("Connecting to PostgreSQL database");
-  dbConfig.db = postgresAdapter({
-    pool: {
-      connectionString: POSTGRES_URI,
-    },
-  });
-} else {
-  MZingaLogger.Instance?.debug("Connecting to MongoDB database");
-  dbConfig.db = mongooseAdapter({
+// Mzinga 2.0 supports MongoDB only (D5): fail at startup instead of
+// connecting to a database that would be empty.
+if (POSTGRES_URI && !MONGODB_URI) {
+  throw new Error(
+    "POSTGRES_URI is set but PostgreSQL is no longer supported (Mzinga 2.0 uses MongoDB only): set MONGODB_URI",
+  );
+}
+const dbConfig = {
+  db: mongooseAdapter({
     url: MONGODB_URI,
     ...(isReadPreferenceSecondary()
       ? {
@@ -76,8 +73,8 @@ if (POSTGRES_URI) {
           },
         }
       : {}),
-  });
-}
+  }),
+};
 
 const config = {
   i18n: {

@@ -92,6 +92,8 @@ export default {
   moduleNameMapper: {
     "\\.(scss|css|less)$": "<rootDir>/__mocks__/styleMock.js",
     "^mzinga(.*)$": "<rootDir>/node_modules/mzinga$1",
+    // Core packages publish `exports: null`, which Jest's resolver refuses.
+    "^@mzinga/plugin-oidc$": "<rootDir>/node_modules/@mzinga/plugin-oidc/dist/index.js",
   },
 
   // An array of regexp pattern strings, matched against all module paths before considered 'visible' to the module loader
