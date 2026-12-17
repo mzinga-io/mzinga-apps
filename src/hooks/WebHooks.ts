@@ -75,19 +75,26 @@ export type WebHookSubscription = {
   signing?: boolean;
 };
 
-/** Anything but 2 is v1: v1 stays the default for every subscription in 1.x. */
+/** Anything but 2 is v1: stored subscriptions record their version. */
 export const ParseEnvelopeVersion = (value: unknown): EnvelopeVersion =>
   String(value ?? "").trim() === "2" ? 2 : 1;
 
-export const DEFAULT_MAX_HOPS = 5;
+/**
+ * HOOKSURL_* subscriptions: envelope v2 since Mzinga apps 1.0;
+ * HOOKS_ENVELOPE_VERSION=1 keeps the 1.x payload.
+ */
+export const ParseEnvEnvelopeVersion = (value: unknown): EnvelopeVersion =>
+  String(value ?? "").trim() === "1" ? 1 : 2;
 
-/** True for "true", "1", "yes" or "on" (any case). */
-const IsTrue = (value: unknown): boolean =>
-  ["true", "1", "yes", "on"].includes(
+/** False only for "false", "0", "no" or "off" (any case). */
+const IsFalse = (value: unknown): boolean =>
+  ["false", "0", "no", "off"].includes(
     String(value ?? "")
       .trim()
       .toLowerCase(),
   );
+
+export const DEFAULT_MAX_HOPS = 5;
 
 /**
  * The MongoDB session of the hook's transaction, if it is still open. An
@@ -170,11 +177,11 @@ export class WebHookRegistry {
 
   /**
    * Replaces the env subscriptions with the HOOKSURL_* entries of env.
-   * `HOOKS_ENVELOPE_VERSION=2` moves all of them to envelope v2 (opt-in).
+   * They use envelope v2; `HOOKS_ENVELOPE_VERSION=1` keeps the 1.x payload.
    */
   LoadFromEnv(env: Record<string, unknown> = {}): void {
     const subscriptions = new Map<string, WebHookSubscription[]>();
-    const envelopeVersion = ParseEnvelopeVersion(env.HOOKS_ENVELOPE_VERSION);
+    const envelopeVersion = ParseEnvEnvelopeVersion(env.HOOKS_ENVELOPE_VERSION);
     for (const [rawKey, value] of Object.entries(env)) {
       if (!rawKey.toUpperCase().startsWith(HOOK_KEY_PREFIX) || !value) {
         continue;
@@ -494,8 +501,9 @@ export class WebHooks {
         ]);
         return undefined;
       }
-      // v2 always goes through the outbox; v1 only when opted in (EV1).
-      const v1ViaOutbox = IsTrue(this.env.HOOKS_V1_VIA_OUTBOX);
+      // v2 always goes through the outbox; v1 too unless
+      // HOOKS_V1_VIA_OUTBOX=false (direct, at most once, as in 1.x).
+      const v1ViaOutbox = !IsFalse(this.env.HOOKS_V1_VIA_OUTBOX);
       await Promise.all([
         ...(v1ViaOutbox
           ? []

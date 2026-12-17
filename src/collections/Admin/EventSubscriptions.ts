@@ -351,8 +351,8 @@ const EventSubscriptions: CollectionConfig = {
     {
       name: "envelopeVersion",
       type: "select",
-      // v1 stays the default in 1.x (decisions EV1, ES8); 2.0 switches to v2.
-      defaultValue: "1",
+      // New subscriptions use v2 since Mzinga apps 1.0 (EV1, ES8).
+      defaultValue: "2",
       options: [
         { label: "v1 (current payload)", value: "1" },
         { label: "v2 (CloudEvents envelope)", value: "2" },

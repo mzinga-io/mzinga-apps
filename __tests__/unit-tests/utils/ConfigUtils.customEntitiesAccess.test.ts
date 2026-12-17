@@ -15,8 +15,10 @@ describe("utils", () => {
   describe("ConfigUtils custom entity access", () => {
     const config = { collections: [] } as any;
 
-    describe("CUSTOM_ENTITIES_DEFAULT_ACCESS=open (default)", () => {
-      const utils = new ConfigUtils([], { Env: {} });
+    describe("CUSTOM_ENTITIES_DEFAULT_ACCESS=open (1.x behaviour)", () => {
+      const utils = new ConfigUtils([], {
+        Env: { CUSTOM_ENTITIES_DEFAULT_ACCESS: "open" },
+      });
       it("leaves an entity without rules to core's default", () => {
         const result: any = utils.TransformCollection(config, definition());
         expect(result.access).toEqual({});
@@ -31,10 +33,14 @@ describe("utils", () => {
       });
     });
 
-    describe("CUSTOM_ENTITIES_DEFAULT_ACCESS=closed", () => {
-      const utils = new ConfigUtils([], {
-        Env: { CUSTOM_ENTITIES_DEFAULT_ACCESS: "closed" },
-      });
+    describe.each([
+      ["closed by default (no CUSTOM_ENTITIES_DEFAULT_ACCESS)", {}],
+      [
+        "CUSTOM_ENTITIES_DEFAULT_ACCESS=closed",
+        { CUSTOM_ENTITIES_DEFAULT_ACCESS: "closed" },
+      ],
+    ])("%s", (_label, Env) => {
+      const utils = new ConfigUtils([], { Env });
       it("gives every unset operation to staff only", () => {
         const result: any = utils.TransformCollection(config, definition());
         for (const op of [

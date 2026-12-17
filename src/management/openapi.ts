@@ -460,7 +460,7 @@ const inputProperties = {
   field: { type: "string", nullable: true },
   events: { type: "array", items: { type: "string" }, minItems: 1 },
   target,
-  envelopeVersion: { type: "integer", enum: [1, 2], default: 1 },
+  envelopeVersion: { type: "integer", enum: [1, 2], default: 2 },
   signing: {
     type: "object",
     properties: { enabled: { type: "boolean", default: false } },

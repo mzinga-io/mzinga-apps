@@ -802,36 +802,48 @@ describe("dispatcher with the outbox", () => {
     ]);
   });
 
-  it("keeps v1 on the direct path and writes nothing for it", async () => {
-    await afterChange({
-      HOOKSURL_STORIES_AFTERCHANGE: "https://receiver.example/v1",
-    })(args);
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(collection.docs).toHaveLength(0);
-  });
+  it.each(["false", "0", "no", "OFF"])(
+    "keeps v1 on the direct path with HOOKS_V1_VIA_OUTBOX=%s and writes nothing for it",
+    async (value) => {
+      await afterChange({
+        HOOKS_ENVELOPE_VERSION: "1",
+        HOOKS_V1_VIA_OUTBOX: value,
+        HOOKSURL_STORIES_AFTERCHANGE: "https://receiver.example/v1",
+      })(args);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(collection.docs).toHaveLength(0);
+    },
+  );
 
-  it("moves v1 to the outbox with HOOKS_V1_VIA_OUTBOX, storing the exact v1 body", async () => {
-    await afterChange({
-      HOOKS_V1_VIA_OUTBOX: "true",
-      HOOKSURL_STORIES_AFTERCHANGE: "https://receiver.example/v1",
-    })(args);
-    expect(fetchMock).not.toHaveBeenCalled();
-    const [doc] = collection.docs;
-    expect(doc.v2Body).toBeUndefined();
-    expect(doc.v1Body).toBe(
-      JSON.stringify({
-        hook: {
-          envKey: "HOOKSURL_STORIES_AFTERCHANGE",
-          key: "stories",
-          type: "afterChange",
-        },
-        doc: args.doc,
-        previousDoc: args.previousDoc,
-        operation: "update",
-      }),
-    );
-    expect(doc.destinations[0]).toMatchObject({ envelopeVersion: 1 });
-  });
+  it.each([
+    ["by default", {}],
+    ["with HOOKS_V1_VIA_OUTBOX=true", { HOOKS_V1_VIA_OUTBOX: "true" }],
+  ])(
+    "moves v1 to the outbox %s, storing the exact v1 body",
+    async (_label, extra) => {
+      await afterChange({
+        ...extra,
+        HOOKS_ENVELOPE_VERSION: "1",
+        HOOKSURL_STORIES_AFTERCHANGE: "https://receiver.example/v1",
+      })(args);
+      expect(fetchMock).not.toHaveBeenCalled();
+      const [doc] = collection.docs;
+      expect(doc.v2Body).toBeUndefined();
+      expect(doc.v1Body).toBe(
+        JSON.stringify({
+          hook: {
+            envKey: "HOOKSURL_STORIES_AFTERCHANGE",
+            key: "stories",
+            type: "afterChange",
+          },
+          doc: args.doc,
+          previousDoc: args.previousDoc,
+          operation: "update",
+        }),
+      );
+      expect(doc.destinations[0]).toMatchObject({ envelopeVersion: 1 });
+    },
+  );
 
   it("writes in the hook's transaction, so a rollback removes the event", async () => {
     const session = new FakeSession(collection);

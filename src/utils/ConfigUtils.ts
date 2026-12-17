@@ -63,7 +63,7 @@ const CollectionGraphKeys = {
 };
 const noOp = function () {}.toString();
 // Collection operations that get a staff-only default when
-// CUSTOM_ENTITIES_DEFAULT_ACCESS=closed and the definition doesn't set them.
+// the definition doesn't set them (unless CUSTOM_ENTITIES_DEFAULT_ACCESS=open).
 const CUSTOM_ENTITY_OPERATIONS = [
   "create",
   "read",
@@ -315,16 +315,17 @@ export class ConfigUtils {
     return collections;
   }
   /**
-   * `CUSTOM_ENTITIES_DEFAULT_ACCESS=closed` gives operations that a custom
-   * entity definition doesn't set to staff only. `open` (the default for now)
-   * keeps the previous behaviour: core's default (any logged-in user) when
-   * the definition has no `accessByRoles`, nobody when it has.
+   * Operations that a custom entity definition doesn't set are staff only
+   * (closed, the default since Mzinga apps 1.0). `CUSTOM_ENTITIES_DEFAULT_ACCESS=open`
+   * keeps the 1.x behaviour for one more major: core's default (any
+   * logged-in user) when the definition has no `accessByRoles`, nobody when
+   * it has.
    */
   IsCustomEntitiesDefaultAccessClosed(): boolean {
     const value =
       this.config?.Env?.CUSTOM_ENTITIES_DEFAULT_ACCESS ??
       process.env.CUSTOM_ENTITIES_DEFAULT_ACCESS;
-    return (value || "").trim().toLowerCase() === "closed";
+    return (value || "").trim().toLowerCase() !== "open";
   }
   /** Operations a definition sets through `safeAccess` or `accessByRoles`. */
   static GetExplicitAccessOperations(

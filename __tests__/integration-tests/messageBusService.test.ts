@@ -1,6 +1,7 @@
 import { config } from "dotenv";
 import { Connection } from "rabbitmq-client";
 import { BusConfiguration } from "../../src/messageBusService";
+import { OwnerId } from "../../test-helpers/owner";
 config();
 
 jest.setTimeout(30000);
@@ -98,9 +99,9 @@ describe("MessageBusService Integration Tests", () => {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          Authorization: `users API-Key ${API_KEY}`,
+          Authorization: `api-clients API-Key ${API_KEY}`,
         },
-        body: JSON.stringify(organization),
+        body: JSON.stringify({ ...organization, by: await OwnerId() }),
       },
     );
     if (organizationResponse.status >= 299) {
@@ -116,9 +117,9 @@ describe("MessageBusService Integration Tests", () => {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          Authorization: `users API-Key ${API_KEY}`,
+          Authorization: `api-clients API-Key ${API_KEY}`,
         },
-        body: JSON.stringify(project),
+        body: JSON.stringify({ ...project, by: await OwnerId() }),
       },
     );
     if (projectResponse.status >= 299) {
@@ -134,9 +135,9 @@ describe("MessageBusService Integration Tests", () => {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          Authorization: `users API-Key ${API_KEY}`,
+          Authorization: `api-clients API-Key ${API_KEY}`,
         },
-        body: JSON.stringify(environment),
+        body: JSON.stringify({ ...environment, by: await OwnerId() }),
       },
     );
     if (envResponse.status >= 299) {
@@ -153,7 +154,7 @@ describe("MessageBusService Integration Tests", () => {
       {
         method: "DELETE",
         headers: {
-          Authorization: `users API-Key ${API_KEY}`,
+          Authorization: `api-clients API-Key ${API_KEY}`,
         },
       },
     );
@@ -167,7 +168,7 @@ describe("MessageBusService Integration Tests", () => {
       {
         method: "DELETE",
         headers: {
-          Authorization: `users API-Key ${API_KEY}`,
+          Authorization: `api-clients API-Key ${API_KEY}`,
         },
       },
     );
@@ -181,7 +182,7 @@ describe("MessageBusService Integration Tests", () => {
       {
         method: "DELETE",
         headers: {
-          Authorization: `users API-Key ${API_KEY}`,
+          Authorization: `api-clients API-Key ${API_KEY}`,
         },
       },
     );

@@ -1,4 +1,4 @@
-import type { CollectionConfig } from "mzinga/types";
+import type { CollectionConfig, Field } from "mzinga/types";
 
 import { ConfigLoader } from "../configs/ConfigLoader";
 import { AccessUtils, Roles } from "../utils";
@@ -8,14 +8,54 @@ import { RolesUtils } from "../utils/RolesUtils";
 import { Media } from "./Media";
 import { Slugs } from "./Slugs";
 const Env = ConfigLoader?.LoadEnv() || {};
+export const UserApiKeysEnabled = EnvUtils.GetAsBoolean(
+  Env["PAYLOAD_PUBLIC_USER_API_KEYS_ENABLED"],
+);
 
 const access = new AccessUtils();
+
+// API keys are credentials that bypass SSO and never expire: only admins
+// can issue or change them, plus users with a role listed in
+// PAYLOAD_PUBLIC_API_KEY_SELF_SERVICE_ROLES for their own key. Merged with
+// core's built-in API key fields. A key also works only while
+// `enableAPIKey` is true (see APIKeyUtils.RequireEnabledAPIKey).
+const UserApiKeyFields: Field[] = [
+  {
+    name: "enableAPIKey",
+    type: "checkbox",
+    access: {
+      create: access.GetCanManageAPIKeyFieldLevelAccess,
+      update: access.GetCanManageAPIKeyFieldLevelAccess,
+    },
+  },
+  {
+    name: "apiKey",
+    type: "text",
+    access: {
+      create: access.GetCanManageAPIKeyFieldLevelAccess,
+      update: access.GetCanManageAPIKeyFieldLevelAccess,
+    },
+  },
+  // Core computes the key's lookup hash from the raw request data, before
+  // the access check above drops `apiKey`, and authenticates on that hash.
+  // Restrict it the same way, or a user could still set their own key.
+  {
+    name: "apiKeyIndex",
+    type: "text",
+    access: {
+      create: access.GetCanManageAPIKeyFieldLevelAccess,
+      update: access.GetCanManageAPIKeyFieldLevelAccess,
+    },
+  },
+];
 const collectionUtils = new CollectionUtils(Slugs.Users);
 const Users: CollectionConfig = {
   slug: Slugs.Users,
   auth: {
-    // useAPIKey will add a generated token visible to the user in the admin UI that can then be used to make API requests
-    useAPIKey: true,
+    // API keys on users are off since Mzinga apps 1.0: applications use
+    // api-clients. PAYLOAD_PUBLIC_USER_API_KEYS_ENABLED=true turns them back
+    // on for one more major (public: the admin UI needs the same value).
+    useAPIKey: UserApiKeysEnabled,
     ...(EnvUtils.GetAsBoolean(Env["PAYLOAD_PUBLIC_DISABLE_LOCAL_STRATEGY"])
       ? { disableLocalStrategy: true }
       : {}),
@@ -33,38 +73,9 @@ const Users: CollectionConfig = {
     admin: access.GetCanAccessAdminPanel,
   },
   fields: [
-    // API keys are credentials that bypass SSO and never expire: only admins
-    // can issue or change them, plus users with a role listed in
-    // PAYLOAD_PUBLIC_API_KEY_SELF_SERVICE_ROLES for their own key. Merged with
-    // core's built-in API key fields. A key also works only while
-    // `enableAPIKey` is true (see APIKeyUtils.RequireEnabledAPIKey).
-    {
-      name: "enableAPIKey",
-      type: "checkbox",
-      access: {
-        create: access.GetCanManageAPIKeyFieldLevelAccess,
-        update: access.GetCanManageAPIKeyFieldLevelAccess,
-      },
-    },
-    {
-      name: "apiKey",
-      type: "text",
-      access: {
-        create: access.GetCanManageAPIKeyFieldLevelAccess,
-        update: access.GetCanManageAPIKeyFieldLevelAccess,
-      },
-    },
-    // Core computes the key's lookup hash from the raw request data, before
-    // the access check above drops `apiKey`, and authenticates on that hash.
-    // Restrict it the same way, or a user could still set their own key.
-    {
-      name: "apiKeyIndex",
-      type: "text",
-      access: {
-        create: access.GetCanManageAPIKeyFieldLevelAccess,
-        update: access.GetCanManageAPIKeyFieldLevelAccess,
-      },
-    },
+    // Only with user API keys on: without useAPIKey, core adds no key
+    // fields and these would become plain fields.
+    ...(UserApiKeysEnabled ? UserApiKeyFields : []),
     {
       name: "email",
       type: "email",

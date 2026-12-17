@@ -66,9 +66,10 @@ describe("hooks", () => {
       });
     });
 
-    it("merges database subscriptions with env subscriptions without duplicates", () => {
+    it("merges database subscriptions with env subscriptions without duplicates (env on v1 with HOOKS_ENVELOPE_VERSION=1)", () => {
       const registry = new WebHookRegistry();
       registry.LoadFromEnv({
+        HOOKS_ENVELOPE_VERSION: "1",
         HOOKSURL_STORIES_BEFOREVALIDATE: "http://example.com/webhook",
       });
       registry.SetDbDocuments([
@@ -271,9 +272,12 @@ describe("hooks", () => {
       expect(fetchMock).toHaveBeenCalledTimes(1);
     });
 
-    it("posts the same payload as before to HTTP targets", async () => {
+    it("posts the same payload as before to HTTP targets with HOOKS_ENVELOPE_VERSION=1", async () => {
       const webHooks = new WebHooks(
-        { HOOKSURL_STORIES_FIELD_TITLE_AFTERCHANGE: "http://example.com/hook" },
+        {
+          HOOKS_ENVELOPE_VERSION: "1",
+          HOOKSURL_STORIES_FIELD_TITLE_AFTERCHANGE: "http://example.com/hook",
+        },
         registry,
       );
       const collection = webHooks.AttachToCollection(buildCollection());
@@ -356,7 +360,7 @@ describe("hooks", () => {
       ).resolves.toBeUndefined();
     });
 
-    it("checks the RabbitMQ connection when the event is sent", async () => {
+    it("checks the RabbitMQ connection when the event is sent (v1, HOOKS_ENVELOPE_VERSION=1)", async () => {
       const connected = jest
         .spyOn(messageBusService, "isConnected")
         .mockReturnValue(false);
@@ -364,7 +368,11 @@ describe("hooks", () => {
         .spyOn(messageBusService, "publishEvent")
         .mockImplementation(() => Promise.resolve());
       const webHooks = new WebHooks(
-        { ...RABBITMQ_ENV, HOOKSURL_STORIES_BEFOREVALIDATE: "rabbitmq" },
+        {
+          ...RABBITMQ_ENV,
+          HOOKS_ENVELOPE_VERSION: "1",
+          HOOKSURL_STORIES_BEFOREVALIDATE: "rabbitmq",
+        },
         registry,
       );
       const collection = webHooks.AttachToCollection(buildCollection());
@@ -437,9 +445,13 @@ describe("hooks", () => {
       expect(result).toEqual({ response: "x", status: 500 });
       expect(original).toHaveBeenCalledTimes(1);
       expect(fetchMock).toHaveBeenCalledTimes(1);
+      // Env subscriptions use envelope v2: the v1 payload is under data.
       const body = JSON.parse(String(fetchMock.mock.calls[0][1]?.body));
-      expect(body.hook.envKey).toBe("HOOKSURL_STORIES_AFTERERROR");
-      expect(body.data).toEqual({ error: { name: "Error", message: "boom" } });
+      expect(body.type).toBe("HOOKSURL_STORIES_AFTERERROR");
+      expect(body.data.hook.envKey).toBe("HOOKSURL_STORIES_AFTERERROR");
+      expect(body.data.data).toEqual({
+        error: { name: "Error", message: "boom" },
+      });
     });
 
     it("returns undefined from afterError when there was no original hook", async () => {
