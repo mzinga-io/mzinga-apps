@@ -1,6 +1,7 @@
 import type { Payload } from "mzinga";
 import type { EventSubscriptionDoc } from "../events/subscriptions/SubscriptionModel";
 import { MZingaLogger } from "../utils/MZingaLogger";
+import { RetryOptions, RetryStartup } from "../utils/RetryUtils";
 import { WebHookDocument, WebHookRegistry, webHookRegistry } from "./WebHooks";
 
 const WEBHOOKS_COLLECTION = "admin-webhooks";
@@ -27,6 +28,8 @@ type SyncOptions = {
   /** Poll interval; 0 disables polling. */
   intervalMs?: number;
   debounceMs?: number;
+  /** Retries of the first load at startup. */
+  retry?: RetryOptions;
 };
 
 /**
@@ -49,6 +52,7 @@ export class WebHooksSync {
   private readonly apply: (registry: WebHookRegistry, docs: unknown[]) => void;
   private readonly intervalMs: number;
   private readonly debounceMs: number;
+  private readonly retry: RetryOptions;
 
   constructor(
     private readonly registry: WebHookRegistry = webHookRegistry,
@@ -60,6 +64,7 @@ export class WebHooksSync {
       ((registry, docs) => registry.SetDbDocuments(docs as WebHookDocument[]));
     this.intervalMs = options.intervalMs ?? DEFAULT_INTERVAL_MS;
     this.debounceMs = options.debounceMs ?? RELOAD_DEBOUNCE_MS;
+    this.retry = options.retry ?? {};
   }
 
   async Start(payload: Payload): Promise<void> {
@@ -70,7 +75,12 @@ export class WebHooksSync {
       );
       return;
     }
-    await this.Reload();
+    // On a fresh database the first read can fail while MongoDB builds indexes.
+    await RetryStartup(
+      `[WEBHOOKS] Loading "${this.collection}"`,
+      () => this.Reload(),
+      this.retry,
+    );
     this.StartChangeStream();
     if (this.intervalMs > 0) {
       this.pollTimer = setInterval(() => {
