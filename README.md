@@ -221,10 +221,9 @@ Use this method for quick tests where you do not need to keep your data.
 
 | Key                                | Default  | Effect |
 | ---------------------------------- | -------- | ------ |
-| `CUSTOM_COLLECTIONS_CONFIG_ACCESS` | `public` | Who can read `GET /configs/custom-collections` (the custom entity definitions). `public`: anyone, as before. `internal`: only the pod itself (loopback without proxy headers); other callers get the usual not-found answer. |
 | `DEBUG_HOOKS_ENABLED`              | `false`  | `true` enables `/debug/hooks/<collection>/[<field>/]<hook>`, which logs posted bodies at debug level, for trying out webhook targets. |
 
-Each instance loads its custom entities from its own `/configs/custom-collections` over `localhost`, and the **backoffice admin UI also fetches it from the browser** to show custom entities. So keep `public` on the backoffice. `internal` suits Deployments whose admin UI nobody opens in a browser, typically the API: with the Helm chart, set it in `api.customization`. An admin UI served with `internal` shows no custom entities.
+**Custom entity definitions:** each instance reads them from the database when it starts. The backoffice admin UI reads them from `GET /api/admin/custom-collections`, which answers logged-in users only (401 otherwise); a tab opened on the login page reloads once after login to show them. `GET /configs/custom-collections` and `CUSTOM_COLLECTIONS_CONFIG_ACCESS` were removed in Mzinga 2.0 (a warning is logged if the variable is still set).
 
 ## Roles and Access
 

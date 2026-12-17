@@ -14,11 +14,7 @@
  * (<TENANT>/uploads/<collection>), e.g. by mounting the old volume.
  */
 import dotenv from "dotenv";
-import express from "express";
 import payload from "mzinga";
-import type { AddressInfo } from "net";
-import { GetCustomCollections } from "../customizations/CustomCollections";
-import { CustomEntities } from "../customizations/CustomEntities";
 import { CloudStorageConfig } from "../storage/CloudStorageConfig";
 import { UploadsMigration } from "../storage/UploadsMigration";
 import { DBUtils } from "../utils/DBUtils";
@@ -53,51 +49,37 @@ const main = async () => {
     );
   }
 
-  // mzinga.config.ts loads custom entities from /configs/custom-collections.
-  // Serve that route from this process so their upload collections are included.
+  // mzinga.config.ts reads the custom entities (and their upload
+  // collections) from the database.
   DBUtils.fixBooleanType();
-  const customEntities = new CustomEntities(process.env.TENANT);
-  const configServer = express()
-    .get("/configs/custom-collections", async (_, res) => {
-      res.json(await GetCustomCollections(customEntities));
-    })
-    .listen(0, "127.0.0.1");
-  await new Promise((resolve) => configServer.once("listening", resolve));
-  process.env.CONTAINER_PORT = String(
-    (configServer.address() as AddressInfo).port,
+
+  await payload.init({
+    local: true,
+    loggerOptions: MZingaLogger.LoggerOptions,
+    secret: process.env.PAYLOAD_SECRET || "",
+  });
+
+  const log = (m: string) => MZingaLogger.Instance?.info(`[STORAGE] ${m}`);
+  log(
+    `${dryRun ? "Dry run: " : ""}migrating local uploads to ${settings.provider}`,
   );
+  const reports = await UploadsMigration.Run({
+    payload,
+    settings,
+    dryRun,
+    collections,
+    log,
+  });
 
-  try {
-    await payload.init({
-      local: true,
-      loggerOptions: MZingaLogger.LoggerOptions,
-      secret: process.env.PAYLOAD_SECRET || "",
-    });
-
-    const log = (m: string) => MZingaLogger.Instance?.info(`[STORAGE] ${m}`);
+  let failed = 0;
+  for (const r of reports) {
+    failed += r.failed.length;
     log(
-      `${dryRun ? "Dry run: " : ""}migrating local uploads to ${settings.provider}`,
+      `${r.slug}: pending ${r.pending}, ${dryRun ? "ready" : "migrated"} ${r.migrated}, without file ${r.withoutFile}, failed ${r.failed.length}`,
     );
-    const reports = await UploadsMigration.Run({
-      payload,
-      settings,
-      dryRun,
-      collections,
-      log,
-    });
-
-    let failed = 0;
-    for (const r of reports) {
-      failed += r.failed.length;
-      log(
-        `${r.slug}: pending ${r.pending}, ${dryRun ? "ready" : "migrated"} ${r.migrated}, without file ${r.withoutFile}, failed ${r.failed.length}`,
-      );
-      for (const f of r.failed) log(`  ${r.slug} ${f.id}: ${f.reason}`);
-    }
-    process.exitCode = failed ? 1 : 0;
-  } finally {
-    configServer.close();
+    for (const f of r.failed) log(`  ${r.slug} ${f.id}: ${f.reason}`);
   }
+  process.exitCode = failed ? 1 : 0;
 };
 
 main()

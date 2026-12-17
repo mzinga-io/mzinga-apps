@@ -8,6 +8,7 @@ import type { SanitizedCollectionConfig } from "mzinga/types";
 import { collections } from "./collections";
 import { Slugs } from "./collections/Slugs";
 import AdministerInstance from "./components/AdministerInstance";
+import ConfigRefresh from "./components/ConfigRefresh";
 import RestartPending from "./components/RestartPending";
 import Avatar from "./components/Avatar";
 import PoweredByMzinga from "./components/PoweredByMzinga";
@@ -28,6 +29,12 @@ import { ConfigUtils } from "./utils/ConfigUtils";
 import { EnvUtils } from "./utils/EnvUtils";
 import { MZingaLogger } from "./utils/MZingaLogger";
 import { AttachAuditHooks } from "./audit/AuditHooks";
+import { AdminConfigState } from "./customizations/AdminConfigState";
+import { LoadCustomCollections } from "./customizations/ServerCustomCollections";
+import {
+  CUSTOM_COLLECTIONS_PATH,
+  customCollectionsEndpoints,
+} from "./endpoints/customCollectionsEndpoints";
 import {
   IsLiveRegistrationEnabled,
   SetCustomEntityTransforms,
@@ -139,6 +146,7 @@ const config = {
       },
     },
     ...permissionsEndpoints,
+    ...customCollectionsEndpoints,
     // Management API (Phase 5): /api/management/v1
     ...eventSubscriptionsEndpoints,
     ...deliveriesEndpoints,
@@ -163,6 +171,8 @@ const config = {
         ? {}
         : { beforeNavLinks: [PoweredByMzinga] }),
       beforeDashboard: [RestartPending, AdministerInstance],
+      // Reloads once after login when the config was built without custom entities.
+      providers: [ConfigRefresh],
       afterNavLinks: [PermissionsNavLink],
       views: {
         Permissions: {
@@ -207,6 +217,10 @@ const config = {
             "@mzinga/plugin-cloud-storage/azure": false,
             "@mzinga/plugin-cloud-storage/gcs": false,
             "@azure/identity": false,
+            // Reads custom entities from MongoDB: server only. The browser
+            // asks GET /api/admin/custom-collections.
+            [path.resolve(__dirname, "customizations/ServerCustomCollections")]:
+              false,
             payload: path.resolve("./node_modules/mzinga"),
           },
         },
@@ -257,40 +271,38 @@ if (csrfConfigs) {
   config.csrf = csrfConfigs.split(",");
 }
 const buildConfigAsync = async () => {
-  const serverURL = Env.CONTAINER_PORT
-    ? `http://localhost:${Env.CONTAINER_PORT}`
-    : Env.PAYLOAD_PUBLIC_CONFIG_SERVER_URL || config.serverURL;
   let additionalCollections = [];
   let unavailable: Error | undefined;
   try {
-    if (!Env.IS_BUILD_PROCESS) {
-      MZingaLogger.Instance?.debug(
-        `Fetching: "${serverURL}/configs/custom-collections"`,
-      );
-    }
-    const response: { ok?: boolean; status?: number; json: () => unknown } =
-      Env.IS_BUILD_PROCESS
-        ? { json: () => [] }
-        : await fetch(`${serverURL}/configs/custom-collections`);
-    // The server can't start without its custom entities (the definitions
-    // are in the database since 2.0): fail, so the pod restarts and retries.
-    if (
-      response.ok === false &&
-      typeof window === "undefined" &&
-      (response.status ?? 0) >= 500
-    ) {
-      unavailable = new Error(
-        `"${serverURL}/configs/custom-collections" answered ${response.status}: custom entities couldn't be loaded`,
-      );
-    } else if (response.ok === false) {
-      // A closed endpoint (CUSTOM_COLLECTIONS_CONFIG_ACCESS=internal) means
-      // no custom entities here, not a broken config.
-      MZingaLogger.Instance?.warn(
-        `"${serverURL}/configs/custom-collections" answered ${response.status}: no custom entities loaded`,
-      );
+    if (Env.IS_BUILD_PROCESS) {
+      additionalCollections = [];
+    } else if (typeof window === "undefined") {
+      // Server and scripts: straight from the database. The server can't
+      // start without its custom entities: fail, so the pod restarts and
+      // retries.
+      try {
+        additionalCollections = await LoadCustomCollections();
+      } catch (error) {
+        unavailable = new Error(
+          `Custom entities couldn't be loaded: ${(error as Error)?.message}`,
+        );
+      }
     } else {
-      const body = await response.json();
-      additionalCollections = Array.isArray(body) ? body : [];
+      // Admin UI: logged-in users only. Before login the config has no custom
+      // entities; ConfigRefresh reloads the page once the user has logged in.
+      const base = Env.PAYLOAD_PUBLIC_CONFIG_SERVER_URL || config.serverURL || "";
+      const url = `${base}${config.routes?.api || "/api"}${CUSTOM_COLLECTIONS_PATH}`;
+      const response = await fetch(url, { credentials: "include" });
+      if (response.status === 401) {
+        AdminConfigState.loadedWithoutUser = true;
+      } else if (!response.ok) {
+        MZingaLogger.Instance?.warn(
+          `"${url}" answered ${response.status}: no custom entities loaded`,
+        );
+      } else {
+        const body = await response.json();
+        additionalCollections = Array.isArray(body) ? body : [];
+      }
     }
     // On the server, plain custom entities are registered at runtime once
     // mzinga is up (CustomEntitiesSync): they can then change without a
