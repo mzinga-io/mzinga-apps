@@ -154,6 +154,27 @@ describe("utils", () => {
       });
     });
 
+    it("Start retries seeding when the first writes fail", async () => {
+      const payload = fakePayload();
+      payload.create
+        .mockRejectedValueOnce(
+          new Error("Unable to acquire IX lock on '{Collection : mzinga.roles}' within 5ms"),
+        );
+      await RolesRegistry.Start(payload, {}, { delayMs: 0 });
+      expect(payload.store.get("editor")).toEqual(
+        expect.objectContaining({ id: "editor", builtIn: true }),
+      );
+    });
+
+    it("Start throws when seeding keeps failing", async () => {
+      const payload = fakePayload();
+      payload.create.mockRejectedValue(new Error("db down"));
+      await expect(
+        RolesRegistry.Start(payload, {}, { attempts: 2, delayMs: 0 }),
+      ).rejects.toThrow("db down");
+      expect(payload.find).toHaveBeenCalledTimes(2);
+    });
+
     it("Start seeds, loads custom roles and refreshes periodically", async () => {
       jest.useFakeTimers();
       try {
