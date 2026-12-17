@@ -1,4 +1,3 @@
-import { createHash } from "crypto";
 import type { Payload } from "mzinga";
 import type { CollectionConfig } from "mzinga/types";
 import type { CollectionConfigWithExtends } from "../types";
@@ -8,6 +7,7 @@ import { MZingaLogger } from "../utils/MZingaLogger";
 import { GetCustomCollections } from "./CustomCollections";
 import type { CustomEntities } from "./CustomEntities";
 import { CUSTOM_ENTITIES_SLUG } from "./CustomEntitiesStore";
+import { DefinitionHash } from "./DefinitionConfig";
 import {
   DropUnknownRelationships,
   GetCustomEntityTransforms,
@@ -34,7 +34,12 @@ export type CustomEntitiesSyncOptions = {
   debounceMs?: number;
   /** Loads the definitions (default: the same list as /configs/custom-collections). */
   load?: () => Promise<CollectionConfigWithExtends[]>;
+  /** Called after each reconcile (the instance heartbeat reports what changed). */
+  onChange?: () => void;
 };
+
+/** A definition an instance serves: its hash, and whether it was registered at runtime. */
+export type ServedDefinition = { hash: string; live: boolean };
 
 type Prepared = {
   collection: CollectionConfig;
@@ -42,8 +47,7 @@ type Prepared = {
   missing: string[];
 };
 
-const Hash = (value: string) =>
-  createHash("sha256").update(value).digest("hex");
+const Hash = (value: string) => DefinitionHash(JSON.parse(value));
 
 const log = (level: "info" | "warn" | "error" | "debug", message: string) =>
   MZingaLogger.Instance?.[level](`[CUSTOM-ENTITIES] ${message}`);
@@ -83,6 +87,7 @@ export class CustomEntitiesSync {
   private readonly intervalMs: number;
   private readonly debounceMs: number;
   private readonly load: () => Promise<CollectionConfigWithExtends[]>;
+  private readonly onChange?: () => void;
   private readonly listeners: Array<[string, (...args: any[]) => void]> = [];
 
   constructor(
@@ -91,6 +96,7 @@ export class CustomEntitiesSync {
   ) {
     this.intervalMs = options.intervalMs ?? DEFAULT_INTERVAL_MS;
     this.debounceMs = options.debounceMs ?? RELOAD_DEBOUNCE_MS;
+    this.onChange = options.onChange;
     this.load =
       options.load ||
       (async () =>
@@ -111,6 +117,21 @@ export class CustomEntitiesSync {
    */
   PendingRestart(): string[] {
     return [...this.pendingRestart];
+  }
+
+  /**
+   * The definitions this instance serves, by slug: those in the startup
+   * config as they were at startup, and those registered at runtime.
+   */
+  ServedDefinitions(): Record<string, ServedDefinition> {
+    const served: Record<string, ServedDefinition> = {};
+    this.startupDefinitions?.forEach((hash, slug) => {
+      served[slug] = { hash, live: false };
+    });
+    this.applied.forEach((key, slug) => {
+      served[slug] = { hash: key.split("|")[0], live: true };
+    });
+    return served;
   }
 
   /** Slugs registered by this sync. */
@@ -283,6 +304,9 @@ export class CustomEntitiesSync {
     // Registered here, now a definition that needs a restart: kept as it is until then.
     const keep = new Set<string>();
     const restartBound = new Map<string, string>();
+    // Restart-bound definitions this instance actually serves (a definition
+    // that failed to load at startup isn't served).
+    const servedAtStartup = new Set<string>();
     for (const definition of definitions) {
       if (!definition?.slug) {
         continue;
@@ -294,7 +318,10 @@ export class CustomEntitiesSync {
         if (ownedHere) {
           keep.add(definition.slug);
         }
-        restartBound.set(definition.slug, Hash(JSON.stringify(definition)));
+        restartBound.set(definition.slug, DefinitionHash(definition));
+        if (definition.extends || payload.collections[definition.slug]) {
+          servedAtStartup.add(definition.slug);
+        }
         continue;
       }
       bySlug.set(definition.slug, definition);
@@ -302,7 +329,9 @@ export class CustomEntitiesSync {
     // The first load matches the startup config (built moments before).
     if (!this.startupDefinitions) {
       this.startupDefinitions = new Map(
-        Array.from(restartBound).filter(([slug]) => !keep.has(slug)),
+        Array.from(restartBound).filter(
+          ([slug]) => !keep.has(slug) && servedAtStartup.has(slug),
+        ),
       );
     }
     this.pendingRestart = Array.from(restartBound)
@@ -388,6 +417,11 @@ export class CustomEntitiesSync {
     }
     if (fingerprint !== null) {
       this.fingerprint = fingerprint;
+    }
+    try {
+      this.onChange?.();
+    } catch (error) {
+      log("error", `Change listener failed: ${error}`);
     }
   }
 

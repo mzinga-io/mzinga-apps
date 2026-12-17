@@ -28,6 +28,10 @@ import {
 } from "./customizations/CustomEntitiesSync";
 import { ImportCustomEntityFiles } from "./customizations/ImportCustomEntityFiles";
 import { IsLiveRegistrationEnabled } from "./customizations/LiveCustomEntities";
+import {
+  HeartbeatInterval,
+  InstanceHeartbeat,
+} from "./operations/InstanceHeartbeat";
 import { eventSubscriptionsSync, webHooksSync } from "./hooks/WebHooksSync";
 import { messageBusService } from "./messageBusService";
 import { DBUtils } from "./utils/DBUtils";
@@ -42,6 +46,14 @@ const customEntities = new CustomEntities(process.env.TENANT);
 const customEntitiesSync = IsLiveRegistrationEnabled(process.env)
   ? new CustomEntitiesSync(customEntities, {
       intervalMs: CustomEntitiesSyncInterval(process.env),
+      onChange: () => void instanceHeartbeat?.Beat(),
+    })
+  : null;
+// Which definitions this instance serves, for the restart status (LR3).
+const instanceHeartbeat = customEntitiesSync
+  ? new InstanceHeartbeat(() => customEntitiesSync.ServedDefinitions(), {
+      intervalMs: HeartbeatInterval(process.env),
+      version: payloadPkg.version,
     })
   : null;
 const mongoURLRegex = new RegExp(/mongodb:\/\/([\S]*):(\d*)\//i);
@@ -146,6 +158,7 @@ const start = async () => {
       // Plain custom entities, registered at runtime (LR1). Before the access
       // rules, which may target them. Never throws.
       await customEntitiesSync?.Start(payload);
+      await instanceHeartbeat?.Start(payload);
       // Never throws: if the rules can't be loaded, the pod reports not
       // ready (/probes/ready) until a refresh succeeds.
       await AccessRulesRegistry.Start(payload, process.env as any);
@@ -268,9 +281,19 @@ start().catch(ProcessUtils.ExitOnStartupFailure(MZingaLogger.Instance));
 process.on("SIGINT", async function () {
   AccessRulesRegistry.Stop();
   await customEntitiesSync?.Stop();
+  await instanceHeartbeat?.Stop();
   await webHooksSync.Stop();
   await eventSubscriptionsSync.Stop();
   await outboxRelay?.Stop();
   await messageBusService.close();
   process.exit();
+});
+// Kubernetes stops pods with SIGTERM: leave the instance list first (at most
+// two seconds), then terminate as before.
+process.once("SIGTERM", async function () {
+  await Promise.race([
+    instanceHeartbeat?.Stop(),
+    new Promise((resolve) => setTimeout(resolve, 2000).unref()),
+  ]);
+  process.kill(process.pid, "SIGTERM");
 });

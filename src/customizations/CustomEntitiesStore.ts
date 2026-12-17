@@ -1,4 +1,18 @@
 import { MongoClient } from "mongodb";
+// server.ts loads this module before Mzinga starts: no collection or config
+// imports (they pull admin components).
+import {
+  APPS_MIGRATIONS_COLLECTION,
+  CUSTOM_ENTITIES_DB_COLLECTION,
+  FILE_IMPORT_STATE_ID,
+} from "./CustomEntitiesConstants";
+
+export {
+  APPS_MIGRATIONS_COLLECTION,
+  CUSTOM_ENTITIES_DB_COLLECTION,
+  CUSTOM_ENTITIES_SLUG,
+  FILE_IMPORT_STATE_ID,
+} from "./CustomEntitiesConstants";
 
 /**
  * Custom entity definitions are stored in the `customEntities` collection
@@ -23,15 +37,6 @@ export interface CustomEntitiesStore {
   LoadFileImportState(): Promise<FileImportState | null>;
   SaveFileImportState(state: FileImportState): Promise<void>;
 }
-
-// server.ts loads this module before Mzinga starts: no collection or config
-// imports (they pull admin components).
-/** Slugs.CustomEntities */
-export const CUSTOM_ENTITIES_SLUG = "customEntities";
-/** Its MongoDB collection: the slug as mongoose pluralizes it (lowercase). */
-export const CUSTOM_ENTITIES_DB_COLLECTION = "customentities";
-export const APPS_MIGRATIONS_COLLECTION = "apps-migrations";
-export const FILE_IMPORT_STATE_ID = "custom-entity-files";
 
 export const ToStoredDefinition = (doc: any): StoredDefinition | null => {
   const definition = doc?.jsonDefinition?.json;

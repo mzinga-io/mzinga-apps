@@ -287,6 +287,19 @@ export const OpenApiPaths: Record<string, Record<string, object>> = {
       },
     },
   },
+  "/instances": {
+    get: {
+      summary:
+        "Running instances, and the custom entity definitions that wait for a restart (auth, upload, extends)",
+      responses: {
+        "200": {
+          description:
+            "instances (id, version, startedAt, heartbeatAt), pendingRestart (slug, change: added, changed or removed), restartSupported",
+        },
+        ...errors,
+      },
+    },
+  },
   "/instances/restart": {
     post: {
       summary:
