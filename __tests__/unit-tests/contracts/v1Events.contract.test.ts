@@ -2,7 +2,9 @@
  * Contract of the v1 event path (decision EV1).
  *
  * Tenants upgrade mzinga-apps automatically, and consumers in production parse
- * these messages as they are. In 1.x the v1 path must stay byte-identical:
+ * these messages as they are. Since Mzinga apps 1.0, HOOKSURL_* subscriptions
+ * use v2 by default; consumers that opt back into v1 (HOOKS_ENVELOPE_VERSION=1,
+ * or a stored subscription on v1) must get the same bytes as before:
  * exchange, routing key, publish options, body and HTTP request. New features
  * go to the v2 path (`mzinga_events_v2`) instead.
  *
@@ -62,6 +64,8 @@ const collection = (): CollectionConfig => ({
 });
 
 const RABBITMQ_ENV = { RABBITMQ_URL: "amqp://localhost:5672" };
+// HOOKSURL_* subscriptions are v2 by default: this keeps them on v1.
+const V1_ENV = { HOOKS_ENVELOPE_VERSION: "1" };
 
 // Hook arguments as core passes them to a collection afterChange hook.
 const afterChangeArgs = {
@@ -146,11 +150,15 @@ describe("contract: v1 events (EV1)", () => {
 
   describe.each([
     [
-      "env subscription (HOOKSURL_*)",
+      "env subscription (HOOKSURL_*, HOOKS_ENVELOPE_VERSION=1)",
       () => {
         const registry = new WebHookRegistry();
         return new WebHooks(
-          { ...RABBITMQ_ENV, HOOKSURL_STORIES_AFTERCHANGE: "rabbitmq" },
+          {
+            ...RABBITMQ_ENV,
+            ...V1_ENV,
+            HOOKSURL_STORIES_AFTERCHANGE: "rabbitmq",
+          },
           registry,
         );
       },
@@ -195,10 +203,11 @@ describe("contract: v1 events (EV1)", () => {
     });
   });
 
-  it("sends the v1 body for field-level hooks", async () => {
+  it("sends the v1 body for field-level hooks with HOOKS_ENVELOPE_VERSION=1", async () => {
     const webHooks = new WebHooks(
       {
         ...RABBITMQ_ENV,
+        ...V1_ENV,
         HOOKSURL_STORIES_FIELD_TITLE_AFTERCHANGE: "rabbitmq",
       },
       new WebHookRegistry(),
@@ -217,10 +226,13 @@ describe("contract: v1 events (EV1)", () => {
 
   it.each([
     [
-      "env subscription (HOOKSURL_*)",
+      "env subscription (HOOKSURL_*, HOOKS_ENVELOPE_VERSION=1)",
       () =>
         new WebHooks(
-          { HOOKSURL_STORIES_AFTERCHANGE: "https://receiver.example/hook" },
+          {
+            ...V1_ENV,
+            HOOKSURL_STORIES_AFTERCHANGE: "https://receiver.example/hook",
+          },
           new WebHookRegistry(),
         ),
     ],
@@ -280,10 +292,12 @@ describe("contract: v1 events (EV1)", () => {
       Outbox.store = null;
     });
 
-    it("v1 stays on the direct path, unchanged, and is not recorded", async () => {
+    it("v1 stays on the direct path with HOOKS_V1_VIA_OUTBOX=false, unchanged, and is not recorded", async () => {
       const hooks = new WebHooks(
         {
           ...RABBITMQ_ENV,
+          ...V1_ENV,
+          HOOKS_V1_VIA_OUTBOX: "false",
           HOOKSURL_STORIES_AFTERCHANGE:
             "rabbitmq,https://receiver.example/hook",
         },
@@ -305,11 +319,11 @@ describe("contract: v1 events (EV1)", () => {
       expect(records).toHaveLength(0);
     });
 
-    it("v1 through the outbox (HOOKS_V1_VIA_OUTBOX) sends the same message and request", async () => {
+    it("v1 through the outbox (the default) sends the same message and request", async () => {
       const hooks = new WebHooks(
         {
           ...RABBITMQ_ENV,
-          HOOKS_V1_VIA_OUTBOX: "true",
+          ...V1_ENV,
           HOOKSURL_STORIES_AFTERCHANGE:
             "rabbitmq,https://receiver.example/hook",
         },

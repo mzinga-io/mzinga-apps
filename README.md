@@ -294,7 +294,7 @@ Applications and integrations authenticate as **API clients** (Admin > API clien
 
 A disabled, expired or revoked key is refused and the request continues as anonymous. **Last used at** is updated at most once a minute. A client reads its own record at `GET /api/api-clients/me`.
 
-**User API keys (deprecated).** `Authorization: users API-Key <key>` still works: the key authenticates as the user that owns it, only while the user's **Enable API Key** is ticked. Only admins can issue, change or disable keys, unless one of the user's roles can manage its own API key. Each user key logs a deprecation warning once per process. To move them to API clients with the **same key** (integrations then change only the header):
+**User API keys (off by default since Mzinga apps 1.0).** Applications use API clients. `PAYLOAD_PUBLIC_USER_API_KEYS_ENABLED=true` (or `MZINGA_PUBLIC_USER_API_KEYS_ENABLED`) turns user keys back on for one more major; it must be set for the backoffice build too, which shows the key fields. With it, `Authorization: users API-Key <key>` authenticates as the user that owns it, only while the user's **Enable API Key** is ticked. Only admins can issue, change or disable keys, unless one of the user's roles can manage its own API key. Each user key logs a deprecation warning once per process. To move them to API clients with the **same key** (integrations then change only the header):
 
 ```bash
 npm run apikeys:migrate                                   # dry run
@@ -316,8 +316,8 @@ Operations a definition doesn't set depend on `CUSTOM_ENTITIES_DEFAULT_ACCESS`:
 
 | Value | Unset operations |
 |---|---|
-| `open` (default) | Previous behaviour: any logged-in user when the definition has no `accessByRoles`; **nobody, admins included,** when it has. |
-| `closed` | Staff only (roles that can create, edit and delete content). Recommended; it will become the default in a future release. |
+| `closed` (default since Mzinga apps 1.0) | Staff only (roles that can create, edit and delete content). |
+| `open` | The 1.x behaviour, kept for one more major: any logged-in user when the definition has no `accessByRoles`; **nobody, admins included,** when it has. |
 
 The JSON editor offers templates that set every operation explicitly ("staff" means `admin` and `editor`):
 
@@ -471,9 +471,9 @@ Environment variable subscriptions and UI subscriptions are combined. When both 
 - If RabbitMQ is unreachable, the event is skipped and logged, and the write still succeeds. Publishing resumes when the connection is back.
 - HTTP notifications are sent once, without retries. Guaranteed delivery is planned.
 
-### Envelope v2 (opt-in)
+### Envelope v2 (default)
 
-Every subscription uses **v1**, the payload described above, unless it opts in to **v2**. In 1.x the v1 messages don't change: same exchange, routing key, body and properties, for existing and new subscriptions. Mzinga 2.0 will make v2 the default.
+Since Mzinga apps 1.0, `HOOKSURL_*` subscriptions and new subscriptions use **v2**. Subscriptions created before keep the version they have (v1 unless changed), and v1 messages don't change: same exchange, routing key, body and properties.
 
 v2 sends a [CloudEvents 1.0](https://cloudevents.io/) event in structured mode, with the v1 payload unchanged under `data`:
 
@@ -504,7 +504,7 @@ v2 sends a [CloudEvents 1.0](https://cloudevents.io/) event in structured mode, 
 }
 ```
 
-- **Opting in:** set **Envelope version** to v2 on a subscription in Admin > WebHooks, or set `HOOKS_ENVELOPE_VERSION=2` to move all `HOOKSURL_*` subscriptions. A v1 and a v2 subscription for the same event both deliver, so consumers can move one at a time.
+- **Staying on v1:** set **Envelope version** to v1 on a subscription (or `envelopeVersion: 1` in the management API), or set `HOOKS_ENVELOPE_VERSION=1` to keep all `HOOKSURL_*` subscriptions on v1. A v1 and a v2 subscription for the same event both deliver, so consumers can move one at a time. After upgrading to 1.0, check for a `HOOKSURL_*` variable and a stored subscription with the same target: the variable is now v2 and the stored one keeps v1, so the target receives both formats.
 - **RabbitMQ:** v2 events go to the durable topic exchange `mzinga_events_v2` (same routing keys), never to `mzinga_events`, so v1 consumers never receive them. Properties: `contentType: application/cloudevents+json`, `messageId` (the event `id`), `correlationId`, `type`, `timestamp`, and the headers `mzinga-tenant`, `mzinga-origin` and `mzinga-hops`. The exchange is declared on the first v2 event.
 - **HTTP:** the envelope is POSTed with `Content-Type: application/cloudevents+json`.
 - **`id`** is a ULID, the same for every v2 delivery of one event: use it to drop duplicates.
@@ -522,7 +522,7 @@ v2 events are delivered at least once through a transactional outbox:
 
 Transactions need a MongoDB replica set (as in production). On a standalone MongoDB, a warning is logged at startup and records are written without a transaction.
 
-v1 deliveries stay on the direct path in 1.x: sent from the hook, once, with no retry, exactly as before. `HOOKS_V1_VIA_OUTBOX=true` moves them to the outbox too (same message and request, now retried, so a consumer may see a duplicate). This becomes the default in Mzinga 2.0.
+v1 deliveries go through the outbox too since Mzinga apps 1.0: same message and request, now retried, so a consumer may see a duplicate. `HOOKS_V1_VIA_OUTBOX=false` keeps the 1.x direct path: sent from the hook, once, with no retry.
 
 The relay runs in every API and backoffice process; several relays share the work safely through leases. Settings:
 
@@ -536,7 +536,7 @@ The relay runs in every API and backoffice process; several relays share the wor
 | `OUTBOX_LEASE_MS`                              | `60000`           | How long a relay holds a record; a crashed relay's records are taken over after it. |
 | `OUTBOX_POLL_MS`                               | `1000`            | Poll interval; a change stream wakes the relay earlier on a replica set.            |
 | `OUTBOX_RETENTION_DAYS`                        | `7`               | How long delivered records are kept.                                                |
-| `HOOKS_V1_VIA_OUTBOX`                          | `false`           | Also send v1 deliveries through the outbox (opt-in in 1.x).                         |
+| `HOOKS_V1_VIA_OUTBOX`                          | `true`            | Send v1 deliveries through the outbox. `false` keeps the 1.x direct path.           |
 
 ### Event subscriptions
 
@@ -575,7 +575,7 @@ Each subscription delivers on its own: it is never merged with an env or Admin >
 
 Responses carry an `ETag`; `PUT`, `PATCH` and `DELETE` accept `If-Match` and answer `412` when the subscription changed meanwhile. Unknown fields are rejected. Errors have one shape: `{ "errors": [{ "code", "message", "path" }] }`.
 
-**Deliveries** (from the outbox: v2 subscriptions, and v1 with `HOOKS_V1_VIA_OUTBOX`). The subscription's edit page in the backoffice shows the same log, with a button to replay dead deliveries.
+**Deliveries** (from the outbox: every delivery, unless `HOOKS_V1_VIA_OUTBOX=false` keeps v1 direct). The subscription's edit page in the backoffice shows the same log, with a button to replay dead deliveries.
 
 | Method and path                                                                | Purpose                                                                                                                  |
 | ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------ |

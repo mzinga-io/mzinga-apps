@@ -62,7 +62,7 @@ const REPLACE_DEFAULTS: Partial<EventSubscriptionResource> = {
   description: null,
   enabled: true,
   field: null,
-  envelopeVersion: 1,
+  envelopeVersion: 2,
   signing: { enabled: false, secretVersion: null, rotatedAt: null },
 };
 

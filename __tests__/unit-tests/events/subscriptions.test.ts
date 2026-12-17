@@ -101,12 +101,18 @@ describe("subscription model", () => {
     });
   });
 
-  it("defaults to v1 and enabled (ES8)", () => {
+  it("reads stored documents without a version as v1, and enabled (ES8)", () => {
     expect(
       ToResource(doc({ envelopeVersion: undefined, enabled: undefined })),
     ).toMatchObject({
       envelopeVersion: 1,
       enabled: true,
+    });
+  });
+
+  it("writes v2 when the resource sends a null version", () => {
+    expect(FromResource({ envelopeVersion: null } as never)).toEqual({
+      envelopeVersion: "2",
     });
   });
 
@@ -267,12 +273,12 @@ describe("event-subscriptions collection", () => {
     },
   };
 
-  it("is admin-only and defaults to v1, enabled", () => {
+  it("is admin-only and defaults to v2, enabled", () => {
     expect(EventSubscriptions.slug).toBe("event-subscriptions");
     expect(Object.keys(EventSubscriptions.access)).toEqual(
       expect.arrayContaining(["create", "read", "update", "delete"]),
     );
-    expect(field("envelopeVersion").defaultValue).toBe("1");
+    expect(field("envelopeVersion").defaultValue).toBe("2");
     expect(field("enabled").defaultValue).toBe(true);
   });
 

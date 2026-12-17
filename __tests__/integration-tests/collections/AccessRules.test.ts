@@ -3,7 +3,7 @@ import crypto from "node:crypto";
 
 config();
 const { PAYLOAD_PUBLIC_SERVER_URL, API_KEY } = process.env;
-const ADMIN = `users API-Key ${API_KEY}`;
+const ADMIN = `api-clients API-Key ${API_KEY}`;
 // Rules reach other pods within ACCESS_RULES_REFRESH_INTERVAL_MS (30 s).
 const PROPAGATION_MS = 45_000;
 

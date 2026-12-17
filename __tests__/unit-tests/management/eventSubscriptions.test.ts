@@ -223,7 +223,7 @@ describe("management API: event subscriptions", () => {
     ).toBe(404);
   });
 
-  it("creates with v1 and enabled by default, and returns extras left by hooks", async () => {
+  it("creates with v2 and enabled by default, and returns extras left by hooks", async () => {
     const payload = fakePayload();
     payload.create.mockImplementationOnce(async (args) => {
       const { data, context } = args as {
@@ -252,12 +252,27 @@ describe("management API: event subscriptions", () => {
         targetType: "rabbitmq",
         url: null,
         enabled: true,
-        envelopeVersion: "1",
+        envelopeVersion: "2",
         field: null,
       },
       overrideAccess: false,
     });
     expect(body.secret).toBe("whsec_x");
+  });
+
+  it("creates with v1 when the body asks for it", async () => {
+    const { res, payload } = await call(createEventSubscription, {
+      body: {
+        collection: "orders",
+        events: ["afterChange"],
+        target: { type: "rabbitmq" },
+        envelopeVersion: 1,
+      },
+    });
+    expect(res.statusCode).toBe(201);
+    expect(payload.create.mock.calls[0][0]).toMatchObject({
+      data: { envelopeVersion: "1" },
+    });
   });
 
   it.each([
@@ -337,7 +352,7 @@ describe("management API: event subscriptions", () => {
         description: null,
         field: null,
         enabled: true,
-        envelopeVersion: "1",
+        envelopeVersion: "2",
       },
     });
   });
