@@ -1,4 +1,5 @@
 import { MZingaLogger } from "./MZingaLogger";
+import { RetryOptions, RetryStartup } from "./RetryUtils";
 
 /** Global capabilities a role can grant (see the `roles` collection). */
 export type RoleCapability =
@@ -224,13 +225,24 @@ class Registry {
     }
   }
 
-  /** Seeds, loads, and keeps the registry fresh. Call once at startup. */
+  /**
+   * Seeds, loads, and keeps the registry fresh. Call once at startup. Seeding
+   * and loading are retried: on a fresh database the first writes can fail
+   * while MongoDB still builds indexes.
+   */
   async Start(
     payload: any,
     env: { [key: string]: string } = {},
+    retry: RetryOptions = {},
   ): Promise<void> {
-    await this.Seed(payload);
-    await this.Refresh(payload);
+    await RetryStartup(
+      "[ROLES] Seeding and loading the roles",
+      async () => {
+        await this.Seed(payload);
+        await this.Refresh(payload);
+      },
+      retry,
+    );
     const stillSet = Object.keys(LEGACY_ROLE_LISTS).filter(
       (name) => parseList(env[name]).length,
     );
