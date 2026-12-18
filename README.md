@@ -8,7 +8,9 @@
 ![CI/CD](https://img.shields.io/badge/CI/CD-Ready-blueviolet?logo=githubactions)
 ![Status](https://img.shields.io/badge/Status-Active-brightgreen)
 
-**Mzinga** is a modern, modular **Content Management System (CMS)** built on top of [Payload CMS](https://payloadcms.com/) version 2, forked by Newesis srl as [Mzinga Core](https://github.com/mzinga-io/mzinga-core), designed for high extensibility and seamless integration with **MongoDB**, **Redis**, and **RabbitMQ**. Tailored for SaaS and enterprise environments, Mzinga provides a scalable, secure, and developer-friendly platform for managing complex applications and workflows.
+**Mzinga** is an open source **Data API platform**: a backend that turns the collections and fields you define into REST and GraphQL APIs, with authentication, access control, an admin panel and **event-driven integration** through RabbitMQ and HTTP webhooks. It serves websites (as a headless CMS), mobile apps, internal tools and integrations from the same API. Mzinga runs on **MongoDB**, with optional **Redis** caching and **RabbitMQ** messaging, and is built for SaaS and enterprise environments.
+
+Mzinga is built on [Mzinga Core](https://github.com/mzinga-io/mzinga-core), the fork of [Payload CMS](https://payloadcms.com/) version 2 created and maintained by Newesis srl. Documentation: [docs.mzinga.io](https://docs.mzinga.io).
 
 ## 🚀 Key Features
 
