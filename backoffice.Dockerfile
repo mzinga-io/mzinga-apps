@@ -19,7 +19,7 @@ COPY ./src/ /deps/src/
 RUN npm ci && \
     npm dedupe && \
     npm prune && \
-    npx --yes modclean --run
+    npx --yes modclean --run --ignore "**/refractor/lang/makefile.js"
 
 FROM base AS build
 WORKDIR /build
