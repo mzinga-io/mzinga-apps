@@ -10,7 +10,7 @@
  *   npm run webhooks:migrate -- --apply   # creates the subscriptions, disables the rows
  *
  * In the container image:
- *   PAYLOAD_CONFIG_PATH=dist/mzinga.config.js node dist/scripts/migrateWebhooks.js
+ *   MZINGA_CONFIG_PATH=dist/mzinga.config.js node dist/scripts/migrateWebhooks.js
  */
 import dotenv from "dotenv";
 import payload from "mzinga";
