@@ -92,7 +92,7 @@
     "mongodb": "7.9.1",
     "mzinga": "2.0.0-alpha.4",
     "node-polyfill-webpack-plugin": "^4.0.0",
-    "nodemailer": "^7.0.13",
+    "nodemailer": "^10.6.7",
     "pbkdf2": ">=3.1.6",
     "rabbitmq-client": "^5.0.8",
     "react": "^19.3.1",
