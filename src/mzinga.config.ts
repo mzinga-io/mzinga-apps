@@ -174,6 +174,10 @@ const config = {
             "@mzinga/plugin-cloud-storage/azure": false,
             "@mzinga/plugin-cloud-storage/gcs": false,
             "@azure/identity": false,
+            // Server only (DBUtils, CustomEntitiesStore). mongoose 9 and the
+            // MongoDB 7 driver need Node built-ins webpack can't bundle.
+            mongoose: false,
+            mongodb: false,
             // Reads custom entities from MongoDB: server only. The browser
             // asks GET /api/admin/custom-collections.
             [path.resolve(__dirname, "customizations/ServerCustomCollections")]:

@@ -581,8 +581,8 @@ export class WebHooks {
         await messageBusService.publishEnvelope(envelope);
       } catch (error) {
         MZingaLogger.Instance?.error(
-          `Failed to publish v2 event ${envelope.id} to RabbitMQ:`,
-          error,
+          { err: error },
+          `Failed to publish v2 event ${envelope.id} to RabbitMQ`,
         );
       }
       return;
@@ -639,8 +639,8 @@ export class WebHooks {
         await messageBusService.publishEvent({ type: key, data: eventData });
       } catch (error) {
         MZingaLogger.Instance?.error(
-          `Failed to publish event to RabbitMQ:`,
-          error,
+          { err: error },
+          `Failed to publish event to RabbitMQ`,
         );
       }
       return;

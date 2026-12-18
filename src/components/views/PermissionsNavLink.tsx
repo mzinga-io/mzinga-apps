@@ -1,7 +1,7 @@
 import { NavGroup } from "mzinga/components/elements";
 import { useAuth, useConfig } from "mzinga/components/utilities";
 import React from "react";
-import { NavLink } from "react-router-dom";
+import { NavLink } from "react-router";
 
 /** "Access control > Permissions" in the backoffice menu, for admins only. */
 const PermissionsNavLink: React.FC = () => {
@@ -15,7 +15,6 @@ const PermissionsNavLink: React.FC = () => {
   return (
     <NavGroup label="Access control">
       <NavLink
-        activeClassName="active"
         className="nav__link"
         id="nav-permissions"
         to={`${admin}/permissions`}

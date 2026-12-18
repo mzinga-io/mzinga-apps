@@ -82,6 +82,7 @@ const AdministerInstance: React.FC = () => {
           Restart instance
         </Button>
         <ToastContainer
+          aria-label="Notifications Alt+T"
           position="bottom-center"
           autoClose={10000}
           hideProgressBar={false}
