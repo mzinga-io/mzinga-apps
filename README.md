@@ -4,16 +4,16 @@
 ![MongoDB](https://img.shields.io/badge/Database-MongoDB-green?logo=mongodb)
 ![Redis](https://img.shields.io/badge/Cache-Redis-red?logo=redis)
 ![RabbitMQ](https://img.shields.io/badge/Messaging-RabbitMQ-orange?logo=rabbitmq)
-![Payload CMS](https://img.shields.io/badge/CMS-Payload-000000?logo=payloadcms&logoColor=white)
+![Mzinga core](https://img.shields.io/badge/core-Mzinga-000000)
 ![CI/CD](https://img.shields.io/badge/CI/CD-Ready-blueviolet?logo=githubactions)
 ![Status](https://img.shields.io/badge/Status-Active-brightgreen)
 
-**MZinga** is a modern, modular **Content Management System (CMS)** built on top of [Payload CMS](https://payloadcms.com/) version 2, forked by Newesis srl as [Mzinga Core](https://github.com/mzinga-io/mzinga-core), designed for high extensibility and seamless integration with **MongoDB**, **Redis**, and **RabbitMQ**. Tailored for SaaS and enterprise environments, MZinga provides a scalable, secure, and developer-friendly platform for managing complex applications and workflows.
+**Mzinga** is a modern, modular **Content Management System (CMS)** built on top of [Payload CMS](https://payloadcms.com/) version 2, forked by Newesis srl as [Mzinga Core](https://github.com/mzinga-io/mzinga-core), designed for high extensibility and seamless integration with **MongoDB**, **Redis**, and **RabbitMQ**. Tailored for SaaS and enterprise environments, Mzinga provides a scalable, secure, and developer-friendly platform for managing complex applications and workflows.
 
 ## 🚀 Key Features
 
-- **Payload-Powered Foundation**
-  Built on Payload CMS for flexible content and data management.
+- **Mzinga Core Foundation**
+  Built on [Mzinga Core](https://github.com/mzinga-io/mzinga-core), the Payload CMS 2 fork maintained by the Mzinga team, for flexible content and data management.
 
 - **Database & Messaging Integration**
   - **MongoDB** for NoSQL data storage
@@ -54,7 +54,7 @@
 
 | Feature           | Description                                        |
 | ----------------- | -------------------------------------------------- |
-| **Base Platform** | Payload CMS                                        |
+| **Base Platform** | Mzinga Core (fork of Payload CMS 2)                |
 | **Databases**     | MongoDB, Redis, RabbitMQ                           |
 | **Core Features** | Scheduled tasks, custom entities, admin operations |
 | **Security**      | RBAC, JWT authentication, audit logs               |
@@ -75,28 +75,30 @@ Before you begin, ensure you have the following tools installed on your system:
 
 ## Basic Configuration
 
-To run MZinga locally, you need to configure several environment variables. These can be set in a `.env` file at the project root.
+To run Mzinga locally, you need to configure several environment variables. These can be set in a `.env` file at the project root.
 
 ### Required Configuration Keys
 
 | Key                                  | Description                                                              | Example Value                                                                    | Required |
 | ------------------------------------ | ------------------------------------------------------------------------ | -------------------------------------------------------------------------------- | -------- |
 | `MONGODB_URI`                        | MongoDB connection string.                                               | mongodb://admin:admin@localhost:27017/app?authSource=admin&directConnection=true | Yes      |
-| `PAYLOAD_SECRET`                     | Secret key for Payload CMS session and JWT signing.                      | 4jtCl9pogpqA0Axv                                                                 | Yes      |
-| `PORT`                               | Port on which the MZinga app will run.                                   | 3031                                                                             | No       |
-| `PAYLOAD_PUBLIC_SERVER_URL`          | Public URL for the Payload server (used for links, etc.).                | [http://localhost:3031](http://localhost:3031)                                   | No       |
+| `MZINGA_SECRET`                      | Secret key for session and JWT signing. Use a long random value.         | [RANDOM_SECRET]                                                                  | Yes      |
+| `PORT`                               | Port on which the Mzinga app will run.                                   | 3031                                                                             | No       |
+| `MZINGA_PUBLIC_SERVER_URL`           | Public URL of the Mzinga server (used for links, etc.).                  | [http://localhost:3031](http://localhost:3031)                                   | No       |
 | `TENANT`                             | Tenant identifier (used for multi-tenancy or data separation).           | local-tenant                                                                     | Yes      |
 | `ENV`                                | Environment (e.g., `prod`, `dev`).                                       | prod                                                                             | Yes      |
 | `DISABLE_TRACING`                    | Set to `1` to disable OpenTelemetry tracing (recommended for local dev). | 1                                                                                | No       |
 | `REDIS_URI`                          | Redis connection string (required if using Redis cache plugin).          | redis://localhost:6379                                                           | No\*     |
-| `PAYLOAD_PUBLIC_ENABLE_CACHE_PLUGIN` | Enable Redis cache plugin (`true` or `false`).                           | true                                                                             | No\*     |
+| `MZINGA_PUBLIC_ENABLE_CACHE_PLUGIN`  | Enable Redis cache plugin (`true` or `false`).                           | true                                                                             | No\*     |
 | `DRIVER_OPTS_DEVICE`                 | Path for Docker volume data. **Warning:** Defaults to `/tmp` for temporary development. Change to a persistent path (e.g., `~/mzinga-data`) to prevent data loss on restart. | /tmp | Yes      |
 | `DRIVER_OPTS_TYPE`                   | Docker volume driver type.                                               | none                                                                             | Yes      |
 | `DRIVER_OPTS_OPTIONS`                | Docker volume driver options.                                            | bind                                                                             | Yes      |
 | `MZINGA_DOCKER_COMPOSE_REPLICAS`     | Number of replicas for Docker Compose services.                          | 0                                                                                | No       |
 | `MONGO_HOST`\*\*                     | Hostname or IP for MongoDB (used in some healthchecks).                  | 192.168.1.233                                                                    | Yes      |
 
-\*`REDIS_URI` and `PAYLOAD_PUBLIC_ENABLE_CACHE_PLUGIN` are only required if you want to enable Redis caching.
+\*`REDIS_URI` and `MZINGA_PUBLIC_ENABLE_CACHE_PLUGIN` are only required if you want to enable Redis caching.
+
+The 0.x names (`PAYLOAD_SECRET`, `PAYLOAD_PUBLIC_*` and the other `PAYLOAD_*` variables) are still read until Mzinga 3.0: every `MZINGA_*` variable is also accepted under its `PAYLOAD_*` name, and when both are set with different values the `MZINGA_*` one wins (with a warning).
 \*\*`MONGO_HOST`'s value changes everytime you connect to a new network. This is the IP address of your machine on the local network. To get its value, open a terminal and run `ifconfig | grep 192`, the IP after inet is your machine's IP.
 
 > **Note:** If you use Docker Compose, these variables are automatically picked up from `.env`.
@@ -300,13 +302,13 @@ Applications and integrations authenticate as **API clients** (Admin > API clien
 
 A disabled, expired or revoked key is refused and the request continues as anonymous. **Last used at** is updated at most once a minute. A client reads its own record at `GET /api/api-clients/me`.
 
-**User API keys (off by default since Mzinga apps 1.0).** Applications use API clients. `PAYLOAD_PUBLIC_USER_API_KEYS_ENABLED=true` (or `MZINGA_PUBLIC_USER_API_KEYS_ENABLED`) turns user keys back on for one more major; it must be set for the backoffice build too, which shows the key fields. With it, `Authorization: users API-Key <key>` authenticates as the user that owns it, only while the user's **Enable API Key** is ticked. Only admins can issue, change or disable keys, unless one of the user's roles can manage its own API key. Each user key logs a deprecation warning once per process. At its first start, Mzinga apps 1.0 gives every user with an enabled key an API client `user:<email>` with the same roles and the **same key**, so integrations change only the header (see [Upgrading from 0.x](#upgrading-from-0x)). The script does the same by hand, or as a dry run:
+**User API keys (off by default since Mzinga apps 1.0).** Applications use API clients. `MZINGA_PUBLIC_USER_API_KEYS_ENABLED=true` (or the 0.x name `PAYLOAD_PUBLIC_USER_API_KEYS_ENABLED`) turns user keys back on for one more major; it must be set for the backoffice build too, which shows the key fields. With it, `Authorization: users API-Key <key>` authenticates as the user that owns it, only while the user's **Enable API Key** is ticked. Only admins can issue, change or disable keys, unless one of the user's roles can manage its own API key. Each user key logs a deprecation warning once per process. At its first start, Mzinga apps 1.0 gives every user with an enabled key an API client `user:<email>` with the same roles and the **same key**, so integrations change only the header (see [Upgrading from 0.x](#upgrading-from-0x)). The script does the same by hand, or as a dry run:
 
 ```bash
 npm run apikeys:migrate                                   # dry run
 npm run apikeys:migrate -- --apply                        # creates "user:<email>" clients with the same roles
 npm run apikeys:migrate -- --apply --disable-user-keys    # and turns the users' keys off
-# in the container: PAYLOAD_CONFIG_PATH=dist/mzinga.config.js node dist/scripts/migrateUserApiKeys.js
+# in the container: MZINGA_CONFIG_PATH=dist/mzinga.config.js node dist/scripts/migrateUserApiKeys.js
 ```
 
 ### Custom entity access
@@ -420,15 +422,15 @@ At its first start, Mzinga apps 1.0 runs the migrations that 0.x left to scripts
 | Migration | What it does |
 |---|---|
 | Roles from the environment | Copies the 0.x role lists into the `roles` collection: creates the roles named in `PAYLOAD_PUBLIC_ADDITIONAL_ROLES`, `PAYLOAD_PUBLIC_ADMIN_PANEL_ROLES`, `PAYLOAD_PUBLIC_CONTENT_WRITE_ROLES` and `PAYLOAD_PUBLIC_API_KEY_SELF_SERVICE_ROLES`, and gives each custom role the capability of the list it was in. Built-in roles keep their capabilities: a list that left one out (for example `PAYLOAD_PUBLIC_ADMIN_PANEL_ROLES=admin`, without `editor`) is logged as a warning, because that can't be expressed any more. After the upgrade the variables are no longer read; remove them. |
-| `admin-webhooks` → `event-subscriptions` | Each group of rows (same target, envelope version and field) becomes an event subscription with the row's envelope version; migrated rows are disabled in the stored documents. A group the event subscription rules reject (for example an `http://` URL with `HOOKS_REQUIRE_HTTPS`) is logged as a warning and its rows stay enabled: fix the target or the rules, then run `node dist/scripts/migrateWebhooks.js --apply` in the API container (with `PAYLOAD_CONFIG_PATH=dist/mzinga.config.js`), or `npm run webhooks:migrate -- --apply` from a checkout. |
-| User API keys → API clients | Every user with an enabled key gets an API client `user:<email>` with the same roles and the same key. Integrations switch to `Authorization: api-clients API-Key <same key>`. The users keep their key, which works again only with `PAYLOAD_PUBLIC_USER_API_KEYS_ENABLED=true`. |
+| `admin-webhooks` → `event-subscriptions` | Each group of rows (same target, envelope version and field) becomes an event subscription with the row's envelope version; migrated rows are disabled in the stored documents. A group the event subscription rules reject (for example an `http://` URL with `HOOKS_REQUIRE_HTTPS`) is logged as a warning and its rows stay enabled: fix the target or the rules, then run `node dist/scripts/migrateWebhooks.js --apply` in the API container (with `MZINGA_CONFIG_PATH=dist/mzinga.config.js`), or `npm run webhooks:migrate -- --apply` from a checkout. |
+| User API keys → API clients | Every user with an enabled key gets an API client `user:<email>` with the same roles and the same key. Integrations switch to `Authorization: api-clients API-Key <same key>`. The users keep their key, which works again only with `MZINGA_PUBLIC_USER_API_KEYS_ENABLED=true`. |
 | `admin-operations` → audit log | Copies the restart records into the audit log. |
 
 The old collections' documents stay in MongoDB; delete them once the upgrade is confirmed.
 
-## Webhook Notifications in MZinga
+## Webhook Notifications in Mzinga
 
-In the MZinga domain, the term **webhook notification** refers to both traditional HTTP webhooks (HTTP POST requests to external URLs) and events published to RabbitMQ. This is a broader definition than in most software projects, where "webhook" typically means only HTTP callbacks. In MZinga, both mechanisms are configured and triggered in the same way, allowing you to integrate with external systems using either HTTP or RabbitMQ.
+In the Mzinga domain, the term **webhook notification** refers to both traditional HTTP webhooks (HTTP POST requests to external URLs) and events published to RabbitMQ. This is a broader definition than in most software projects, where "webhook" typically means only HTTP callbacks. In Mzinga, both mechanisms are configured and triggered in the same way, allowing you to integrate with external systems using either HTTP or RabbitMQ.
 
 You can configure webhook notifications in two ways. Both can be used at the same time.
 
@@ -481,7 +483,7 @@ Environment variable subscriptions and UI subscriptions are combined. When both 
 
 ### How It Works
 
-- When the specified event occurs (e.g., the `lastExecution` field is updated), MZinga sends a notification to the configured HTTP endpoint or publishes an event to RabbitMQ.
+- When the specified event occurs (e.g., the `lastExecution` field is updated), Mzinga sends a notification to the configured HTTP endpoint or publishes an event to RabbitMQ.
 - The payload includes details about the event, such as the data, document, operation type, and more.
 - RabbitMQ events are published to the `mzinga_events` topic exchange, with the `HOOKSURL_...` key as routing key. They are also routed to the durable `mzinga_events_durable` exchange.
 - If RabbitMQ is unreachable, the event is skipped and logged, and the write still succeeds. Publishing resumes when the connection is back.
@@ -609,7 +611,7 @@ Statuses: `pending`, `delivered`, `dead` (gave up after `OUTBOX_MAX_ATTEMPTS`), 
 - Enabling signing creates a secret; the management API returns it once (`secret` in the response). Secrets are stored encrypted and never shown again.
 - `POST /event-subscriptions/:id/rotate-secret` with `{ "graceSeconds": 86400 }` (default 24 h, at most 7 days) returns a new secret; the previous one also signs during the grace period, so `webhook-signature` then carries two signatures. The backoffice has the same action (**Generate new secret**).
 - `POST /event-subscriptions/:id/test` sends a `mzinga.test` event to that subscription only, through the outbox; follow its `eventId` in the delivery log. Not available for v1 RabbitMQ subscriptions, whose exchange every v1 consumer reads.
-- `MZINGA_SECRETS_KEY` encrypts the secrets: a base64 32-byte key (`openssl rand -base64 32`), or `<id>:<key>,<id>:<key>` to rotate it (the first encrypts, all decrypt). Without it, a key derived from `PAYLOAD_SECRET` is used; set it explicitly in production.
+- `MZINGA_SECRETS_KEY` encrypts the secrets: a base64 32-byte key (`openssl rand -base64 32`), or `<id>:<key>,<id>:<key>` to rotate it (the first encrypts, all decrypt). Without it, a key derived from `MZINGA_SECRET` is used; set it explicitly in production.
 - `HOOKS_SIGNING_SECRET` signs the v2 HTTP deliveries of `HOOKSURL_*` env subscriptions (one secret for all of them).
 
 ### Supported Hook Types
@@ -695,7 +697,7 @@ The buckets and containers can stay private. Files are only reachable through th
 
 ### Configuration
 
-None of these keys may start with `PAYLOAD_PUBLIC_`, so they are never sent to the admin UI. Put credentials in a Kubernetes Secret or your secret manager, not in a ConfigMap.
+None of these keys may start with `MZINGA_PUBLIC_` or `PAYLOAD_PUBLIC_`, so they are never sent to the admin UI. Put credentials in a Kubernetes Secret or your secret manager, not in a ConfigMap.
 
 | Key | Description | Default |
 | --- | --- | --- |
@@ -760,7 +762,7 @@ Files uploaded while Mzinga used local storage stay on the volume when you chang
    ```bash
    npm run storage:migrate -- --dry-run
    # in the container image:
-   PAYLOAD_CONFIG_PATH=dist/mzinga.config.js node dist/scripts/migrateUploadsToCloudStorage.js --dry-run
+   MZINGA_CONFIG_PATH=dist/mzinga.config.js node dist/scripts/migrateUploadsToCloudStorage.js --dry-run
    ```
 
 4. Run it without `--dry-run`. Use `--collections=files,media` to limit it to some collections.

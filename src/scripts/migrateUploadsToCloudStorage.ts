@@ -8,7 +8,7 @@
  *   npm run storage:migrate -- --collections=files,media
  *
  * In the container image:
- *   PAYLOAD_CONFIG_PATH=dist/mzinga.config.js node dist/scripts/migrateUploadsToCloudStorage.js --dry-run
+ *   MZINGA_CONFIG_PATH=dist/mzinga.config.js node dist/scripts/migrateUploadsToCloudStorage.js --dry-run
  *
  * The local upload folders must be readable at the same path the app used
  * (<TENANT>/uploads/<collection>), e.g. by mounting the old volume.

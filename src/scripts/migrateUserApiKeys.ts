@@ -12,7 +12,7 @@
  *                                                # and turns the users' keys off
  *
  * In the container image:
- *   PAYLOAD_CONFIG_PATH=dist/mzinga.config.js node dist/scripts/migrateUserApiKeys.js
+ *   MZINGA_CONFIG_PATH=dist/mzinga.config.js node dist/scripts/migrateUserApiKeys.js
  */
 import dotenv from "dotenv";
 import payload from "mzinga";
