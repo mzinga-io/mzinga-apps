@@ -72,6 +72,7 @@
     "@opentelemetry/semantic-conventions": "1.45.0",
     "@prometheus-io/client": "^0.16.1",
     "@sendgrid/mail": "^8.0.0",
+    "@typescript/native": "npm:typescript@7.1.2",
     "assert": "^2.0.0",
     "axios": "^1.20.0",
     "body-parser": "^2.3.0",
@@ -107,7 +108,7 @@
     "slate-react": "0.148.0",
     "stream-browserify": "^3.0.0",
     "tty-browserify": "^0.0.1",
-    "typescript": "5.9.3",
+    "typescript": "npm:@typescript/typescript6@6.0.2",
     "util": "^0.12.5"
   },
   "devDependencies": {
@@ -130,6 +131,9 @@
     "querystring-es3": "^0.2.1",
     "ts-jest": "29.4.12",
     "ts-node": "^10.0.0"
+  },
+  "overrides": {
+    "typescript": "$typescript"
   },
   "resolutions": {
     "@types/mime": "2.0.3",

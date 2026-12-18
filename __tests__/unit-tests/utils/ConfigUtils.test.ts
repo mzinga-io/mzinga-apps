@@ -77,6 +77,16 @@ describe("utils", () => {
       expect(result.read()).toBe("can-read");
       expect(result.update()).toBe("can-update");
     });
+    it("TransformToAccess should keep fallback methods as they are", () => {
+      const fallbackAccess = {
+        update({ req }) {
+          return req === "request";
+        },
+      };
+      const result = utils.TransformToAccess({}, fallbackAccess);
+      expect(result.update).toBe(fallbackAccess.update);
+      expect(result.update({ req: "request" })).toBe(true);
+    });
     it("TransformFromRolesToAccess should transform AccessByRoles input values", () => {
       const result = utils.TransformFromRolesToAccess({
         read: ["admin", "owner"],
