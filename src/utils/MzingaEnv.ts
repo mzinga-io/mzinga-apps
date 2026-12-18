@@ -38,3 +38,23 @@ export const ApplyMzingaEnvAliases = (
   }
   return result;
 };
+
+/**
+ * The set of deprecated names already reported, shared by core's env helpers
+ * (`mzinga/dist/utilities/env`) and the plugins through this global symbol.
+ */
+export const DEPRECATION_WARNINGS_KEY = Symbol.for("mzinga.deprecatedEnvWarnings");
+
+/**
+ * Marks the `PAYLOAD_*` names this module filled in as already reported, so
+ * core's startup check doesn't call them deprecated: the deployment set the
+ * `MZINGA_*` name. A `PAYLOAD_*` name the deployment set itself still warns.
+ */
+export const MarkAliasesReported = (
+  names: string[],
+  store: Record<symbol, Set<string> | undefined> = globalThis as any,
+): void => {
+  const reported =
+    store[DEPRECATION_WARNINGS_KEY] ?? (store[DEPRECATION_WARNINGS_KEY] = new Set());
+  names.forEach((name) => reported.add(name));
+};

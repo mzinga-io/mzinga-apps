@@ -1,4 +1,8 @@
-import { ApplyMzingaEnvAliases } from "../../../src/utils/MzingaEnv";
+import { reportDeprecatedEnv, resetEnvDeprecationWarnings } from "mzinga/dist/utilities/env";
+import {
+  ApplyMzingaEnvAliases,
+  MarkAliasesReported,
+} from "../../../src/utils/MzingaEnv";
 
 describe("ApplyMzingaEnvAliases", () => {
   it("copies MZINGA_* variables to their PAYLOAD_* names", () => {
@@ -35,5 +39,22 @@ describe("ApplyMzingaEnvAliases", () => {
     };
     expect(ApplyMzingaEnvAliases(env)).toEqual({ aliased: [], conflicts: [] });
     expect(env.PAYLOAD_LOG_LEVEL).toBe("info");
+  });
+});
+
+describe("MarkAliasesReported", () => {
+  afterEach(() => resetEnvDeprecationWarnings());
+
+  it("keeps core from reporting the copies as deprecated names", () => {
+    const env: Record<string, string> = {
+      MZINGA_SECRET: "s",
+      MZINGA_PUBLIC_SERVER_URL: "http://localhost:3000",
+      PAYLOAD_CONFIG_PATH: "dist/mzinga.config.js",
+    };
+    const { aliased } = ApplyMzingaEnvAliases(env);
+    MarkAliasesReported(aliased);
+    const logger = { warn: jest.fn() };
+    const reported = reportDeprecatedEnv(logger, env);
+    expect(reported.map((r) => r.name)).toEqual(["PAYLOAD_CONFIG_PATH"]);
   });
 });
