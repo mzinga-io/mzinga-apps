@@ -2,6 +2,13 @@ name: APP Backend and API Mzinga
 
 on:
   pull_request:
+  # Prereleases of apps 1.0 (betas, release candidates): run on release/2.0
+  # with the version to publish, e.g. 1.0.0-beta.1.
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Prerelease version, 1.0.0-beta.N or 1.0.0-rc.N (release/2.0 only)"
+        required: true
   push:
     branches:
       - main
@@ -36,6 +43,11 @@ jobs:
       api_image: mzinga/payload/gh/api${{ steps.setImageSuffix.outputs.image_suffix }}
       bo_image: mzinga/payload/gh/backoffice${{ steps.setImageSuffix.outputs.image_suffix }}
     steps:
+      - name: Prereleases only from release/2.0
+        if: ${{ github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/release/2.0' }}
+        run: |
+          echo "::error::Run the prerelease workflow on release/2.0, not ${{ github.ref }}"
+          exit 1
       - name: set image suffix
         id: setImageSuffix
         run: |
@@ -52,8 +64,16 @@ jobs:
       - name: Version for release/2.0
         id: version20
         if: ${{ env.RELEASE_2_0 == 'true' }}
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
         run: |
-          if [[ "${{ github.event_name }}" == "pull_request" ]]; then
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+            if [[ ! "$INPUT_VERSION" =~ ^1\.0\.0-(beta|rc)\.[0-9]+$ ]]; then
+              echo "::error::Version must be 1.0.0-beta.N or 1.0.0-rc.N, got '$INPUT_VERSION'"
+              exit 1
+            fi
+            echo "version=$INPUT_VERSION" >> $GITHUB_OUTPUT
+          elif [[ "${{ github.event_name }}" == "pull_request" ]]; then
             echo "version=1.0.0-pr.${{ github.event.pull_request.number }}.${{ github.run_number }}" >> $GITHUB_OUTPUT
           else
             echo "version=1.0.0-alpha.${{ github.run_number }}" >> $GITHUB_OUTPUT
