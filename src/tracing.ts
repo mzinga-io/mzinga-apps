@@ -9,13 +9,12 @@ import {
   processDetector,
   resourceFromAttributes,
 } from "@opentelemetry/resources";
-import { BatchSpanProcessor } from "@opentelemetry/sdk-trace-base";
-import { NodeTracerProvider } from "@opentelemetry/sdk-trace-node";
+import { BatchSpanProcessor, TracerProvider } from "@opentelemetry/sdk-trace";
 import {
   ATTR_SERVICE_NAME,
   ATTR_SERVICE_VERSION,
 } from "@opentelemetry/semantic-conventions";
-import { traceProviderConfig } from "./utils/TraceProviderConfig";
+import { registerTracerProvider } from "./utils/TraceProviderConfig";
 const ATTR_SERVICE_NAMESPACE = "service.namespace";
 
 import { diag, DiagConsoleLogger, DiagLogLevel } from "@opentelemetry/api";
@@ -74,11 +73,13 @@ function main() {
       tenant: TENANT,
     }),
   );
-  const spanProcessors = [new BatchSpanProcessor(exporter)];
+  const spanProcessors = [new BatchSpanProcessor({ exporter })];
   if (process.env.OTEL_CONSOLE_EXPORTER) {
-    spanProcessors.push(new BatchSpanProcessor(new LokiExporter()));
+    spanProcessors.push(
+      new BatchSpanProcessor({ exporter: new LokiExporter() }),
+    );
   }
-  const tracerProvider = new NodeTracerProvider({
+  const tracerProvider = new TracerProvider({
     resource,
     spanProcessors: spanProcessors,
   });
@@ -127,7 +128,7 @@ function main() {
   });
 
   diag.info(`Tracing initialized for ${serviceName} to ${OTEL_EXPORTER_URL}`);
-  tracerProvider.register(traceProviderConfig);
+  registerTracerProvider(tracerProvider);
   // gracefully shut down the SDK on process exit
   process.on("SIGTERM", () => {
     //sdk

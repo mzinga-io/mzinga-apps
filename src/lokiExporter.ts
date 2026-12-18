@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import type { SpanExporter, ReadableSpan } from "@opentelemetry/sdk-trace-base";
+import type { SpanExporter, ReadableSpan } from "@opentelemetry/sdk-trace";
 import type { ExportResult } from "@opentelemetry/core";
 import { ExportResultCode, hrTimeToMicroseconds } from "@opentelemetry/core";
 
