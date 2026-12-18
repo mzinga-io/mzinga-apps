@@ -333,6 +333,21 @@ describe("collections", () => {
       ).rejects.toThrow('"access-rules" is used by a built-in or plugin collection');
     });
 
+    it.each([
+      ["no definition", {}],
+      ["a definition without json", { jsonDefinition: { slug: "bad", fields: [] } }],
+      ["json that isn't an object", { jsonDefinition: { json: "fields" } }],
+      ["json as an array", { jsonDefinition: { json: [] } }],
+    ])("answers 400, not 500, for %s", async (_label, extra) => {
+      const [beforeValidate] = CustomEntities.hooks.beforeValidate as any[];
+      const result = beforeValidate({
+        data: { name: "Bad", ...extra },
+        req: { payload: { collections: {}, config: { collections: [] } } },
+      });
+      await expect(result).rejects.toMatchObject({ status: 400 });
+      await expect(result).rejects.toThrow('"jsonDefinition": { "json"');
+    });
+
     it("skips a custom entity whose slug is taken instead of stopping startup", () => {
       const utils = new ConfigUtils([], { Env: {} });
       const config: any = { collections: [{ slug: "access-rules", fields: [] }] };

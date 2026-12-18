@@ -38,6 +38,13 @@ const CustomEntities: CollectionConfig = {
     beforeValidate: [
       async ({ data, req }) => {
         const { payload } = req;
+        const json = data?.jsonDefinition?.json;
+        if (!json || typeof json !== "object" || Array.isArray(json)) {
+          throw new APIError(
+            'The definition is missing: send it as "jsonDefinition": { "json": { "fields": [...] } }.',
+            400,
+          );
+        }
         const utils = new ConfigUtils(payload.config.collections);
         data.jsonDefinition.json.slug =
           data.slug || SlugUtils.Slugify(data.name);
@@ -79,7 +86,7 @@ const CustomEntities: CollectionConfig = {
           },
         );
         if (warning) {
-          throw warning.message;
+          throw new APIError(warning.message, 400);
         }
         return data;
       },
