@@ -47,6 +47,11 @@ import { PROTECTED_COLLECTIONS } from "./AccessRules";
 import { AccessUtils } from "./AccessUtils";
 import { EnvUtils } from "./EnvUtils";
 import { MZingaLogger } from "./MZingaLogger";
+import {
+  API_CLIENT_OIDC_STRATEGY,
+  API_CLIENTS_SLUG,
+  ApiClientKeys,
+} from "./ApiClientKeys";
 import { RolesRegistry } from "./RolesRegistry";
 import { RolesUtils } from "./RolesUtils";
 import { SlugUtils } from "./SlugUtils";
@@ -829,6 +834,24 @@ export class ConfigUtils {
           to: "lastName",
         },
       ],
+      // Bearer tokens of OIDC service accounts act as the API client linked
+      // to their issuer and subject (AK5), with the client's roles.
+      serviceAccounts: {
+        resolve: async ({ claims, payload }) => {
+          const client = await ApiClientKeys.ResolveServiceAccount(
+            payload,
+            claims.iss,
+            claims.sub,
+          );
+          return client
+            ? {
+                ...client,
+                collection: API_CLIENTS_SLUG,
+                _strategy: API_CLIENT_OIDC_STRATEGY,
+              }
+            : null;
+        },
+      },
     });
     const plugins = [] as any[];
     //TODO: migrate payload-swagger to 'mzinga'

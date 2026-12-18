@@ -5,6 +5,8 @@ export const API_CLIENTS_SLUG = "api-clients";
 export const API_CLIENT_STRATEGY = "key";
 /** `${slug}-${strategy name}`, as core names custom strategies. */
 export const API_CLIENT_STRATEGY_ID = `${API_CLIENTS_SLUG}-${API_CLIENT_STRATEGY}`;
+/** Set on API clients authenticated by an OIDC service-account token (AK5). */
+export const API_CLIENT_OIDC_STRATEGY = `${API_CLIENTS_SLUG}-oidc`;
 export const API_CLIENT_HEADER_PREFIX = `${API_CLIENTS_SLUG} API-Key `;
 export const API_CLIENT_KEY_PREFIX = "mzk_";
 
@@ -141,6 +143,62 @@ export const ApiClientKeys = {
     }
     ApiClientKeys.TouchLastUsed(payload, doc, now);
     return doc;
+  },
+
+  /**
+   * Finds the enabled, unexpired client linked to an OIDC service account
+   * (AK5): the token's issuer (`iss`) and subject (`sub`) must both match.
+   */
+  async ResolveServiceAccount(
+    payload: any,
+    issuer: unknown,
+    subject: unknown,
+    now = new Date(),
+  ): Promise<ApiClientDoc | undefined> {
+    if (
+      typeof issuer !== "string" ||
+      typeof subject !== "string" ||
+      !issuer ||
+      !subject
+    ) {
+      return undefined;
+    }
+    const result = await payload.find({
+      collection: API_CLIENTS_SLUG,
+      depth: 0,
+      limit: 2,
+      overrideAccess: true,
+      where: {
+        and: [
+          { oidcIssuer: { equals: ApiClientKeys.NormalizeIssuer(issuer) } },
+          { oidcSubject: { equals: subject } },
+        ],
+      },
+    });
+    const docs: ApiClientDoc[] = result?.docs || [];
+    if (docs.length !== 1) {
+      if (docs.length > 1) {
+        MZingaLogger.Instance?.warn(
+          `[API-CLIENTS] Service account ${subject} is linked to more than one API client: refused`,
+        );
+      }
+      return undefined;
+    }
+    const doc = docs[0];
+    const refusal = ApiClientKeys.Refusal(doc, now);
+    if (refusal) {
+      MZingaLogger.Instance?.warn(
+        `[API-CLIENTS] Refused service account token of API client ${doc.id}: ${refusal}`,
+      );
+      return undefined;
+    }
+    ApiClientKeys.TouchLastUsed(payload, doc, now);
+    return doc;
+  },
+
+  /** Issuer URLs are compared without a trailing slash. */
+  NormalizeIssuer(issuer: string): string {
+    return issuer.trim().replace(/\/+$/, "");
   },
 
   /**
