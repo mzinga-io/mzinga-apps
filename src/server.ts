@@ -109,7 +109,10 @@ const start = async () => {
     try {
       await messageBusService.connect(process.env.RABBITMQ_URL);
     } catch (error) {
-      MZingaLogger.Instance?.error("Failed to connect to RabbitMQ:", error);
+      MZingaLogger.Instance?.error(
+        { err: error },
+        "Failed to connect to RabbitMQ",
+      );
     }
   }
 

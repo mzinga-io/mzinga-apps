@@ -33,7 +33,7 @@ const AdministerInstance: React.FC = () => {
   useEffect(() => {
     const getUserInfo = async () => {
       const userData = await fetch(`${serverURL}${api}/users/me`).then((res) =>
-        res.json()
+        res.json(),
       );
       setUserInfo(userData.user);
     };
@@ -46,11 +46,11 @@ const AdministerInstance: React.FC = () => {
       {
         autoClose: false,
         hideProgressBar: true,
-      }
+      },
     );
     const response = await fetch(
       `${serverURL}${api}/management/v1/instances/restart`,
-      { method: "POST", credentials: "include" }
+      { method: "POST", credentials: "include" },
     ).catch(() => null);
     const body = response ? await response.json().catch(() => ({})) : {};
     if (response?.status === 202 && body.operationId) {
@@ -58,14 +58,14 @@ const AdministerInstance: React.FC = () => {
       toast.dismiss();
       toast.success(
         "Rolling restart started: the instances are replaced one at a time. With two or more replicas the backoffice stays available.",
-        { autoClose: 10000 }
+        { autoClose: 10000 },
       );
       setIsRestarting(false);
     } else if (response?.status === 501) {
       // Outside Kubernetes, or without the chart's restart permission.
       toast.dismiss();
       toast.warning(
-        "This installation can't restart itself: restart the Mzinga Deployments by hand."
+        "This installation can't restart itself: restart the Mzinga Deployments by hand.",
       );
       setIsRestarting(false);
     } else if (response && !response.ok) {
@@ -82,6 +82,7 @@ const AdministerInstance: React.FC = () => {
           Restart instance
         </Button>
         <ToastContainer
+          aria-label="Notifications Alt+T"
           position="bottom-center"
           autoClose={10000}
           hideProgressBar={false}

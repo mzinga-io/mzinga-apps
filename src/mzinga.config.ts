@@ -174,6 +174,10 @@ const config = {
             "@mzinga/plugin-cloud-storage/azure": false,
             "@mzinga/plugin-cloud-storage/gcs": false,
             "@azure/identity": false,
+            // Server only (DBUtils, CustomEntitiesStore). mongoose 9 and the
+            // MongoDB 7 driver need Node built-ins webpack can't bundle.
+            mongoose: false,
+            mongodb: false,
             // Reads custom entities from MongoDB: server only. The browser
             // asks GET /api/admin/custom-collections.
             [path.resolve(__dirname, "customizations/ServerCustomCollections")]:
@@ -247,7 +251,8 @@ const buildConfigAsync = async () => {
     } else {
       // Admin UI: logged-in users only. Before login the config has no custom
       // entities; ConfigRefresh reloads the page once the user has logged in.
-      const base = Env.PAYLOAD_PUBLIC_CONFIG_SERVER_URL || config.serverURL || "";
+      const base =
+        Env.PAYLOAD_PUBLIC_CONFIG_SERVER_URL || config.serverURL || "";
       const url = `${base}${config.routes?.api || "/api"}${CUSTOM_COLLECTIONS_PATH}`;
       const response = await fetch(url, { credentials: "include" });
       if (response.status === 401) {

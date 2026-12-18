@@ -249,8 +249,9 @@ export class WebHookRegistry {
 
   GetAll(): WebHookSubscription[] {
     const keys = new Set(
-      Array.from(this.envSubscriptions.keys())
-        .concat(Array.from(this.apiSubscriptions.keys())),
+      Array.from(this.envSubscriptions.keys()).concat(
+        Array.from(this.apiSubscriptions.keys()),
+      ),
     );
     return Array.from(keys).flatMap((key) => this.Get(key));
   }
@@ -580,8 +581,8 @@ export class WebHooks {
         await messageBusService.publishEnvelope(envelope);
       } catch (error) {
         MZingaLogger.Instance?.error(
-          `Failed to publish v2 event ${envelope.id} to RabbitMQ:`,
-          error,
+          { err: error },
+          `Failed to publish v2 event ${envelope.id} to RabbitMQ`,
         );
       }
       return;
@@ -638,8 +639,8 @@ export class WebHooks {
         await messageBusService.publishEvent({ type: key, data: eventData });
       } catch (error) {
         MZingaLogger.Instance?.error(
-          `Failed to publish event to RabbitMQ:`,
-          error,
+          { err: error },
+          `Failed to publish event to RabbitMQ`,
         );
       }
       return;
