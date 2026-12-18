@@ -247,7 +247,8 @@ const buildConfigAsync = async () => {
     } else {
       // Admin UI: logged-in users only. Before login the config has no custom
       // entities; ConfigRefresh reloads the page once the user has logged in.
-      const base = Env.PAYLOAD_PUBLIC_CONFIG_SERVER_URL || config.serverURL || "";
+      const base =
+        Env.PAYLOAD_PUBLIC_CONFIG_SERVER_URL || config.serverURL || "";
       const url = `${base}${config.routes?.api || "/api"}${CUSTOM_COLLECTIONS_PATH}`;
       const response = await fetch(url, { credentials: "include" });
       if (response.status === 401) {

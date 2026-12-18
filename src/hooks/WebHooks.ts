@@ -249,8 +249,9 @@ export class WebHookRegistry {
 
   GetAll(): WebHookSubscription[] {
     const keys = new Set(
-      Array.from(this.envSubscriptions.keys())
-        .concat(Array.from(this.apiSubscriptions.keys())),
+      Array.from(this.envSubscriptions.keys()).concat(
+        Array.from(this.apiSubscriptions.keys()),
+      ),
     );
     return Array.from(keys).flatMap((key) => this.Get(key));
   }
