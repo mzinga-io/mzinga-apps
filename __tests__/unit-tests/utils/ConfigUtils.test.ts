@@ -40,8 +40,8 @@ describe("utils", () => {
               name: "another-field",
             },
           ],
-          []
-        )
+          [],
+        ),
       ).toHaveLength(2);
     });
     it("ToggleHiddenFields should return filtered list of fields", () => {
@@ -57,8 +57,8 @@ describe("utils", () => {
               fields: [],
             } as RowField,
           ],
-          ["my-field"]
-        )
+          ["my-field"],
+        ),
       ).toHaveLength(1);
     });
     it("TransformToAccess should transform safeAccess input values", () => {
@@ -72,7 +72,7 @@ describe("utils", () => {
           update: function () {
             return "can-update";
           },
-        }
+        },
       );
       expect(result.read()).toBe("can-read");
       expect(result.update()).toBe("can-update");
@@ -92,7 +92,7 @@ describe("utils", () => {
         read: ["admin", "owner"],
       });
       expect(result.read.replace(/\r|\n/g, "").replace(/\s\s+/g, "")).toBe(
-        `(args) => {return args.req?.user?.roles?.includes("admin") || args.req?.user?.roles?.includes("owner")}`
+        `(args) => {return args.req?.user?.roles?.includes("admin") || args.req?.user?.roles?.includes("owner")}`,
       );
     });
     it("GetEnabledCollections should return all collections", () => {
@@ -121,7 +121,7 @@ describe("utils", () => {
             name: "sample",
             type: "text",
           },
-        ])
+        ]),
       ).toHaveLength(1);
     });
     it("FilterRelationships(fields[type='relationship']) should return all fields", () => {
@@ -132,7 +132,7 @@ describe("utils", () => {
             type: "relationship",
             relationTo: Slugs.Media,
           },
-        ])
+        ]),
       ).toHaveLength(1);
     });
     it("TransformToField should transform 'readValueFromField' to 'beforeChangeHook' and return undefined", async () => {
@@ -150,7 +150,7 @@ describe("utils", () => {
               id: 1,
             },
           },
-        } as any)
+        } as any),
       ).toBeUndefined();
     });
     it("TransformToField should transform 'readValueFromField' to 'beforeChangeHook' and return value", async () => {
@@ -168,7 +168,7 @@ describe("utils", () => {
               id: 1,
             },
           },
-        } as any)
+        } as any),
       ).toBe(1);
     });
     describe("FilterValidCollections", () => {
@@ -176,52 +176,52 @@ describe("utils", () => {
         {},
         {
           collections,
-        }
+        },
       ) as Config;
       beforeAll(async () => {
         await utils.FilterValidCollections(
           config,
           [].concat(
             dataMock.ConfigUtils.incomingCollections,
-            dataMock.ConfigUtils.sortableCollections
-          ) as CollectionConfigWithExtends[]
+            dataMock.ConfigUtils.sortableCollections,
+          ) as CollectionConfigWithExtends[],
         );
       });
       it("should return extended collection", () => {
         const userCollection = config.collections.find(
-          (c) => c.slug === "users"
+          (c) => c.slug === "users",
         );
         expect(userCollection).toBeDefined();
         const twitterField = userCollection.fields.find(
-          (f) => (f as FieldBase).name === "twitter"
+          (f) => (f as FieldBase).name === "twitter",
         );
         expect(twitterField).toBeUndefined();
         const jobTitleField = userCollection.fields.find(
-          (f) => (f as FieldBase).name === "jobTitle"
+          (f) => (f as FieldBase).name === "jobTitle",
         );
         expect(jobTitleField).toBeDefined();
       });
       it("should return new collection", () => {
         const speechesCollection = config.collections.find(
-          (c) => c.slug === "speeches"
+          (c) => c.slug === "speeches",
         );
         expect(speechesCollection).toBeDefined();
         expect(speechesCollection.access.update(null)).toBe("can-update");
         const ownerField = speechesCollection.fields.find(
-          (f) => (f as FieldBase).name === "owner"
+          (f) => (f as FieldBase).name === "owner",
         ) as FieldBase;
         expect(ownerField).toBeDefined();
         expect(ownerField.hooks.beforeChange).toHaveLength(1);
         expect(ownerField.hooks.beforeChange[0]({} as any)).toBe(
-          "before-change"
+          "before-change",
         );
         const statusField = speechesCollection.fields.find(
-          (f) => (f as FieldBase).name === "status"
+          (f) => (f as FieldBase).name === "status",
         ) as FieldBase;
         expect(statusField).toBeDefined();
         expect(statusField.access.create({} as any)).toBe("can-create");
         expect(
-          statusField.admin.condition({} as any, {} as any, {} as any)
+          statusField.admin.condition({} as any, {} as any, {} as any),
         ).toBe("safe-admin-condition");
       });
     });
@@ -230,22 +230,22 @@ describe("utils", () => {
         {},
         {
           collections,
-        }
+        },
       ) as Config;
       beforeAll(() => {
         utils.SortCollectionsByRelations(
           config,
           [].concat(
-            dataMock.ConfigUtils.sortableCollections
-          ) as CollectionConfigWithExtends[]
+            dataMock.ConfigUtils.sortableCollections,
+          ) as CollectionConfigWithExtends[],
         );
       });
       it("should sort collections based on 'relationship' fields", () => {
         expect(
-          config.collections.find((c) => c.slug === "testleagues")
+          config.collections.find((c) => c.slug === "testleagues"),
         ).toBeDefined();
         expect(
-          config.collections.find((c) => c.slug === "testteams")
+          config.collections.find((c) => c.slug === "testteams"),
         ).toBeDefined();
       });
     });
@@ -266,7 +266,7 @@ describe("utils", () => {
           },
         } as CollectionConfigWithExtends;
         expect(utils.GetAccessForPlugins(collection).read(42)).toBe(
-          sampleAccess(42)
+          sampleAccess(42),
         );
       });
     });
@@ -299,7 +299,7 @@ describe("utils", () => {
     it("FilterRelationships(fields[slug='disabled-collection',type='relationship']) should return filtered fields", () => {
       expect(customUtils.GetDisabledCollections()).toHaveLength(1);
       expect(
-        customUtils.FilterRelationships(collectionWithRelationship.fields)
+        customUtils.FilterRelationships(collectionWithRelationship.fields),
       ).toHaveLength(0);
     });
     it("FilterRelationships(fields[slug='disabled-collection',type='relationship',relationTo=[]) should return filtered fields", () => {
@@ -311,16 +311,16 @@ describe("utils", () => {
             type: "relationship",
             relationTo: ["disabled-collection"],
           },
-        ])
+        ]),
       ).toHaveLength(0);
     });
     it("GetFilteredCollections should return filtered collections and filtered fields", () => {
       const filteredCollections = customUtils.GetFilteredCollections();
       expect(filteredCollections).toHaveLength(
-        customCollections.length - customUtils.GetDisabledCollections().length
+        customCollections.length - customUtils.GetDisabledCollections().length,
       );
       const filteredCollectionWithRelationships = filteredCollections.find(
-        (f) => f.slug === "collection-with-relationships"
+        (f) => f.slug === "collection-with-relationships",
       );
       expect(filteredCollectionWithRelationships).not.toBeNull();
       expect(filteredCollectionWithRelationships?.fields).toHaveLength(0);
@@ -348,7 +348,9 @@ describe("utils", () => {
       configUtils.AddWebHooksCollectionOptions(config);
       configUtils.AddWebHooksCollectionOptions(config);
       const options = (
-        webHooksCollection.fields[0] as { options: { label: string; value: string }[] }
+        webHooksCollection.fields[0] as {
+          options: { label: string; value: string }[];
+        }
       ).options;
       expect(options.map((o) => o.value)).toEqual([
         Slugs.Stories,
