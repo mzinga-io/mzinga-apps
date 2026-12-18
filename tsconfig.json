@@ -1,6 +1,7 @@
 {
   "compilerOptions": {
-    "target": "es5",
+    "target": "es2021",
+    "module": "commonjs",
     "lib": ["dom", "dom.iterable", "esnext"],
     "allowJs": true,
     "strict": false,
@@ -10,7 +11,8 @@
     "outDir": "./dist",
     "rootDir": "./src",
     "jsx": "react",
-    "resolveJsonModule": true
+    "resolveJsonModule": true,
+    "noUncheckedSideEffectImports": false
   },
   "include": ["src", "jsoneditor-react.d.ts"],
   "exclude": ["node_modules", "dist", "build", "coverage", "__tests__"],

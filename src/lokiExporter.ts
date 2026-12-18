@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import type { SpanExporter, ReadableSpan } from "@opentelemetry/sdk-trace-base";
+import type { SpanExporter, ReadableSpan } from "@opentelemetry/sdk-trace";
 import type { ExportResult } from "@opentelemetry/core";
 import { ExportResultCode, hrTimeToMicroseconds } from "@opentelemetry/core";
 
@@ -32,7 +32,7 @@ export class LokiExporter implements SpanExporter {
    */
   export(
     spans: ReadableSpan[],
-    resultCallback: (result: ExportResult) => void
+    resultCallback: (result: ExportResult) => void,
   ): void {
     return this._sendSpans(spans, resultCallback);
   }
@@ -77,7 +77,7 @@ export class LokiExporter implements SpanExporter {
    */
   private _sendSpans(
     spans: ReadableSpan[],
-    done?: (result: ExportResult) => void
+    done?: (result: ExportResult) => void,
   ): void {
     for (const span of spans) {
       console.log(JSON.stringify(this._exportInfo(span)));

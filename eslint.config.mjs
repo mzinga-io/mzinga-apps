@@ -1,4 +1,4 @@
-// Flat config for ESLint 9; same scope (.ts files) and rules as the former .eslintrc.json.
+// Flat config (ESLint 9 and later); same scope (.ts files) and rules as the former .eslintrc.json.
 import js from "@eslint/js";
 import tsPlugin from "@typescript-eslint/eslint-plugin";
 import globals from "globals";

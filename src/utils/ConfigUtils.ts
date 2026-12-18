@@ -270,9 +270,14 @@ export class ConfigUtils {
       ...sourceAccess,
       ...fallbackAccess,
     })) {
-      const access =
-        sourceAccess[key] || (fallbackAccess[key] || noOp).toString();
-      result[key] = evaluateSafeFn(access);
+      const fallback = fallbackAccess[key];
+      // A fallback function (from a collection's own config) is kept as it
+      // is: compiled for ES2015 or later, its source can be a method
+      // (`read({ req }) {...}`), which doesn't evaluate as an expression.
+      result[key] =
+        !sourceAccess[key] && typeof fallback === "function"
+          ? fallback
+          : evaluateSafeFn(sourceAccess[key] || (fallback || noOp).toString());
     }
     return result;
   }
