@@ -74,7 +74,7 @@
     "@sendgrid/mail": "^8.0.0",
     "@typescript/native": "npm:typescript@7.1.2",
     "assert": "^2.0.0",
-    "axios": "^1.20.0",
+    "axios": "^1.22.0",
     "body-parser": "^2.3.0",
     "buffer": "^6.0.3",
     "cookie-parser": "^1.4.6",
@@ -117,7 +117,7 @@
     "@types/express": "^5.0.0",
     "@types/jest": "^30.0.0",
     "@types/mocha": "^10.0.1",
-    "@types/node": "^26.6.11",
+    "@types/node": "^26.6.12",
     "@types/webpack": "^5.28.5",
     "@typescript-eslint/eslint-plugin": "^8.76.0",
     "@typescript-eslint/parser": "^8.76.0",
@@ -129,7 +129,7 @@
     "jest-junit": "^17.0.0",
     "nodemon": "^3.1.14",
     "querystring-es3": "^0.2.1",
-    "ts-jest": "29.4.12",
+    "ts-jest": "29.4.15",
     "ts-node": "^10.0.0"
   },
   "overrides": {
