@@ -1,4 +1,4 @@
-@import "~payload/scss";
+@use 'mzinga/scss' as *;
 
 .rich-text-large-body {
   font-size: base(0.8);
