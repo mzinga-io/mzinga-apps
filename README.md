@@ -103,6 +103,19 @@ To run MZinga locally, you need to configure several environment variables. Thes
 
 ---
 
+## Container images
+
+Every release is published as two public images, free to pull without credentials:
+
+| Image | Contents |
+|---|---|
+| `ghcr.io/mzinga-io/mzinga-api` | The API (REST, GraphQL, management API, event delivery) |
+| `ghcr.io/mzinga-io/mzinga-backoffice` | The admin panel |
+
+Tags are the release versions (for example `1.0.0`); `latest` points to the newest stable release. Pre-releases of 1.0 (`1.0.0-alpha.N`) are published from the `release/2.0` branch and never tagged `latest`.
+
+These are the official images from apps 1.0 (Mzinga 2.0) onward. Earlier versions were published only to `newesissrl.azurecr.io/mzinga/payload/gh/api` and `newesissrl.azurecr.io/mzinga/payload/gh/backoffice`. Every build is still pushed there too, for compatibility, until that registry is retired. To run Mzinga on Kubernetes, use the Helm chart in [mzinga-io/helm-charts](https://github.com/mzinga-io/helm-charts).
+
 ## Running with Docker Compose
 
 You can run the stack using Docker Compose in two modes.

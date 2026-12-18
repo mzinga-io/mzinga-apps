@@ -20,6 +20,9 @@ env:
   TEST_NAMESPACE: mzinga-e2e-tests
   PAYLOAD_PUBLIC_SERVER_URL: https://admin-mzinga-e2e.mzinga.io
   ACR_NAME: newesissrl
+  # Official public images from apps 1.0 (Mzinga 2.0) onward (IMG1). Every
+  # build is also pushed to the ACR above, kept for compatibility.
+  GHCR_PREFIX: ghcr.io/mzinga-io
   # Mzinga 2.0 work (apps 1.0): pushes to release/2.0 and PRs into it.
   # They test inside the job instead of the shared e2e namespace (R-2.0d).
   RELEASE_2_0: ${{ github.ref == 'refs/heads/release/2.0' || github.base_ref == 'release/2.0' }}
@@ -77,6 +80,7 @@ jobs:
     permissions:
       contents: read
       security-events: write
+      packages: write
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -92,8 +96,30 @@ jobs:
 
       - name: Build & Push API Docker image
         run: |
-          docker build --network host -f api.Dockerfile -t $ACR_NAME.azurecr.io/${{ needs.set-version.outputs.api_image }}:${{ needs.set-version.outputs.version }} .
+          docker build --network host -f api.Dockerfile \
+            --label org.opencontainers.image.source=https://github.com/mzinga-io/mzinga-apps \
+            --label org.opencontainers.image.description="Mzinga API" \
+            --label org.opencontainers.image.licenses=MIT \
+            -t $ACR_NAME.azurecr.io/${{ needs.set-version.outputs.api_image }}:${{ needs.set-version.outputs.version }} .
           docker push $ACR_NAME.azurecr.io/${{ needs.set-version.outputs.api_image }}:${{ needs.set-version.outputs.version }}
+
+      # Branch builds of apps 1.0 and later: release/2.0 now, main after the
+      # 2.0 GA merge. 0.x (1.x line) builds and PR builds stay on ACR only.
+      - name: Push API image to the GitHub container registry
+        if: ${{ github.event_name != 'pull_request' && !startsWith(needs.set-version.outputs.version, '0.') }}
+        env:
+          VERSION: ${{ needs.set-version.outputs.version }}
+          SOURCE: ${{ env.ACR_NAME }}.azurecr.io/${{ needs.set-version.outputs.api_image }}:${{ needs.set-version.outputs.version }}
+          TARGET: ${{ env.GHCR_PREFIX }}/mzinga-api
+        run: |
+          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          docker tag "$SOURCE" "$TARGET:$VERSION"
+          docker push "$TARGET:$VERSION"
+          # `latest` only for stable versions (no pre-release suffix).
+          if [[ "$VERSION" != *-* ]]; then
+            docker tag "$SOURCE" "$TARGET:latest"
+            docker push "$TARGET:latest"
+          fi
 
       # Release images only: results go to code scanning (maintainers only),
       # the log shows no findings. Report-only: never fails the build.
@@ -124,6 +150,7 @@ jobs:
     permissions:
       contents: read
       security-events: write
+      packages: write
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -139,8 +166,30 @@ jobs:
 
       - name: Build & Push Backoffice Docker image
         run: |
-          docker build --network host -f backoffice.Dockerfile -t $ACR_NAME.azurecr.io/${{ needs.set-version.outputs.bo_image }}:${{ needs.set-version.outputs.version }} .
+          docker build --network host -f backoffice.Dockerfile \
+            --label org.opencontainers.image.source=https://github.com/mzinga-io/mzinga-apps \
+            --label org.opencontainers.image.description="Mzinga admin panel (backoffice)" \
+            --label org.opencontainers.image.licenses=MIT \
+            -t $ACR_NAME.azurecr.io/${{ needs.set-version.outputs.bo_image }}:${{ needs.set-version.outputs.version }} .
           docker push $ACR_NAME.azurecr.io/${{ needs.set-version.outputs.bo_image }}:${{ needs.set-version.outputs.version }}
+
+      # Branch builds of apps 1.0 and later: release/2.0 now, main after the
+      # 2.0 GA merge. 0.x (1.x line) builds and PR builds stay on ACR only.
+      - name: Push Backoffice image to the GitHub container registry
+        if: ${{ github.event_name != 'pull_request' && !startsWith(needs.set-version.outputs.version, '0.') }}
+        env:
+          VERSION: ${{ needs.set-version.outputs.version }}
+          SOURCE: ${{ env.ACR_NAME }}.azurecr.io/${{ needs.set-version.outputs.bo_image }}:${{ needs.set-version.outputs.version }}
+          TARGET: ${{ env.GHCR_PREFIX }}/mzinga-backoffice
+        run: |
+          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          docker tag "$SOURCE" "$TARGET:$VERSION"
+          docker push "$TARGET:$VERSION"
+          # `latest` only for stable versions (no pre-release suffix).
+          if [[ "$VERSION" != *-* ]]; then
+            docker tag "$SOURCE" "$TARGET:latest"
+            docker push "$TARGET:latest"
+          fi
 
       # Release images only: results go to code scanning (maintainers only),
       # the log shows no findings. Report-only: never fails the build.
