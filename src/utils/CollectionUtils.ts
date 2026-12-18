@@ -27,7 +27,7 @@ export class CollectionUtils {
   }
   GeneratePreviewURL(doc, { locale }) {
     placeholderRe.lastIndex = 0;
-    let m = null;
+    let m: RegExpExecArray | null;
     const enrichedDocument = {
       ...doc,
       collectionSlug: this.collectionSlug,
