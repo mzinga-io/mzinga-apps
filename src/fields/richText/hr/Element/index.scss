@@ -1,4 +1,4 @@
-@import "~payload/scss";
+@use 'mzinga/scss' as *;
 
 .rich-text-hr {
   margin: base(2) 0;
