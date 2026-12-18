@@ -107,6 +107,9 @@ jobs:
       # 2.0 GA merge. 0.x (1.x line) builds and PR builds stay on ACR only.
       - name: Push API image to the GitHub container registry
         if: ${{ github.event_name != 'pull_request' && !startsWith(needs.set-version.outputs.version, '0.') }}
+        # TODO: remove once the packages exist and pushes succeed: until then a
+        # refused push must not fail the build (the ACR image is the one deployed).
+        continue-on-error: true
         env:
           VERSION: ${{ needs.set-version.outputs.version }}
           SOURCE: ${{ env.ACR_NAME }}.azurecr.io/${{ needs.set-version.outputs.api_image }}:${{ needs.set-version.outputs.version }}
@@ -177,6 +180,9 @@ jobs:
       # 2.0 GA merge. 0.x (1.x line) builds and PR builds stay on ACR only.
       - name: Push Backoffice image to the GitHub container registry
         if: ${{ github.event_name != 'pull_request' && !startsWith(needs.set-version.outputs.version, '0.') }}
+        # TODO: remove once the packages exist and pushes succeed: until then a
+        # refused push must not fail the build (the ACR image is the one deployed).
+        continue-on-error: true
         env:
           VERSION: ${{ needs.set-version.outputs.version }}
           SOURCE: ${{ env.ACR_NAME }}.azurecr.io/${{ needs.set-version.outputs.bo_image }}:${{ needs.set-version.outputs.version }}
