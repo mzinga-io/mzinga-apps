@@ -11,6 +11,10 @@ export type Change = {
   collection: string;
   id: string;
   operation: "insert" | "update" | "replace" | "delete";
+  /** When the database applied the change (ms since epoch), if known. */
+  at?: number;
+  /** The document's new `updatedAt` (ms since epoch), when the change event carries it. */
+  version?: number;
 };
 
 export type SubscribeResult = {
@@ -36,8 +40,17 @@ export type HubDeps = {
    * changes don't add up their waits.
    */
   readDelayMs?: number;
+  /**
+   * Whether the database copy the clients' reads reach has the change yet. When it hasn't,
+   * the hub waits `readDelayMs` and asks again, at most `FRESHNESS_RETRIES` times, then
+   * reads anyway.
+   */
+  isCurrent?: (change: Change) => Promise<boolean>;
   log?: { warn: (msg: string) => void; debug?: (msg: string) => void };
 };
+
+/** Extra checks, each `readDelayMs` apart, when the replica doesn't have a change yet. */
+export const FRESHNESS_RETRIES = 2;
 
 const waitUntil = (due: number): Promise<void> => {
   const wait = due - Date.now();
@@ -183,6 +196,7 @@ export class RealtimeHub {
     const previous = this.queues.get(change.collection) || Promise.resolve();
     const next = previous
       .then(() => waitUntil(due))
+      .then(() => this.awaitCurrent(change))
       .then(() => this.dispatch(change))
       .catch((error) =>
         this.deps.log?.warn(
@@ -195,6 +209,26 @@ export class RealtimeHub {
         this.queues.delete(change.collection);
     });
     return next;
+  }
+
+  /** Waits while the copy the reads reach doesn't have the change yet (lagging secondary). */
+  private async awaitCurrent(change: Change): Promise<void> {
+    const { isCurrent, readDelayMs } = this.deps;
+    if (!isCurrent || !readDelayMs) return;
+    for (let attempt = 0; attempt <= FRESHNESS_RETRIES; attempt++) {
+      let current: boolean;
+      try {
+        current = await isCurrent(change);
+      } catch {
+        current = true;
+      }
+      if (current) return;
+      if (attempt < FRESHNESS_RETRIES)
+        await waitUntil(Date.now() + readDelayMs);
+    }
+    this.deps.log?.warn(
+      `[REALTIME] ${change.collection}/${change.id}: the replica still doesn't have the change after ${FRESHNESS_RETRIES} retries, reading anyway`,
+    );
   }
 
   private async join(

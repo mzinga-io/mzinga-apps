@@ -4,6 +4,7 @@ import type { Payload } from "mzinga";
 import { Server } from "socket.io";
 import { ChangeFeed } from "./ChangeFeed";
 import { ANONYMOUS, Credentials, type Audience } from "./Credentials";
+import { ModelFreshness } from "./Freshness";
 import { REALTIME_IDENTITY_PATH } from "./IdentityEndpoint";
 import type { RealtimeOptions } from "./RealtimeOptions";
 import { RealtimeHub, type Reader } from "./RealtimeHub";
@@ -140,6 +141,7 @@ export const StartRealtime = (args: {
     warmupLimit: options.warmupLimit,
     visibleCacheSize: options.visibleCacheSize,
     readDelayMs: options.readDelayMs,
+    isCurrent: options.readDelayMs > 0 ? ModelFreshness(payload) : undefined,
     log,
   });
 

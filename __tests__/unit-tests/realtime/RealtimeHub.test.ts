@@ -241,6 +241,54 @@ describe("RealtimeHub", () => {
     expect(elapsed).toBeLessThan(400);
   });
 
+  it("waits while the replica doesn't have the change, at most twice, then reads", async () => {
+    let checks = 0;
+    const { hub, api, sent } = setup({
+      readDelayMs: 40,
+      isCurrent: async () => ++checks >= 2,
+    });
+    hub.AddSocket("a", ANONYMOUS);
+    await hub.Subscribe("a", "alerts");
+    api.docs.set("1", { collection: "alerts", id: "1" });
+    const start = Date.now();
+    await hub.OnChange({ collection: "alerts", id: "1", operation: "insert" });
+    expect(checks).toBe(2);
+    expect(Date.now() - start).toBeGreaterThanOrEqual(75); // the delay, then one more wait
+    expect(sent.map((s) => s.data.id)).toEqual(["1"]);
+
+    checks = -100; // never current: three checks, then it reads anyway
+    const warn = jest.fn();
+    const stale = setup({
+      readDelayMs: 10,
+      isCurrent: async () => (++checks, false),
+      log: { warn },
+    });
+    stale.hub.AddSocket("a", ANONYMOUS);
+    await stale.hub.Subscribe("a", "alerts");
+    stale.api.docs.set("2", { collection: "alerts", id: "2" });
+    await stale.hub.OnChange({
+      collection: "alerts",
+      id: "2",
+      operation: "insert",
+    });
+    expect(checks).toBe(-97);
+    expect(stale.sent.map((s) => s.data.id)).toEqual(["2"]);
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining("reading anyway"),
+    );
+  });
+
+  it("doesn't check the replica without a read delay", async () => {
+    const isCurrent = jest.fn(async () => false);
+    const { hub, api, sent } = setup({ readDelayMs: 0, isCurrent });
+    hub.AddSocket("a", ANONYMOUS);
+    await hub.Subscribe("a", "alerts");
+    api.docs.set("1", { collection: "alerts", id: "1" });
+    await hub.OnChange({ collection: "alerts", id: "1", operation: "insert" });
+    expect(isCurrent).not.toHaveBeenCalled();
+    expect(sent).toHaveLength(1);
+  });
+
   it("keeps the order of changes within a collection and survives a failing read", async () => {
     const order: string[] = [];
     let fail = true;
