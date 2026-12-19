@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Waits for the API at $SERVER_URL, creates the first admin user and an API
 # client with the admin role for the integration tests (user API keys are off
-# by default since Mzinga apps 1.0). Prints the client's key on stdout; tests
+# by default since Mzinga apps 2.0). Prints the client's key on stdout; tests
 # send `Authorization: api-clients API-Key <key>`.
 # Throwaway credentials for a database that lives only for this CI job.
 set -euo pipefail

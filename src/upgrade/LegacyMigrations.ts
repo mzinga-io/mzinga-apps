@@ -3,7 +3,7 @@ import { APPS_MIGRATIONS_COLLECTION } from "../customizations/CustomEntitiesCons
 import { MZingaLogger } from "../utils/MZingaLogger";
 
 /**
- * M2-1: Mzinga apps 1.0 runs the 1.x migrations itself at startup, so a
+ * M2-1: Mzinga apps 2.0 runs the 1.x migrations itself at startup, so a
  * tenant can upgrade from any 0.x release. Each migration is idempotent,
  * runs on one pod at a time (a claim in `apps-migrations`), is logged, and is
  * recorded as done so later starts skip it. A failed migration is retried at

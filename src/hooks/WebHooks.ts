@@ -81,7 +81,7 @@ export const ParseEnvelopeVersion = (value: unknown): EnvelopeVersion =>
   String(value ?? "").trim() === "2" ? 2 : 1;
 
 /**
- * HOOKSURL_* subscriptions: envelope v2 since Mzinga apps 1.0;
+ * HOOKSURL_* subscriptions: envelope v2 since Mzinga apps 2.0;
  * HOOKS_ENVELOPE_VERSION=1 keeps the 1.x payload.
  */
 export const ParseEnvEnvelopeVersion = (value: unknown): EnvelopeVersion =>

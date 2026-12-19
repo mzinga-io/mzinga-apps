@@ -78,7 +78,7 @@ export const PayloadUserKeySource = (mz: any): UserKeySource => ({
 
 /**
  * Straight from MongoDB, decrypting the key with the Mzinga secret: since
- * apps 1.0 the users collection has no API key fields unless they're turned
+ * apps 2.0 the users collection has no API key fields unless they're turned
  * back on, but the stored keys stay (M2-1).
  */
 export const RawUserKeySource = (mz: any): UserKeySource => {
@@ -203,7 +203,7 @@ const main = async () => {
     secret: process.env.PAYLOAD_SECRET || "",
   });
   const log = (m: string) => MZingaLogger.Instance?.info(`[API-KEYS] ${m}`);
-  // Without user API keys (the apps 1.0 default), read MongoDB directly.
+  // Without user API keys (the apps 2.0 default), read MongoDB directly.
   const source = (payload.collections as any)?.[USERS_SLUG]?.config?.auth
     ?.useAPIKey
     ? undefined

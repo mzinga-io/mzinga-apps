@@ -92,7 +92,7 @@ export const PayloadWebhooksSource = (mz: any): WebhooksSource => ({
 });
 
 /**
- * Straight from MongoDB: apps 1.0 has no admin-webhooks collection any more,
+ * Straight from MongoDB: apps 2.0 has no admin-webhooks collection any more,
  * but a tenant's documents stay until they're migrated (M2-1).
  */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any

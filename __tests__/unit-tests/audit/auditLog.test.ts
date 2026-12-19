@@ -373,7 +373,7 @@ describe("audit log collection", () => {
     RolesRegistry.SetCustomRoles([]);
   });
 
-  // Mzinga apps 1.0 has no admin-operations collection: its documents are
+  // Mzinga apps 2.0 has no admin-operations collection: its documents are
   // read straight from MongoDB (M2-1).
   const rawOperationsPayload = (
     docs: Array<Record<string, unknown>> | Error,

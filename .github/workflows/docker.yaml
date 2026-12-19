@@ -2,12 +2,12 @@ name: APP Backend and API Mzinga
 
 on:
   pull_request:
-  # Prereleases of apps 1.0 (betas, release candidates): run on release/2.0
-  # with the version to publish, e.g. 1.0.0-beta.1.
+  # Prereleases of apps 2.0 (betas, release candidates): run on release/2.0
+  # with the version to publish, e.g. 2.0.0-beta.3.
   workflow_dispatch:
     inputs:
       version:
-        description: "Prerelease version, 1.0.0-beta.N or 1.0.0-rc.N (release/2.0 only)"
+        description: "Prerelease version, 2.0.0-beta.N or 2.0.0-rc.N (release/2.0 only)"
         required: true
   push:
     branches:
@@ -27,10 +27,10 @@ env:
   TEST_NAMESPACE: mzinga-e2e-tests
   PAYLOAD_PUBLIC_SERVER_URL: https://admin-mzinga-e2e.mzinga.io
   ACR_NAME: newesissrl
-  # Official public images from apps 1.0 (Mzinga 2.0) onward (IMG1). Every
+  # Official public images from Mzinga 2.0 (apps 2.0) onward (IMG1). Every
   # build is also pushed to the ACR above, kept for compatibility.
   GHCR_PREFIX: ghcr.io/mzinga-io
-  # Mzinga 2.0 work (apps 1.0): pushes to release/2.0 and PRs into it.
+  # Mzinga 2.0 work (apps 2.0): pushes to release/2.0 and PRs into it.
   # They test inside the job instead of the shared e2e namespace (R-2.0d).
   RELEASE_2_0: ${{ github.ref == 'refs/heads/release/2.0' || github.base_ref == 'release/2.0' }}
 
@@ -68,15 +68,15 @@ jobs:
           INPUT_VERSION: ${{ inputs.version }}
         run: |
           if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
-            if [[ ! "$INPUT_VERSION" =~ ^1\.0\.0-(beta|rc)\.[0-9]+$ ]]; then
-              echo "::error::Version must be 1.0.0-beta.N or 1.0.0-rc.N, got '$INPUT_VERSION'"
+            if [[ ! "$INPUT_VERSION" =~ ^2\.0\.0-(beta|rc)\.[0-9]+$ ]]; then
+              echo "::error::Version must be 2.0.0-beta.N or 2.0.0-rc.N, got '$INPUT_VERSION'"
               exit 1
             fi
             echo "version=$INPUT_VERSION" >> $GITHUB_OUTPUT
           elif [[ "${{ github.event_name }}" == "pull_request" ]]; then
-            echo "version=1.0.0-pr.${{ github.event.pull_request.number }}.${{ github.run_number }}" >> $GITHUB_OUTPUT
+            echo "version=2.0.0-pr.${{ github.event.pull_request.number }}.${{ github.run_number }}" >> $GITHUB_OUTPUT
           else
-            echo "version=1.0.0-alpha.${{ github.run_number }}" >> $GITHUB_OUTPUT
+            echo "version=2.0.0-alpha.${{ github.run_number }}" >> $GITHUB_OUTPUT
           fi
 
       - name: Setup .NET
@@ -123,7 +123,7 @@ jobs:
             -t $ACR_NAME.azurecr.io/${{ needs.set-version.outputs.api_image }}:${{ needs.set-version.outputs.version }} .
           docker push $ACR_NAME.azurecr.io/${{ needs.set-version.outputs.api_image }}:${{ needs.set-version.outputs.version }}
 
-      # Branch builds of apps 1.0 and later: release/2.0 now, main after the
+      # Branch builds of apps 2.0 and later: release/2.0 now, main after the
       # 2.0 GA merge. 0.x (1.x line) builds and PR builds stay on ACR only.
       - name: Push API image to the GitHub container registry
         if: ${{ github.event_name != 'pull_request' && !startsWith(needs.set-version.outputs.version, '0.') }}
@@ -193,7 +193,7 @@ jobs:
             -t $ACR_NAME.azurecr.io/${{ needs.set-version.outputs.bo_image }}:${{ needs.set-version.outputs.version }} .
           docker push $ACR_NAME.azurecr.io/${{ needs.set-version.outputs.bo_image }}:${{ needs.set-version.outputs.version }}
 
-      # Branch builds of apps 1.0 and later: release/2.0 now, main after the
+      # Branch builds of apps 2.0 and later: release/2.0 now, main after the
       # 2.0 GA merge. 0.x (1.x line) builds and PR builds stay on ACR only.
       - name: Push Backoffice image to the GitHub container registry
         if: ${{ github.event_name != 'pull_request' && !startsWith(needs.set-version.outputs.version, '0.') }}

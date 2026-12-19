@@ -12,7 +12,7 @@ import { LegacyMigration, RunLegacyMigrations } from "./LegacyMigrations";
 // collections or configs, which pull in the admin UI styles).
 
 /**
- * The 1.x migrations apps 1.0 runs at startup (M2-1), in order. The built-in
+ * The 1.x migrations apps 2.0 runs at startup (M2-1), in order. The built-in
  * roles are seeded by RolesRegistry.Start, before these.
  */
 export const LEGACY_MIGRATIONS: LegacyMigration[] = [

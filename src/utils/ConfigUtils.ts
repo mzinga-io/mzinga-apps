@@ -326,7 +326,7 @@ export class ConfigUtils {
   }
   /**
    * Operations that a custom entity definition doesn't set are staff only
-   * (closed, the default since Mzinga apps 1.0). `CUSTOM_ENTITIES_DEFAULT_ACCESS=open`
+   * (closed, the default since Mzinga apps 2.0). `CUSTOM_ENTITIES_DEFAULT_ACCESS=open`
    * keeps the 1.x behaviour for one more major: core's default (any
    * logged-in user) when the definition has no `accessByRoles`, nobody when
    * it has.

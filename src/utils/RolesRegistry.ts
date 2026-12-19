@@ -248,7 +248,7 @@ class Registry {
     );
     if (stillSet.length) {
       MZingaLogger.Instance?.warn(
-        `[ROLES] ${stillSet.join(", ")} ${stillSet.length > 1 ? "are" : "is"} no longer read: roles and their capabilities are managed in Admin > Roles (copied from the environment once, at the upgrade to apps 1.0). Remove ${stillSet.length > 1 ? "them" : "it"}.`,
+        `[ROLES] ${stillSet.join(", ")} ${stillSet.length > 1 ? "are" : "is"} no longer read: roles and their capabilities are managed in Admin > Roles (copied from the environment once, at the upgrade to apps 2.0). Remove ${stillSet.length > 1 ? "them" : "it"}.`,
       );
     }
     this.Stop();
@@ -274,7 +274,7 @@ export const RolesRegistry = new Registry();
 
 /**
  * Copies the 1.x role lists from the environment into the `roles` collection
- * (M2-1, once, at the upgrade to apps 1.0): creates the custom roles they
+ * (M2-1, once, at the upgrade to apps 2.0): creates the custom roles they
  * name and turns on the capability each list granted. Built-in roles keep
  * their fixed capabilities; a list that left one out is reported, as that
  * can't be expressed any more. Returns a summary.
@@ -297,7 +297,7 @@ export const MigrateRolesFromEnvironment = async (
       if (RolesRegistry.IsBuiltIn(id)) {
         if (capability && !BUILT_IN_ROLES[id].capabilities[capability]) {
           warnings.push(
-            `${name} gave the built-in role ${id} ${capability}, which it doesn't have in apps 1.0: create a custom role with ${capability} and give it to those users`,
+            `${name} gave the built-in role ${id} ${capability}, which it doesn't have in apps 2.0: create a custom role with ${capability} and give it to those users`,
           );
         }
         continue;
@@ -314,7 +314,7 @@ export const MigrateRolesFromEnvironment = async (
       );
       if (left.length) {
         warnings.push(
-          `${name} left out ${left.join(", ")}, which keep ${capability} in apps 1.0`,
+          `${name} left out ${left.join(", ")}, which keep ${capability} in apps 2.0`,
         );
       }
     }
