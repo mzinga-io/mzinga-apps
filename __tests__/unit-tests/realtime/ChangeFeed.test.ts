@@ -47,6 +47,38 @@ describe("ChangeFeed", () => {
     ).toBeNull();
   });
 
+  it("takes the change time from wallTime, or the cluster time's seconds", () => {
+    const wallTime = new Date("2026-12-19T10:00:05.123Z");
+    expect(ChangeFeed.TimeOf({ wallTime })).toBe(wallTime.getTime());
+    expect(
+      ChangeFeed.TimeOf({ clusterTime: { getHighBits: () => 1797674405 } }),
+    ).toBe(1797674405000);
+    expect(ChangeFeed.TimeOf({})).toBeUndefined();
+  });
+
+  it("takes the new updatedAt from the update or the full document", () => {
+    const updatedAt = new Date("2026-12-19T10:00:01.500Z");
+    expect(
+      ChangeFeed.VersionOf({
+        operationType: "update",
+        updateDescription: { updatedFields: { updatedAt } },
+      }),
+    ).toBe(updatedAt.getTime());
+    expect(
+      ChangeFeed.VersionOf({
+        operationType: "insert",
+        fullDocument: { updatedAt },
+      }),
+    ).toBe(updatedAt.getTime());
+    expect(
+      ChangeFeed.VersionOf({
+        operationType: "update",
+        updateDescription: { updatedFields: {} },
+      }),
+    ).toBeUndefined();
+    expect(ChangeFeed.VersionOf({ operationType: "delete" })).toBeUndefined();
+  });
+
   it("passes on only wanted collections and reopens from the resume token after an error", () => {
     jest.useFakeTimers();
     const streams: { stream: FakeStream; options: any }[] = [];

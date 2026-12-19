@@ -113,6 +113,37 @@ export class ChangeFeed {
       collection: slug,
       id: String(rawId),
       operation: event.operationType,
+      at: ChangeFeed.TimeOf(event),
+      version: ChangeFeed.VersionOf(event),
     };
+  }
+
+  /**
+   * The document's new `updatedAt`: in the updated fields of an update, in the full document
+   * of an insert or a replace (always included for those).
+   */
+  static VersionOf(event: any): number | undefined {
+    const value =
+      event?.operationType === "update"
+        ? event?.updateDescription?.updatedFields?.updatedAt
+        : event?.fullDocument?.updatedAt;
+    if (value === undefined || value === null) return undefined;
+    const time = new Date(value).getTime();
+    return Number.isNaN(time) ? undefined : time;
+  }
+
+  /**
+   * When the database applied the change: `wallTime` (MongoDB 6.0 and later), else the
+   * cluster time's seconds.
+   */
+  static TimeOf(event: any): number | undefined {
+    const wall = event?.wallTime;
+    if (wall instanceof Date && !Number.isNaN(wall.getTime()))
+      return wall.getTime();
+    const seconds =
+      event?.clusterTime?.getHighBits?.() ?? event?.clusterTime?.high;
+    return typeof seconds === "number" && seconds > 0
+      ? seconds * 1000
+      : undefined;
   }
 }
