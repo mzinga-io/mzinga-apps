@@ -42,10 +42,14 @@ import {
 import { auditLogEndpoints } from "./management/auditLogEndpoints";
 import { rolesEndpoints } from "./management/rolesEndpoints";
 import { instancesEndpoints } from "./management/instancesEndpoints";
+import { ServeModes } from "./utils/ServeMode";
+import { realtimeIdentityEndpoints } from "./realtime/IdentityEndpoint";
 // Kept as require: this file is also bundled in the admin UI, where "path" is replaced.
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const path = require("path");
 const { Env, Meta } = new ConfigLoader().Load();
+// What this process serves (RT2): the api and realtime modes get no admin UI and no management API.
+const serveMode = ServeModes.Get();
 const corsConfigs = Env.CORS_CONFIGS || "";
 const csrfConfigs = Env.CSRF_CONFIGS || "";
 const utils = new ConfigUtils(collections, null, { UnauthorizedUploadField });
@@ -102,18 +106,29 @@ const config = {
   },
   serverURL: PAYLOAD_PUBLIC_SERVER_URL,
   endpoints: [
-    ...permissionsEndpoints,
-    ...customCollectionsEndpoints,
-    // Management API (Phase 5): /api/management/v1
-    ...eventSubscriptionsEndpoints,
-    ...deliveriesEndpoints,
-    ...auditLogEndpoints,
-    ...rolesEndpoints,
-    ...instancesEndpoints,
-    ...openApiEndpoints,
+    // Used only by the admin UI: /api/admin/*
+    ...(ServeModes.ServesAdmin(serveMode)
+      ? [...permissionsEndpoints, ...customCollectionsEndpoints]
+      : []),
+    // Who a socket's credential is; registered only in realtime mode, where no route is exposed
+    ...(ServeModes.ServesRealtime(serveMode) ? realtimeIdentityEndpoints : []),
+    // Management API (Phase 5): /api/management/v1, backoffice only (RT2)
+    ...(ServeModes.ServesManagementApi(serveMode)
+      ? [
+          ...eventSubscriptionsEndpoints,
+          ...deliveriesEndpoints,
+          ...auditLogEndpoints,
+          ...rolesEndpoints,
+          ...instancesEndpoints,
+          ...openApiEndpoints,
+        ]
+      : []),
   ],
   admin: {
-    disable: EnvUtils.GetAsBoolean(process.env.PAYLOAD_DISABLE_ADMIN) || false,
+    disable:
+      !ServeModes.ServesAdmin(serveMode) ||
+      EnvUtils.GetAsBoolean(process.env.PAYLOAD_DISABLE_ADMIN) ||
+      false,
     bundler: webpackBundler(),
     user: Slugs.Users,
     indexHTML: path.resolve(__dirname, "./index.html"),
@@ -193,7 +208,9 @@ const config = {
   cookiePrefix: utils.GetCookiePrefix(),
   collections: utils.GetFilteredCollections(),
   rateLimit: {
-    max: 10000,
+    // Real-time mode: the HTTP routes are only reached in process (never exposed), one
+    // read per change and audience, all from the same address: no limit there.
+    max: ServeModes.ServesRealtime(serveMode) ? 0 : 10000,
     window: 10000,
   },
   express: {
@@ -213,7 +230,8 @@ const config = {
   },
   graphQL: {
     schemaOutputFile: path.resolve(__dirname, "generated-schema.graphql"),
-    disable: Env.GRAPHQL_DISABLE || false,
+    disable:
+      Env.GRAPHQL_DISABLE || !ServeModes.ServesHttpApi(serveMode) || false,
     disablePlaygroundInProduction:
       EnvUtils.GetAsBoolean(Env.GRAPHQL_DISABLE_PLAYGROUND_IN_PRODUCTION) ||
       true,
