@@ -40,10 +40,10 @@ export class ConfigLoader {
     this.customComponents = {
       Graphics: {
         Icon: {
-          src: this.env.PAYLOAD_PUBLIC_CUSTOM_ICON_SRC || "/assets/logo.png",
+          src: this.env.PAYLOAD_PUBLIC_CUSTOM_ICON_SRC || "",
         },
         Logo: {
-          src: this.env.PAYLOAD_PUBLIC_CUSTOM_LOGO_SRC || "/assets/logo.png",
+          src: this.env.PAYLOAD_PUBLIC_CUSTOM_LOGO_SRC || "",
         },
       },
     };

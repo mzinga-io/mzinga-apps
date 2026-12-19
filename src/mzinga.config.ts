@@ -136,7 +136,7 @@ const config = {
     css: path.resolve(__dirname, "./admin/theme.scss"),
     meta: {
       titleSuffix: Meta?.TitleSuffix,
-      favicon: "/assets/favicon.ico",
+      favicon: "/assets/favicon.svg",
       ogImage: "/assets/logo.svg",
     },
     avatar: Avatar,
