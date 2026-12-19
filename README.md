@@ -457,6 +457,7 @@ socket.on("unauthorized", () => {}); // the credential stopped working: the sock
 - **Subscribing:** `subscribe` and `unsubscribe` take a collection or a list and answer with an acknowledgement. A collection is refused as `not available` (outside `REALTIME_COLLECTIONS`), `not found`, or `forbidden` (the client can't read it).
 - **Deletes:** `<collection>:delete` reaches only clients that could see the document, so it doesn't reveal IDs of documents they couldn't read.
 - **Changes:** from a MongoDB change stream (replica set required), resumed after a reconnection. A document that becomes visible only because time passes (for example a future publish date) isn't announced.
+- **Reads:** `api` and `realtime` processes can read from the secondaries: add `readPreference=secondaryPreferred&readConcernLevel=majority` to their `MONGODB_URI` (the Helm chart does). A `realtime` process reads each change `REALTIME_READ_DELAY_MS` after it arrives, so a secondary has normally applied it; one lagging more than that can return the previous version, or nothing for a new document. The `backoffice` process reads from the primary.
 - **Scale:** every `realtime` pod reads all changes; clients can connect to any of them. With more than one pod, use sticky sessions or the WebSocket transport only (`transports: ["websocket"]`).
 
 | Key                             | Default      | Effect |
@@ -467,6 +468,7 @@ socket.on("unauthorized", () => {}); // the credential stopped working: the sock
 | `REALTIME_AUTH_RECHECK_SECONDS` | `60`         | How often authenticated sockets' credentials are checked again. |
 | `REALTIME_WARMUP_LIMIT`         | `1000`       | Newest documents read when a client first subscribes, to know which deletes it may receive. |
 | `REALTIME_VISIBLE_CACHE_SIZE`   | `10000`      | Document IDs remembered per audience and collection for deletes. |
+| `REALTIME_READ_DELAY_MS`        | `2000`       | Wait after each change before reading it, so the secondaries have applied it. Counted from the change's arrival; `0` reads at once. |
 | `REALTIME_PATH`                 | `/socket.io` | Socket.IO path. |
 
 ## Upgrading from 0.x

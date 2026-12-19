@@ -16,6 +16,11 @@ export type RealtimeOptions = {
   warmupLimit: number;
   /** Document IDs remembered per audience and collection, to send deletes only to those who saw the document. */
   visibleCacheSize: number;
+  /**
+   * Wait after a change before reading it, in ms, so the secondaries have applied it when
+   * reads go to them (`readPreference=secondaryPreferred`). 0: read at once.
+   */
+  readDelayMs: number;
   /** Socket.IO path. */
   path: string;
 };
@@ -25,6 +30,12 @@ const list = (value?: string): string[] =>
     .split(",")
     .map((item) => item.trim())
     .filter(Boolean);
+
+const nonNegative = (value: string | undefined, fallback: number): number => {
+  if (value === undefined || value.trim() === "") return fallback;
+  const parsed = Number(value);
+  return Number.isFinite(parsed) && parsed >= 0 ? Math.floor(parsed) : fallback;
+};
 
 const positive = (value: string | undefined, fallback: number): number => {
   const parsed = Number(value);
@@ -42,6 +53,7 @@ export const RealtimeSettings = {
       authRecheckSeconds: positive(env.REALTIME_AUTH_RECHECK_SECONDS, 60),
       warmupLimit: positive(env.REALTIME_WARMUP_LIMIT, 1000),
       visibleCacheSize: positive(env.REALTIME_VISIBLE_CACHE_SIZE, 10000),
+      readDelayMs: nonNegative(env.REALTIME_READ_DELAY_MS, 2000),
       path: env.REALTIME_PATH || "/socket.io",
     };
   },

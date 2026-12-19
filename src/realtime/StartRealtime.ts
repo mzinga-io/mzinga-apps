@@ -139,6 +139,7 @@ export const StartRealtime = (args: {
     allowList: options.collections,
     warmupLimit: options.warmupLimit,
     visibleCacheSize: options.visibleCacheSize,
+    readDelayMs: options.readDelayMs,
     log,
   });
 
@@ -223,7 +224,7 @@ export const StartRealtime = (args: {
   recheck.unref();
 
   log.info(
-    `[REALTIME] WebSockets on ${options.path}; collections: ${options.collections.join(", ") || "all (access rules apply)"}; on connect: ${options.defaultCollections.join(", ") || "none"}`,
+    `[REALTIME] WebSockets on ${options.path}; collections: ${options.collections.join(", ") || "all (access rules apply)"}; on connect: ${options.defaultCollections.join(", ") || "none"}; read delay: ${options.readDelayMs} ms`,
   );
 
   return {
