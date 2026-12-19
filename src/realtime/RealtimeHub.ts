@@ -15,6 +15,8 @@ export type Change = {
   at?: number;
   /** The document's new `updatedAt` (ms since epoch), when the change event carries it. */
   version?: number;
+  /** Send only to groups that don't have the document yet (a publish date has passed). */
+  onlyNew?: boolean;
 };
 
 export type SubscribeResult = {
@@ -46,11 +48,26 @@ export type HubDeps = {
    * reads anyway.
    */
   isCurrent?: (change: Change) => Promise<boolean>;
+  /**
+   * When the changed document becomes visible by time passing (its publish date), in ms since
+   * epoch; undefined when that isn't in the future or the collection has no publish date.
+   */
+  publishAt?: (change: Change) => Promise<number | undefined>;
+  /** Documents of a collection whose publish date is in the future. */
+  pendingPublishes?: (
+    collection: string,
+  ) => Promise<{ id: string; at: number }[]>;
   log?: { warn: (msg: string) => void; debug?: (msg: string) => void };
 };
 
 /** Extra checks, each `readDelayMs` apart, when the replica doesn't have a change yet. */
 export const FRESHNESS_RETRIES = 2;
+/** After a publish date, wait this long before reading, so `publishDate < now` holds. */
+export const PUBLISH_MARGIN_MS = 1000;
+/** Longest timer; later publish dates are checked again after this. */
+export const MAX_TIMER_MS = 24 * 60 * 60 * 1000;
+/** Most publish dates waited for at once. */
+export const MAX_SCHEDULED = 10_000;
 
 const waitUntil = (due: number): Promise<void> => {
   const wait = due - Date.now();
@@ -112,8 +129,94 @@ export class RealtimeHub {
   >();
   /** One change at a time per collection, so clients see a document's changes in order. */
   private readonly queues = new Map<string, Promise<void>>();
+  /** `collection/id` → timer for the document's publish date. */
+  private readonly timers = new Map<string, ReturnType<typeof setTimeout>>();
+  private stopped = false;
 
   constructor(private readonly deps: HubDeps) {}
+
+  /** Cancels the publish date timers. */
+  Stop(): void {
+    this.stopped = true;
+    for (const timer of this.timers.values()) clearTimeout(timer);
+    this.timers.clear();
+  }
+
+  /** Number of documents waiting for their publish date. */
+  ScheduledCount(): number {
+    return this.timers.size;
+  }
+
+  /**
+   * A document that becomes visible only when its publish date passes has no change event
+   * then: read it again just after that date, for the groups that don't have it yet.
+   */
+  SchedulePublish(collection: string, id: string, at: number): void {
+    const key = `${collection}/${id}`;
+    const existing = this.timers.get(key);
+    if (existing) clearTimeout(existing);
+    this.timers.delete(key);
+    const wait = at + PUBLISH_MARGIN_MS - Date.now();
+    if (this.stopped || wait <= 0) return;
+    if (this.timers.size >= MAX_SCHEDULED) {
+      this.deps.log?.warn(
+        `[REALTIME] ${key}: ${MAX_SCHEDULED} publish dates already scheduled, this one won't be announced`,
+      );
+      return;
+    }
+    const timer = setTimeout(
+      () => {
+        this.timers.delete(key);
+        if (wait > MAX_TIMER_MS) this.SchedulePublish(collection, id, at);
+        else
+          void this.OnChange({
+            collection,
+            id,
+            operation: "update",
+            onlyNew: true,
+          });
+      },
+      Math.min(wait, MAX_TIMER_MS),
+    );
+    timer.unref?.();
+    this.timers.set(key, timer);
+  }
+
+  private async afterDispatch(change: Change): Promise<void> {
+    const key = `${change.collection}/${change.id}`;
+    if (change.operation === "delete") {
+      const timer = this.timers.get(key);
+      if (timer) clearTimeout(timer);
+      this.timers.delete(key);
+      return;
+    }
+    if (!this.deps.publishAt) return;
+    let at: number | undefined;
+    try {
+      at = await this.deps.publishAt(change);
+    } catch {
+      return;
+    }
+    if (at !== undefined)
+      this.SchedulePublish(change.collection, change.id, at);
+    else if (!change.onlyNew) {
+      const timer = this.timers.get(key);
+      if (timer) clearTimeout(timer);
+      this.timers.delete(key);
+    }
+  }
+
+  private async loadPending(collection: string): Promise<void> {
+    if (!this.deps.pendingPublishes) return;
+    try {
+      for (const { id, at } of await this.deps.pendingPublishes(collection))
+        this.SchedulePublish(collection, id, at);
+    } catch (error) {
+      this.deps.log?.warn(
+        `[REALTIME] ${collection}: publish dates not loaded (${(error as Error)?.message || error})`,
+      );
+    }
+  }
 
   static GroupKey(audience: Audience, locale?: string): string {
     return `${audience.key}|${locale || ""}`;
@@ -198,6 +301,7 @@ export class RealtimeHub {
       .then(() => waitUntil(due))
       .then(() => this.awaitCurrent(change))
       .then(() => this.dispatch(change))
+      .then(() => this.afterDispatch(change))
       .catch((error) =>
         this.deps.log?.warn(
           `[REALTIME] ${change.collection}/${change.id}: ${(error as Error)?.message || error}`,
@@ -270,6 +374,7 @@ export class RealtimeHub {
           visible,
         });
       this.groups.set(collection, groups);
+      if (!byGroup) void this.loadPending(collection);
     } else {
       existing.sockets.add(state.id);
     }
@@ -312,6 +417,7 @@ export class RealtimeHub {
       [...byGroup.values()].map(async (group) => {
         const sockets = [...group.sockets];
         if (!sockets.length) return;
+        if (change.onlyNew && group.visible.has(change.id)) return;
         if (change.operation === "delete") {
           if (group.visible.delete(change.id)) {
             this.deps.emit(sockets, deleteEvent, { id: change.id });
