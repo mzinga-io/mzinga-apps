@@ -409,6 +409,8 @@ jobs:
       API_IMAGE_REF: ${{ needs.set-version.outputs.api_image }}:${{ needs.set-version.outputs.version }}
       # Uncommon host ports: the runners are shared with other jobs.
       API_HOST_PORT: "33000"
+      API_MODE_HOST_PORT: "33002"
+      REALTIME_HOST_PORT: "33001"
       RABBITMQ_HOST_PORT: "35672"
       SERVER_URL: http://127.0.0.1:33000
     steps:
@@ -425,32 +427,56 @@ jobs:
 
       - name: Start the API image
         run: |
-          docker rm -f mzinga-ci-api >/dev/null 2>&1 || true
+          docker rm -f mzinga-ci-api mzinga-ci-api-mode mzinga-ci-realtime >/dev/null 2>&1 || true
           hooks=()
           for collection in ORGANIZATIONS PROJECTS ENVIRONMENTS; do
             for event in AFTERCHANGE AFTERDELETE; do
               hooks+=(-e "HOOKSURL_${collection}_${event}=rabbitmq")
             done
           done
-          # Throwaway values for a database that lives only for this job.
+          # Throwaway values for a database that lives only for this job. The
+          # three processes share the secret, so a login on one works on the others.
+          secret=$(openssl rand -hex 32)
+          echo "::add-mask::$secret"
+          common=(--network mzinga-ci --add-host "mongo:$MONGO_IP" --add-host "rabbitmq:$RABBITMQ_IP"
+            -e PAYLOAD_SECRET="$secret" -e TENANT=ci -e PAYLOAD_PUBLIC_SERVER_URL="$SERVER_URL"
+            -e MONGODB_URI="mongodb://mongo:27017/mzinga?replicaSet=rs0")
           # Same port inside and outside, so PAYLOAD_PUBLIC_SERVER_URL works from both.
-          docker run -d --name mzinga-ci-api --network mzinga-ci -p "$API_HOST_PORT:$API_HOST_PORT" \
+          # The default mode (backoffice) without the admin UI: writes and management API.
+          docker run -d --name mzinga-ci-api -p "$API_HOST_PORT:$API_HOST_PORT" "${common[@]}" \
             -e PORT="$API_HOST_PORT" \
-            --add-host "mongo:$MONGO_IP" --add-host "rabbitmq:$RABBITMQ_IP" \
-            -e PAYLOAD_SECRET="$(openssl rand -hex 32)" \
-            -e TENANT=ci \
             -e PAYLOAD_DISABLE_ADMIN=true \
-            -e PAYLOAD_PUBLIC_SERVER_URL="$SERVER_URL" \
-            -e MONGODB_URI="mongodb://mongo:27017/mzinga?replicaSet=rs0" \
             -e RABBITMQ_URL="amqp://mzinga-ci:mzinga-ci@rabbitmq:5672" \
             "${hooks[@]}" \
             "$ACR_NAME.azurecr.io/$API_IMAGE_REF"
+          # For the next step: the other two processes start once this one has set up the database.
+          printf '%s\n' "${common[@]}" > "$RUNNER_TEMP/mzinga-ci-common-args"
 
       - name: Create the test user and API key
         run: |
           key=$(.github/scripts/ci-api-key.sh)
           echo "::add-mask::$key"
           echo "API_KEY=$key" >> "$GITHUB_ENV"
+
+      - name: Start the api and realtime processes
+        # The public API and WebSocket deployments (RT2): same image, same database.
+        run: |
+          mapfile -t common < "$RUNNER_TEMP/mzinga-ci-common-args"
+          rm -f "$RUNNER_TEMP/mzinga-ci-common-args"
+          docker run -d --name mzinga-ci-api-mode -p "$API_MODE_HOST_PORT:$API_MODE_HOST_PORT" "${common[@]}" \
+            -e PORT="$API_MODE_HOST_PORT" -e MZINGA_MODE=api -e OUTBOX_RELAY_ENABLED=false -e SCHEDULER_ENABLED=false \
+            "$ACR_NAME.azurecr.io/$API_IMAGE_REF"
+          docker run -d --name mzinga-ci-realtime -p "$REALTIME_HOST_PORT:$REALTIME_HOST_PORT" "${common[@]}" \
+            -e PORT="$REALTIME_HOST_PORT" -e MZINGA_MODE=realtime \
+            "$ACR_NAME.azurecr.io/$API_IMAGE_REF"
+          for port in "$API_MODE_HOST_PORT" "$REALTIME_HOST_PORT"; do
+            for _ in $(seq 1 90); do
+              curl -fsS "http://127.0.0.1:$port/probes/ready" >/dev/null 2>&1 && continue 2
+              sleep 2
+            done
+            echo "Port $port did not become ready" >&2
+            exit 1
+          done
 
       - name: Install dependencies
         run: npm ci --no-audit --no-fund
@@ -459,6 +485,8 @@ jobs:
         id: tests
         env:
           PAYLOAD_PUBLIC_SERVER_URL: ${{ env.SERVER_URL }}
+          API_MODE_URL: http://127.0.0.1:${{ env.API_MODE_HOST_PORT }}
+          REALTIME_URL: http://127.0.0.1:${{ env.REALTIME_HOST_PORT }}
           RABBITMQ_URL: amqp://mzinga-ci:mzinga-ci@127.0.0.1:35672
         run: npm run coverage
 
@@ -471,12 +499,17 @@ jobs:
 
       - name: API log
         if: ${{ failure() }}
-        run: docker logs --tail 300 mzinga-ci-api || true
+        run: |
+          for name in mzinga-ci-api mzinga-ci-api-mode mzinga-ci-realtime; do
+            echo "::group::$name"
+            docker logs --tail 300 "$name" || true
+            echo "::endgroup::"
+          done
 
       - name: Stop containers
         if: ${{ always() }}
         run: |
-          docker rm -f mzinga-ci-api mzinga-ci-mongo mzinga-ci-rabbitmq >/dev/null 2>&1 || true
+          docker rm -f mzinga-ci-api mzinga-ci-api-mode mzinga-ci-realtime mzinga-ci-mongo mzinga-ci-rabbitmq >/dev/null 2>&1 || true
           docker network rm mzinga-ci >/dev/null 2>&1 || true
 
   tag:

@@ -9,6 +9,7 @@ import dotenv from "dotenv";
 import express from "express";
 import promBundle from "express-prom-bundle";
 import fs from "fs/promises";
+import http from "http";
 import payload from "mzinga";
 import type { Collection } from "mzinga/dist/collections/config/types";
 import payloadPkg from "mzinga/package.json";
@@ -43,6 +44,12 @@ import { MZingaLogger } from "./utils/MZingaLogger";
 import { ProcessUtils } from "./utils/ProcessUtils";
 import { AccessRulesRegistry } from "./utils/AccessRulesRegistry";
 import { RolesRegistry } from "./utils/RolesRegistry";
+import { ServeModes } from "./utils/ServeMode";
+import { RealtimeSettings } from "./realtime/RealtimeOptions";
+import { StartRealtime, type RealtimeService } from "./realtime/StartRealtime";
+// What this process serves (RT2): backoffice (default), api or realtime.
+const serveMode = ServeModes.Get();
+const realtimeMode = ServeModes.ServesRealtime(serveMode);
 DBUtils.fixBooleanType();
 const customEntities = SharedCustomEntities();
 const customEntitiesSync = IsLiveRegistrationEnabled(process.env)
@@ -51,17 +58,23 @@ const customEntitiesSync = IsLiveRegistrationEnabled(process.env)
       onChange: () => void instanceHeartbeat?.Beat(),
     })
   : null;
-// Which definitions this instance serves, for the restart status (LR3).
-const instanceHeartbeat = customEntitiesSync
-  ? new InstanceHeartbeat(() => customEntitiesSync.ServedDefinitions(), {
-      intervalMs: HeartbeatInterval(process.env),
-      version: payloadPkg.version,
-    })
-  : null;
+// Which definitions this instance serves, for the restart status (LR3). Real-time
+// processes aren't restarted by the rolling restart, so they don't report.
+const instanceHeartbeat =
+  customEntitiesSync && !realtimeMode
+    ? new InstanceHeartbeat(() => customEntitiesSync.ServedDefinitions(), {
+        intervalMs: HeartbeatInterval(process.env),
+        version: payloadPkg.version,
+      })
+    : null;
 const mongoURLRegex = new RegExp(/mongodb:\/\/([\S]*):(\d*)\//i);
 dotenv.config();
 ProcessUtils.LogUnhandledRejections(MZingaLogger.Instance);
+// The public HTTP server. In realtime mode Mzinga's routes go on `privateApp`, which never
+// listens: they are reached in process only (StartRealtime), and the public port serves
+// only WebSockets, probes and metrics.
 const app = express();
+const privateApp = realtimeMode ? express() : app;
 const metricsMiddleware = promBundle({
   includeMethod: true,
   includePath: true,
@@ -78,31 +91,33 @@ const metricsMiddleware = promBundle({
 });
 
 app.use(metricsMiddleware);
-app.use(
+privateApp.use(
   express.json({
     limit: process.env.JSON_LIMITS_SIZE || "20mb",
   }),
 );
-app.use(cookieParser());
+privateApp.use(cookieParser());
 const sendGridAPIKey = process.env.SENDGRID_API_KEY;
-// Redirect root to Admin panel
-app.get("/", (_, res) => {
-  res.redirect("/admin");
-});
-
-app.use(
-  "/monaco-editor",
-  express.static(path.resolve(__dirname, "../node_modules/monaco-editor")),
-);
-app.use("/assets", express.static(path.resolve(__dirname, "../assets")));
-
 const envConfigFileName = "env-config.js";
 const envConfigPath = path.resolve(__dirname, `./${envConfigFileName}`);
-app.use(`/${envConfigFileName}`, express.static(envConfigPath));
-
-RegisterConfigRoutes(app);
+if (ServeModes.ServesAdmin(serveMode)) {
+  // Redirect root to Admin panel
+  app.get("/", (_, res) => {
+    res.redirect("/admin");
+  });
+  app.use(
+    "/monaco-editor",
+    express.static(path.resolve(__dirname, "../node_modules/monaco-editor")),
+  );
+  app.use(`/${envConfigFileName}`, express.static(envConfigPath));
+}
+if (ServeModes.ServesHttpApi(serveMode)) {
+  app.use("/assets", express.static(path.resolve(__dirname, "../assets")));
+  RegisterConfigRoutes(app);
+}
 let outboxRelay: OutboxRelay | null = null;
 let taskScheduler: TaskScheduler | null = null;
+let realtime: RealtimeService | null = null;
 const start = async () => {
   if (process.env.RABBITMQ_URL) {
     // Try connecting to RabbitMQ if env is set
@@ -126,7 +141,8 @@ const start = async () => {
       redisIndexesName: `${process.env.TENANT}-cache-index`,
     });
   }
-  app.listen(process.env.PORT || 3000);
+  const server = http.createServer(app);
+  server.listen(process.env.PORT || 3000);
   await payload.init({
     ...(sendGridAPIKey
       ? {
@@ -140,26 +156,33 @@ const start = async () => {
         }
       : {}),
     secret: process.env.PAYLOAD_SECRET || "",
-    express: app,
+    express: privateApp,
     loggerOptions: MZingaLogger.LoggerOptions,
     onInit: async () => {
       payload.logger.info(
         `MZinga@v${payloadPkg.version}(tenant=${process.env.TENANT}, env=${
           process.env.ENV
-        }) Admin URL: ${payload.getAdminURL()}`,
+        }, mode=${serveMode})${
+          ServeModes.ServesAdmin(serveMode)
+            ? ` Admin URL: ${payload.getAdminURL()}`
+            : ""
+        }`,
       );
       try {
         await RolesRegistry.Start(payload, process.env as any);
       } catch (error) {
         MZingaLogger.Instance?.error(`[ROLES] Could not load roles: ${error}`);
       }
-      // After the roles: definitions are validated against them.
-      try {
-        await ImportCustomEntityFiles(payload, customEntities);
-      } catch (error) {
-        MZingaLogger.Instance?.error(
-          `[CUSTOM-ENTITIES] Could not move definition files into the collection: ${error}`,
-        );
+      // After the roles: definitions are validated against them. Writes once, so
+      // the api and backoffice processes do it, not the real-time ones.
+      if (!realtimeMode) {
+        try {
+          await ImportCustomEntityFiles(payload, customEntities);
+        } catch (error) {
+          MZingaLogger.Instance?.error(
+            `[CUSTOM-ENTITIES] Could not move definition files into the collection: ${error}`,
+          );
+        }
       }
       // Plain custom entities, registered at runtime (LR1). Before the access
       // rules, which may target them. Never throws.
@@ -168,11 +191,13 @@ const start = async () => {
       // Never throws: if the rules can't be loaded, the pod reports not
       // ready (/probes/ready) until a refresh succeeds.
       await AccessRulesRegistry.Start(payload, process.env as any);
-      // M2-1: pending 1.x migrations (admin-webhooks, user API keys,
-      // admin-operations), once, before the subscriptions load. Never throws.
-      await StartLegacyMigrations(payload);
-      // Never throws: TTL index of the audit log.
-      await StartAudit(payload);
+      if (!realtimeMode) {
+        // M2-1: pending 1.x migrations (admin-webhooks, user API keys,
+        // admin-operations), once, before the subscriptions load. Never throws.
+        await StartLegacyMigrations(payload);
+        // Never throws: TTL index of the audit log.
+        await StartAudit(payload);
+      }
       try {
         await eventSubscriptionsSync.Start(payload);
       } catch (error) {
@@ -181,25 +206,53 @@ const start = async () => {
         );
       }
       // Guaranteed delivery for v2 events (and v1 with HOOKS_V1_VIA_OUTBOX).
+      // Real-time processes write too (API client last use, OIDC user sync), so
+      // they need the outbox store, but the api and backoffice processes deliver.
       try {
-        outboxRelay = await StartOutbox(payload, process.env);
+        outboxRelay = await StartOutbox(
+          payload,
+          realtimeMode
+            ? { ...process.env, OUTBOX_RELAY_ENABLED: "false" }
+            : process.env,
+        );
       } catch (error) {
         MZingaLogger.Instance?.error(`[OUTBOX] Could not start: ${error}`);
       }
       // Scheduled tasks (ST1), after the subscriptions so the first slots
       // reach them. Off with SCHEDULER_ENABLED=false.
-      try {
-        taskScheduler = StartScheduler(payload, process.env);
-      } catch (error) {
-        MZingaLogger.Instance?.error(`[SCHEDULER] Could not start: ${error}`);
+      if (!realtimeMode) {
+        try {
+          taskScheduler = StartScheduler(payload, process.env);
+        } catch (error) {
+          MZingaLogger.Instance?.error(`[SCHEDULER] Could not start: ${error}`);
+        }
       }
     },
   });
-  DBUtils.createUpdatedAtDescIndexes(payload);
-  GraphQLUtils.generateSchema(payload);
+  if (!realtimeMode) {
+    DBUtils.createUpdatedAtDescIndexes(payload);
+    GraphQLUtils.generateSchema(payload);
+  }
   const oidc = readSettings(process.env);
-  if (oidc.enabled && oidc.redirectUri) {
+  if (oidc.enabled && oidc.redirectUri && !realtimeMode) {
     OIDCRoutes(app);
+  }
+  if (realtimeMode) {
+    realtime = StartRealtime({
+      payload,
+      privateApp,
+      server,
+      options: RealtimeSettings.Parse(process.env),
+      log: {
+        info: (msg) => MZingaLogger.Instance?.info(msg),
+        warn: (msg) => MZingaLogger.Instance?.warn(msg),
+        error: (msg) => MZingaLogger.Instance?.error(msg),
+      },
+    });
+    // The old WebSocket service's liveness probe.
+    app.get("/probes/health", (_, res) => {
+      res.sendStatus(200);
+    });
   }
   app.get("/probes/backoffice/health", async (_, res) => {
     if (!(await fs.stat(envConfigPath))) {
@@ -225,7 +278,7 @@ const start = async () => {
     res.status(200).send(`Valid "${envConfigFileName}" file found`);
   });
   app.get("/probes/api/health", async (req: PayloadRequest, res) => {
-    const collectionWithAuth = Object.values(req.payload.collections).find(
+    const collectionWithAuth = Object.values(payload.collections).find(
       (c: Collection) => Boolean(c.config.auth),
     );
     if (!collectionWithAuth) {
@@ -233,7 +286,7 @@ const start = async () => {
       return;
     }
     try {
-      await req.payload.find({
+      await payload.find({
         collection: (collectionWithAuth as any).config.slug,
         limit: 1,
         select: { _id: 1 },
@@ -247,6 +300,10 @@ const start = async () => {
     res.sendStatus(200);
   });
   app.get("/probes/ready", (req: PayloadRequest, res) => {
+    if (realtime && !realtime.feed.IsOpen()) {
+      res.status(503).send("Change stream not open");
+      return;
+    }
     if (!AccessRulesRegistry.IsReady()) {
       res.status(503).send("Access rules not loaded");
       return;
@@ -255,7 +312,7 @@ const start = async () => {
       res.status(503).send("Custom entities not loaded");
       return;
     }
-    const { url } = req.payload.db;
+    const { url } = payload.db;
     if (!url) {
       res.sendStatus(500);
       return;
@@ -283,9 +340,7 @@ const start = async () => {
   });
 
   app.get("/probes/startup", (req: PayloadRequest, res) => {
-    if (!(
-      req.payload.collections && Object.keys(req.payload.collections).length
-    )) {
+    if (!(payload.collections && Object.keys(payload.collections).length)) {
       res.sendStatus(500);
       return;
     }
@@ -294,6 +349,7 @@ const start = async () => {
 };
 start().catch(ProcessUtils.ExitOnStartupFailure(MZingaLogger.Instance));
 process.on("SIGINT", async function () {
+  await realtime?.Stop();
   await taskScheduler?.Stop();
   AccessRulesRegistry.Stop();
   await customEntitiesSync?.Stop();
@@ -307,7 +363,11 @@ process.on("SIGINT", async function () {
 // two seconds), then terminate as before.
 process.once("SIGTERM", async function () {
   await Promise.race([
-    Promise.all([instanceHeartbeat?.Stop(), taskScheduler?.Stop()]),
+    Promise.all([
+      instanceHeartbeat?.Stop(),
+      taskScheduler?.Stop(),
+      realtime?.Stop(),
+    ]),
     new Promise((resolve) => setTimeout(resolve, 2000).unref()),
   ]);
   process.kill(process.pid, "SIGTERM");

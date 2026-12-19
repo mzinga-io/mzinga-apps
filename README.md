@@ -419,6 +419,56 @@ Publishing, changing or deleting a custom entity definition (**Admin > Custom En
 - **Cache plugin:** entities added this way aren't cached by the Redis cache plugin (they're always read from the database).
 - `CUSTOM_ENTITIES_LIVE_REGISTRATION=false` turns this off: every definition is read at startup, as in 1.x, and changes need a restart.
 
+## Deployment modes
+
+One image, three ways to run it. `MZINGA_MODE` chooses what a process serves:
+
+| `MZINGA_MODE`          | Admin UI | REST and GraphQL | Management API (`/api/management/v1`) | WebSockets |
+| ---------------------- | -------- | ---------------- | ------------------------------------- | ---------- |
+| `backoffice` (default) | yes      | yes              | yes                                   | no         |
+| `api`                  | no       | yes              | no                                    | no         |
+| `realtime`             | no       | no               | no                                    | yes        |
+
+A single process (local, Docker Compose) keeps the default. In a cluster, the backoffice host runs `backoffice`, the public API host `api`, and the WebSocket host `realtime`; the Helm chart sets this per deployment. Health probes (`/probes/health`, `/probes/ready`) answer in every mode. An unknown value stops the process at start.
+
+A `realtime` process only reads: it doesn't run the scheduled tasks, the 1.x migrations, the custom entity file import or the outbox relay, and doesn't write an instance heartbeat. `api` and `backoffice` processes start everything, as before.
+
+### Real-time (`MZINGA_MODE=realtime`)
+
+Clients connect with [Socket.IO](https://socket.io/docs/v4/client-api/) and subscribe to collections. Every change is read back through the same pipeline as the REST API, with the client's credential: a client gets exactly what the same request to the frontend API returns (access rules, field access, hooks, localization; for collections with drafts, published versions only). Anonymous clients get what anonymous requests see.
+
+```js
+import { io } from "socket.io-client";
+
+const socket = io("https://ws.tenant.example.com", {
+  // token: "JWT <token>", "Bearer <OIDC access token>" or "api-clients API-Key <key>"; omit it for anonymous.
+  // locale: optional, as ?locale= on the REST API.
+  auth: { token: "JWT <token>", locale: "it" },
+});
+socket.on("connect", async () => {
+  const { subscribed, refused } = await socket.emitWithAck("subscribe", ["alerts"]);
+});
+socket.on("alerts", (doc) => {}); // created or changed, same shape as GET /api/alerts
+socket.on("alerts:delete", ({ id }) => {}); // deleted, or no longer visible to this client
+socket.on("unauthorized", () => {}); // the credential stopped working: the socket is closed
+```
+
+- **Credential:** `auth.token`, else the `Authorization` header, else the session cookie when the page's origin is in `REALTIME_ALLOWED_ORIGINS`. An invalid credential is refused at connection; credentials are checked again every `REALTIME_AUTH_RECHECK_SECONDS`.
+- **Subscribing:** `subscribe` and `unsubscribe` take a collection or a list and answer with an acknowledgement. A collection is refused as `not available` (outside `REALTIME_COLLECTIONS`), `not found`, or `forbidden` (the client can't read it).
+- **Deletes:** `<collection>:delete` reaches only clients that could see the document, so it doesn't reveal IDs of documents they couldn't read.
+- **Changes:** from a MongoDB change stream (replica set required), resumed after a reconnection. A document that becomes visible only because time passes (for example a future publish date) isn't announced.
+- **Scale:** every `realtime` pod reads all changes; clients can connect to any of them. With more than one pod, use sticky sessions or the WebSocket transport only (`transports: ["websocket"]`).
+
+| Key                             | Default      | Effect |
+| ------------------------------- | ------------ | ------ |
+| `REALTIME_COLLECTIONS`          | (all)        | Comma-separated collections clients may subscribe to. Empty: any collection the client can read. |
+| `REALTIME_DEFAULT_COLLECTIONS`  | (none)       | Collections every socket is subscribed to when it connects, for clients that never send `subscribe`. |
+| `REALTIME_ALLOWED_ORIGINS`      | (none)       | Origins whose session cookie is accepted on the handshake. Tokens and API keys work from any origin. |
+| `REALTIME_AUTH_RECHECK_SECONDS` | `60`         | How often authenticated sockets' credentials are checked again. |
+| `REALTIME_WARMUP_LIMIT`         | `1000`       | Newest documents read when a client first subscribes, to know which deletes it may receive. |
+| `REALTIME_VISIBLE_CACHE_SIZE`   | `10000`      | Document IDs remembered per audience and collection for deletes. |
+| `REALTIME_PATH`                 | `/socket.io` | Socket.IO path. |
+
 ## Upgrading from 0.x
 
 At its first start, Mzinga apps 1.0 runs the migrations that 0.x left to scripts (M2-1), so a tenant can upgrade from any 0.x release. Each runs once, on one instance, is logged (`[MIGRATIONS]`) and recorded in the `apps-migrations` collection; a migration that fails is retried at the next start.
