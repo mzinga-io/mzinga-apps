@@ -116,9 +116,9 @@ Every release is published as two public images, free to pull without credential
 | `ghcr.io/mzinga-io/mzinga-api` | The API (REST, GraphQL, management API, event delivery) |
 | `ghcr.io/mzinga-io/mzinga-backoffice` | The admin panel |
 
-Tags are the release versions (for example `1.0.0`); `latest` points to the newest stable release. Pre-releases of 1.0 (`1.0.0-alpha.N`) are published from the `release/2.0` branch and never tagged `latest`.
+Tags are the release versions (for example `2.0.0`); `latest` points to the newest stable release. Pre-releases of 2.0 (`2.0.0-alpha.N`, `2.0.0-beta.N`, `2.0.0-rc.N`) are published from the `release/2.0` branch and never tagged `latest`. Mzinga 2.0 ships core, apps and the Helm chart together as 2.0.0, so apps goes from 0.x straight to 2.0.0. The `1.0.0-alpha.N` and `1.0.0-beta.N` images published earlier are prereleases of the same version.
 
-These are the official images from apps 1.0 (Mzinga 2.0) onward. Earlier versions were published only to `newesissrl.azurecr.io/mzinga/payload/gh/api` and `newesissrl.azurecr.io/mzinga/payload/gh/backoffice`. Every build is still pushed there too, for compatibility, until that registry is retired. To run Mzinga on Kubernetes, use the Helm chart in [mzinga-io/helm-charts](https://github.com/mzinga-io/helm-charts).
+These are the official images from Mzinga 2.0 (apps 2.0) onward. Earlier versions were published only to `newesissrl.azurecr.io/mzinga/payload/gh/api` and `newesissrl.azurecr.io/mzinga/payload/gh/backoffice`. Every build is still pushed there too, for compatibility, until that registry is retired. To run Mzinga on Kubernetes, use the Helm chart in [mzinga-io/helm-charts](https://github.com/mzinga-io/helm-charts).
 
 ## Running with Docker Compose
 
@@ -273,7 +273,7 @@ The management API lists roles read-only: `GET /api/management/v1/roles` (built-
 
 A role without capabilities grants nothing on its own: use it in custom entity `accessByRoles`. Only admins can change a user's roles. A user can't be given a role that doesn't exist; roles from single sign-on that don't exist in Mzinga are ignored (logged as a warning).
 
-**Removed variables.** Mzinga apps 1.0 no longer reads `PAYLOAD_PUBLIC_ADDITIONAL_ROLES`, `PAYLOAD_PUBLIC_ADMIN_PANEL_ROLES`, `PAYLOAD_PUBLIC_CONTENT_WRITE_ROLES` or `PAYLOAD_PUBLIC_API_KEY_SELF_SERVICE_ROLES`: roles and their capabilities live only in the `roles` collection. Their values are copied there once, at the first start of 1.0 (see [Upgrading from 0.x](#upgrading-from-0x)), and a warning is logged while they're still set.
+**Removed variables.** Mzinga apps 2.0 no longer reads `PAYLOAD_PUBLIC_ADDITIONAL_ROLES`, `PAYLOAD_PUBLIC_ADMIN_PANEL_ROLES`, `PAYLOAD_PUBLIC_CONTENT_WRITE_ROLES` or `PAYLOAD_PUBLIC_API_KEY_SELF_SERVICE_ROLES`: roles and their capabilities live only in the `roles` collection. Their values are copied there once, at the first start of 1.0 (see [Upgrading from 0.x](#upgrading-from-0x)), and a warning is logged while they're still set.
 
 ### Audit log
 
@@ -283,11 +283,11 @@ Mzinga records changes to administration collections and operations in the **Aud
 - **Each entry:** time, action, collection and document ID, outcome, actor (user, API client or system), origin and correlation ID (from `X-Correlation-Id`, or the trace ID), the changed fields with their old and new values, and details. Secrets (keys, passwords, tokens, signing secrets) are always shown as `[redacted]`.
 - **Reading:** admins and roles with **Can read the audit log**, in the backoffice or with `GET /api/management/v1/audit-log` (filters `action`, `collection`, `documentId`, `actor`, `outcome`, `correlationId`, `since`, `until`; newest first) and `GET /api/management/v1/audit-log/:id`. To stream entries to a SIEM, subscribe to the `audit-log` collection like any other.
 - **Retention:** `AUDIT_LOG_RETENTION_DAYS` (default 365; `0` keeps entries forever). It applies to entries written after the change.
-- **Admin operations:** the `admin-operations` collection was removed in Mzinga apps 1.0. Its records are copied into the audit log once at startup (see [Upgrading from 0.x](#upgrading-from-0x)).
+- **Admin operations:** the `admin-operations` collection was removed in Mzinga apps 2.0. Its records are copied into the audit log once at startup (see [Upgrading from 0.x](#upgrading-from-0x)).
 
 ### Restarting an instance
 
-The **Restart instance** button on the dashboard (admins) and `POST /api/management/v1/instances/restart` (management API, admins; `POST /api/admin/restart-instance` was removed in Mzinga apps 1.0) do a rolling restart of the tenant's Mzinga Deployments, the same as `kubectl rollout restart`: pods are replaced one at a time, so with two or more replicas there is no downtime. The response (`202`) carries an `operationId`, and every restart is recorded in the audit log.
+The **Restart instance** button on the dashboard (admins) and `POST /api/management/v1/instances/restart` (management API, admins; `POST /api/admin/restart-instance` was removed in Mzinga apps 2.0) do a rolling restart of the tenant's Mzinga Deployments, the same as `kubectl rollout restart`: pods are replaced one at a time, so with two or more replicas there is no downtime. The response (`202`) carries an `operationId`, and every restart is recorded in the audit log.
 
 This needs Kubernetes and the Helm chart's restart permission (`restart.enabled`, on by default), which gives api and backoffice a ServiceAccount allowed to `get` and `patch` only their own Deployments (`MZINGA_RESTART_DEPLOYMENTS`). Without it, the endpoint answers `501` and the button says to restart the Deployments by hand.
 
@@ -310,7 +310,7 @@ A disabled, expired or revoked key is refused and the request continues as anony
 
 **OIDC service accounts.** A service account of the OIDC provider (a Zitadel machine user, or a Keycloak client with service accounts enabled) can act as an API client with its own access token, `Authorization: Bearer <token>`, instead of a key. Open the client's **OIDC service account** section and set the provider's **Issuer** (the token's `iss`) and the account's **Subject** (its `sub`: the Zitadel machine user ID, or the ID of Keycloak's `service-account-<client>` user). The token is checked like any bearer token (`OIDC_AUDIENCE` must be set, see the OIDC plugin), then the client's roles apply, not the token's. A disabled or expired client is refused, as is a service account linked to more than one client. Without a linked client, service-account tokens are refused.
 
-**User API keys (off by default since Mzinga apps 1.0).** Applications use API clients. `MZINGA_PUBLIC_USER_API_KEYS_ENABLED=true` (or the 0.x name `PAYLOAD_PUBLIC_USER_API_KEYS_ENABLED`) turns user keys back on for one more major; it must be set for the backoffice build too, which shows the key fields. With it, `Authorization: users API-Key <key>` authenticates as the user that owns it, only while the user's **Enable API Key** is ticked. Only admins can issue, change or disable keys, unless one of the user's roles can manage its own API key. Each user key logs a deprecation warning once per process. At its first start, Mzinga apps 1.0 gives every user with an enabled key an API client `user:<email>` with the same roles and the **same key**, so integrations change only the header (see [Upgrading from 0.x](#upgrading-from-0x)). The script does the same by hand, or as a dry run:
+**User API keys (off by default since Mzinga apps 2.0).** Applications use API clients. `MZINGA_PUBLIC_USER_API_KEYS_ENABLED=true` (or the 0.x name `PAYLOAD_PUBLIC_USER_API_KEYS_ENABLED`) turns user keys back on for one more major; it must be set for the backoffice build too, which shows the key fields. With it, `Authorization: users API-Key <key>` authenticates as the user that owns it, only while the user's **Enable API Key** is ticked. Only admins can issue, change or disable keys, unless one of the user's roles can manage its own API key. Each user key logs a deprecation warning once per process. At its first start, Mzinga apps 2.0 gives every user with an enabled key an API client `user:<email>` with the same roles and the **same key**, so integrations change only the header (see [Upgrading from 0.x](#upgrading-from-0x)). The script does the same by hand, or as a dry run:
 
 ```bash
 npm run apikeys:migrate                                   # dry run
@@ -332,7 +332,7 @@ Operations a definition doesn't set depend on `CUSTOM_ENTITIES_DEFAULT_ACCESS`:
 
 | Value | Unset operations |
 |---|---|
-| `closed` (default since Mzinga apps 1.0) | Staff only (roles that can create, edit and delete content). |
+| `closed` (default since Mzinga apps 2.0) | Staff only (roles that can create, edit and delete content). |
 | `open` | The 1.x behaviour, kept for one more major: any logged-in user when the definition has no `accessByRoles`; **nobody, admins included,** when it has. |
 
 The JSON editor offers templates that set every operation explicitly ("staff" means `admin` and `editor`):
@@ -478,7 +478,7 @@ socket.on("unauthorized", () => {}); // the credential stopped working: the sock
 
 ## Upgrading from 0.x
 
-At its first start, Mzinga apps 1.0 runs the migrations that 0.x left to scripts (M2-1), so a tenant can upgrade from any 0.x release. Each runs once, on one instance, is logged (`[MIGRATIONS]`) and recorded in the `apps-migrations` collection; a migration that fails is retried at the next start.
+At its first start, Mzinga apps 2.0 runs the migrations that 0.x left to scripts (M2-1), so a tenant can upgrade from any 0.x release. Each runs once, on one instance, is logged (`[MIGRATIONS]`) and recorded in the `apps-migrations` collection; a migration that fails is retried at the next start.
 
 | Migration | What it does |
 |---|---|
@@ -504,7 +504,7 @@ Changes apply to every running instance (backoffice and API) without a restart:
 - With MongoDB as a replica set, instances follow a change stream on the `event-subscriptions` collection and apply changes within about a second.
 - Each instance also checks for changes every `WEBHOOKS_SYNC_INTERVAL_MS` milliseconds (default `30000`; `0` disables the check). This is the fallback when change streams are not available.
 
-The **Admin Webhooks** collection (`admin-webhooks`) was removed in Mzinga apps 1.0: its rows become event subscriptions at the first start (see [Upgrading from 0.x](#upgrading-from-0x)).
+The **Admin Webhooks** collection (`admin-webhooks`) was removed in Mzinga apps 2.0: its rows become event subscriptions at the first start (see [Upgrading from 0.x](#upgrading-from-0x)).
 
 ### Option 2: With environment variables (restart needed)
 
@@ -552,7 +552,7 @@ Environment variable subscriptions and UI subscriptions are combined. When both 
 
 ### Envelope v2 (default)
 
-Since Mzinga apps 1.0, `HOOKSURL_*` subscriptions and new subscriptions use **v2**. Subscriptions created before keep the version they have (v1 unless changed), and v1 messages don't change: same exchange, routing key, body and properties.
+Since Mzinga apps 2.0, `HOOKSURL_*` subscriptions and new subscriptions use **v2**. Subscriptions created before keep the version they have (v1 unless changed), and v1 messages don't change: same exchange, routing key, body and properties.
 
 v2 sends a [CloudEvents 1.0](https://cloudevents.io/) event in structured mode, with the v1 payload unchanged under `data`:
 
@@ -601,7 +601,7 @@ v2 events are delivered at least once through a transactional outbox:
 
 Transactions need a MongoDB replica set (as in production). On a standalone MongoDB, a warning is logged at startup and records are written without a transaction.
 
-v1 deliveries go through the outbox too since Mzinga apps 1.0: same message and request, now retried, so a consumer may see a duplicate. `HOOKS_V1_VIA_OUTBOX=false` keeps the 1.x direct path: sent from the hook, once, with no retry.
+v1 deliveries go through the outbox too since Mzinga apps 2.0: same message and request, now retried, so a consumer may see a duplicate. `HOOKS_V1_VIA_OUTBOX=false` keeps the 1.x direct path: sent from the hook, once, with no retry.
 
 The relay runs in every API and backoffice process; several relays share the work safely through leases. Settings:
 
@@ -628,7 +628,7 @@ The relay runs in every API and backoffice process; several relays share the wor
 
 Each subscription delivers on its own: it is never merged with an env subscription to the same target.
 
-**Moving from Admin > WebHooks (0.x):** Mzinga apps 1.0 does it at the first start. `npm run webhooks:migrate` shows what it does (dry run): rows with the same target, version and field become one subscription, which keeps the row's envelope version (v1 unless set), and the migrated rows are disabled in the stored `admin-webhooks` documents.
+**Moving from Admin > WebHooks (0.x):** Mzinga apps 2.0 does it at the first start. `npm run webhooks:migrate` shows what it does (dry run): rows with the same target, version and field become one subscription, which keeps the row's envelope version (v1 unless set), and the migrated rows are disabled in the stored `admin-webhooks` documents.
 
 **HTTP target policy** (optional, per tenant): `HOOKS_ALLOWED_URL_PATTERNS` (comma-separated hosts or `*.domain` patterns) limits where event subscriptions can send; `HOOKS_REQUIRE_HTTPS=true` rejects `http://` URLs except for allowed hosts. Unset means no restriction.
 
@@ -692,7 +692,7 @@ Each entry in **Admin → Scheduled Tasks** has a cron `schedule` (5 fields, min
 - `nextRunAt` (read-only) shows the next slot. It's recomputed when the schedule, the time zone or `enabled` changes.
 - Any number of pods can run the loop: each slot fires once (the pod that moves `nextRunAt` first fires it).
 - Slots missed while no pod was running fire once, then the task jumps to the next future slot; no backfill. Delivery is at most once: a slot whose update fails isn't retried.
-- Entries created before Mzinga 1.0 behave as `*/5 * * * *` in UTC; their first slot is scheduled without firing.
+- Entries created before Mzinga 2.0 behave as `*/5 * * * *` in UTC; their first slot is scheduled without firing.
 
 | Variable | Default | Description |
 |---|---|---|

@@ -345,9 +345,9 @@ describe("utils", () => {
         expect(summary).toBe("0 role(s) created, 0 updated, 3 warning(s)");
         // A capability a list gave a built-in role is lost: reported.
         expect(warnings()).toEqual([
-          "[ROLES] PAYLOAD_PUBLIC_ADMIN_PANEL_ROLES gave the built-in role public adminPanel, which it doesn't have in apps 1.0: create a custom role with adminPanel and give it to those users",
-          "[ROLES] PAYLOAD_PUBLIC_CONTENT_WRITE_ROLES gave the built-in role integration contentWrite, which it doesn't have in apps 1.0: create a custom role with contentWrite and give it to those users",
-          "[ROLES] PAYLOAD_PUBLIC_API_KEY_SELF_SERVICE_ROLES gave the built-in role editor apiKeySelfService, which it doesn't have in apps 1.0: create a custom role with apiKeySelfService and give it to those users",
+          "[ROLES] PAYLOAD_PUBLIC_ADMIN_PANEL_ROLES gave the built-in role public adminPanel, which it doesn't have in apps 2.0: create a custom role with adminPanel and give it to those users",
+          "[ROLES] PAYLOAD_PUBLIC_CONTENT_WRITE_ROLES gave the built-in role integration contentWrite, which it doesn't have in apps 2.0: create a custom role with contentWrite and give it to those users",
+          "[ROLES] PAYLOAD_PUBLIC_API_KEY_SELF_SERVICE_ROLES gave the built-in role editor apiKeySelfService, which it doesn't have in apps 2.0: create a custom role with apiKeySelfService and give it to those users",
         ]);
         // Built-in capabilities stay fixed.
         expect(access.GetIsStaff(withRoles(["integration"]))).toBe(false);
@@ -367,8 +367,8 @@ describe("utils", () => {
           PAYLOAD_PUBLIC_ADDITIONAL_ROLES: "finance",
         });
         expect(warnings()).toEqual([
-          "[ROLES] PAYLOAD_PUBLIC_ADMIN_PANEL_ROLES left out editor, mzinga-owner, which keep adminPanel in apps 1.0",
-          "[ROLES] PAYLOAD_PUBLIC_CONTENT_WRITE_ROLES left out editor, which keep contentWrite in apps 1.0",
+          "[ROLES] PAYLOAD_PUBLIC_ADMIN_PANEL_ROLES left out editor, mzinga-owner, which keep adminPanel in apps 2.0",
+          "[ROLES] PAYLOAD_PUBLIC_CONTENT_WRITE_ROLES left out editor, which keep contentWrite in apps 2.0",
         ]);
         expect(summary).toBe("3 role(s) created, 0 updated, 2 warning(s)");
         expect(access.GetIsStaff(withRoles([Roles.Editor]))).toBe(true);

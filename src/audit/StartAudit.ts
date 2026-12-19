@@ -53,7 +53,7 @@ export const RefId = (value: unknown): string | undefined => {
 };
 
 /**
- * Copies the restart records of `admin-operations` (removed in apps 1.0) into
+ * Copies the restart records of `admin-operations` (removed in apps 2.0) into
  * the audit log. Reads MongoDB directly: the collection is no longer in the
  * config, but its documents stay. Safe to re-run (legacyId). Run once at
  * startup by the legacy migrations (M2-1); throws so a failure is retried.

@@ -52,7 +52,7 @@ const collectionUtils = new CollectionUtils(Slugs.Users);
 const Users: CollectionConfig = {
   slug: Slugs.Users,
   auth: {
-    // API keys on users are off since Mzinga apps 1.0: applications use
+    // API keys on users are off since Mzinga apps 2.0: applications use
     // api-clients. PAYLOAD_PUBLIC_USER_API_KEYS_ENABLED=true turns them back
     // on for one more major (public: the admin UI needs the same value).
     useAPIKey: UserApiKeysEnabled,

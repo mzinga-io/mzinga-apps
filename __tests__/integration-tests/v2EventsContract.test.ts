@@ -1,6 +1,6 @@
 /**
  * Contract of the default event path on a running instance since Mzinga
- * apps 1.0: HOOKSURL_* subscriptions publish envelope v2 (a structured
+ * apps 2.0: HOOKSURL_* subscriptions publish envelope v2 (a structured
  * CloudEvent) to `mzinga_events_v2`, through the outbox.
  *
  * Reads a real message from RabbitMQ. The CI job sets
@@ -27,7 +27,7 @@ const BodyOf = (msg: AsyncMessage): Record<string, any> =>
       ? JSON.parse(msg.body)
       : msg.body;
 
-describe("contract: v2 events on the broker (default since apps 1.0)", () => {
+describe("contract: v2 events on the broker (default since apps 2.0)", () => {
   const queueName = `test_v2_contract-${crypto.randomUUID()}`;
   const organization = {
     name: `org-v2-contract-${crypto.randomUUID().substring(0, 20)}`,

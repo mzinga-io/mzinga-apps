@@ -2,7 +2,7 @@
  * Contract of the v1 event path (decision EV1).
  *
  * Tenants upgrade mzinga-apps automatically, and consumers in production parse
- * these messages as they are. Since Mzinga apps 1.0, HOOKSURL_* subscriptions
+ * these messages as they are. Since Mzinga apps 2.0, HOOKSURL_* subscriptions
  * use v2 by default; consumers that opt back into v1 (HOOKS_ENVELOPE_VERSION=1,
  * or a stored subscription on v1) must get the same bytes as before:
  * exchange, routing key, publish options, body and HTTP request. New features

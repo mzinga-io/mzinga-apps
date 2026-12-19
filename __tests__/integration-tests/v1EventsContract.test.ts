@@ -2,7 +2,7 @@
  * Contract of the v1 event path on a running instance (decision EV1).
  *
  * Reads a real message from RabbitMQ and checks the properties and the shape
- * consumers in production rely on. Since Mzinga apps 1.0, HOOKSURL_* and new
+ * consumers in production rely on. Since Mzinga apps 2.0, HOOKSURL_* and new
  * subscriptions use envelope v2 (see v2EventsContract.test.ts): this test
  * creates its own subscription with `envelopeVersion: 1`, the opt-out that
  * keeps 1.x consumers working. The unit contract test
