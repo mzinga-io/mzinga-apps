@@ -1,5 +1,8 @@
 import { ANONYMOUS, type Audience } from "../../../src/realtime/Credentials";
 import {
+  MAX_SCHEDULED,
+  MAX_TIMER_MS,
+  PUBLISH_MARGIN_MS,
   RealtimeHub,
   type HubDeps,
   type ReadResult,
@@ -34,6 +37,7 @@ const makeApi = () => {
         d.collection === collection &&
         (!id || d.id === id) &&
         (!anonymous || !d.isPrivate) &&
+        (!anonymous || !d.publishAt || d.publishAt < Date.now()) &&
         (!publishedOnly || d._status === "published"),
     );
     const shape = (d: any) =>
@@ -317,5 +321,146 @@ describe("RealtimeHub", () => {
     await hub.OnChange({ collection: "alerts", id: "3", operation: "insert" });
     expect(order).toEqual(["2", "3"]);
     expect(sent.map((s) => s.data.id)).toEqual(["2", "3"]);
+  });
+
+  describe("publish dates", () => {
+    beforeEach(() => jest.useFakeTimers({ now: 1_000_000 }));
+    afterEach(() => jest.useRealTimers());
+
+    /** publishAt reads the fake API's documents, as the model read would. */
+    const withPublishDates = (pending: { id: string; at: number }[] = []) => {
+      const ctx = setup({
+        publishAt: async (change) => {
+          const at = ctx.api.docs.get(change.id)?.publishAt;
+          return at > Date.now() ? at : undefined;
+        },
+        pendingPublishes: jest.fn(async () => pending),
+      });
+      return ctx;
+    };
+
+    it("announces a document when its publish date passes, only to those who didn't have it", async () => {
+      const ctx = withPublishDates();
+      const { hub, api, sent } = ctx;
+      hub.AddSocket("anon", ANONYMOUS);
+      hub.AddSocket("editor", EDITOR);
+      await hub.Subscribe("anon", "alerts");
+      await hub.Subscribe("editor", "alerts");
+      const at = Date.now() + 60_000;
+      api.docs.set("1", { collection: "alerts", id: "1", publishAt: at });
+      await hub.OnChange({
+        collection: "alerts",
+        id: "1",
+        operation: "insert",
+      });
+      expect(sent.map((s) => s.sockets)).toEqual([["editor"]]);
+      expect(hub.ScheduledCount()).toBe(1);
+
+      await jest.advanceTimersByTimeAsync(60_000 + PUBLISH_MARGIN_MS - 1);
+      expect(sent).toHaveLength(1);
+      await jest.advanceTimersByTimeAsync(1);
+      expect(sent.map((s) => [s.sockets, s.event, s.data.id])).toEqual([
+        [["editor"], "alerts", "1"],
+        [["anon"], "alerts", "1"],
+      ]);
+      expect(hub.ScheduledCount()).toBe(0);
+    });
+
+    it("moves the timer when the publish date changes, and drops it on delete or a past date", async () => {
+      const { hub, api, sent } = withPublishDates();
+      hub.AddSocket("anon", ANONYMOUS);
+      await hub.Subscribe("anon", "alerts");
+      api.docs.set("1", {
+        collection: "alerts",
+        id: "1",
+        publishAt: Date.now() + 10_000,
+      });
+      await hub.OnChange({
+        collection: "alerts",
+        id: "1",
+        operation: "insert",
+      });
+      api.docs.get("1").publishAt = Date.now() + 30_000;
+      await hub.OnChange({
+        collection: "alerts",
+        id: "1",
+        operation: "update",
+      });
+      await jest.advanceTimersByTimeAsync(20_000);
+      expect(sent).toHaveLength(0);
+      await jest.advanceTimersByTimeAsync(11_000);
+      expect(sent.map((s) => s.data.id)).toEqual(["1"]);
+
+      api.docs.set("2", {
+        collection: "alerts",
+        id: "2",
+        publishAt: Date.now() + 10_000,
+      });
+      await hub.OnChange({
+        collection: "alerts",
+        id: "2",
+        operation: "insert",
+      });
+      expect(hub.ScheduledCount()).toBe(1);
+      await hub.OnChange({
+        collection: "alerts",
+        id: "2",
+        operation: "delete",
+      });
+      expect(hub.ScheduledCount()).toBe(0);
+
+      api.docs.set("3", {
+        collection: "alerts",
+        id: "3",
+        publishAt: Date.now() + 10_000,
+      });
+      await hub.OnChange({
+        collection: "alerts",
+        id: "3",
+        operation: "insert",
+      });
+      api.docs.get("3").publishAt = Date.now() - 1;
+      await hub.OnChange({
+        collection: "alerts",
+        id: "3",
+        operation: "update",
+      });
+      expect(hub.ScheduledCount()).toBe(0);
+    });
+
+    it("loads pending publish dates when a collection gets its first subscriber", async () => {
+      const at = Date.now() + 5_000;
+      const { hub, api, sent } = withPublishDates([{ id: "9", at }]);
+      api.docs.set("9", { collection: "alerts", id: "9", publishAt: at });
+      hub.AddSocket("anon", ANONYMOUS);
+      await hub.Subscribe("anon", "alerts");
+      await jest.advanceTimersByTimeAsync(0);
+      expect(hub.ScheduledCount()).toBe(1);
+      await jest.advanceTimersByTimeAsync(5_000 + PUBLISH_MARGIN_MS);
+      expect(sent.map((s) => [s.sockets, s.data.id])).toEqual([
+        [["anon"], "9"],
+      ]);
+    });
+
+    it("checks far publish dates again later instead of setting one long timer", async () => {
+      const { hub, sent } = withPublishDates();
+      hub.SchedulePublish("alerts", "1", Date.now() + MAX_TIMER_MS * 2);
+      await jest.advanceTimersByTimeAsync(MAX_TIMER_MS);
+      expect(hub.ScheduledCount()).toBe(1);
+      expect(sent).toHaveLength(0);
+    });
+
+    it("caps the scheduled dates and stops cleanly", async () => {
+      const warn = jest.fn();
+      const { hub } = setup({ log: { warn } });
+      for (let i = 0; i <= MAX_SCHEDULED; i++)
+        hub.SchedulePublish("alerts", String(i), Date.now() + 1_000);
+      expect(hub.ScheduledCount()).toBe(MAX_SCHEDULED);
+      expect(warn).toHaveBeenCalledTimes(1);
+      hub.Stop();
+      expect(hub.ScheduledCount()).toBe(0);
+      hub.SchedulePublish("alerts", "x", Date.now() + 1_000);
+      expect(hub.ScheduledCount()).toBe(0);
+    });
   });
 });

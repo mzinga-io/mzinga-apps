@@ -63,11 +63,15 @@ run("real-time mode (RT1)", () => {
   let anonymous: Client;
   let admin: Client;
   const past = () => new Date(Date.now() - 60_000).toJSON();
-  const createAlert = async (title: string, isPrivate: boolean) => {
+  const createAlert = async (
+    title: string,
+    isPrivate: boolean,
+    publishDate = past(),
+  ) => {
     const { status, json } = await call("POST", "/alerts", {
       title,
       content: "realtime test",
-      publishDate: past(),
+      publishDate,
       isPrivate,
     });
     expect(status).toBe(201);
@@ -145,6 +149,23 @@ run("real-time mode (RT1)", () => {
     created.splice(created.indexOf(privateId), 1);
     await waitFor(admin, "alerts:delete", privateId);
     expect(seen(anonymous, "alerts:delete", privateId)).toBe(false);
+  });
+
+  it("announces a document to anonymous sockets when its publish date passes", async () => {
+    const publishAt = Date.now() + 6_000;
+    const id = await createAlert(
+      "realtime scheduled",
+      false,
+      new Date(publishAt).toJSON(),
+    );
+    await waitFor(admin, "alerts", id);
+    expect(seen(anonymous, "alerts", id)).toBe(false);
+    await waitFor(anonymous, "alerts", id, 20_000);
+    expect(Date.now()).toBeGreaterThanOrEqual(publishAt);
+    // Only once for those who already had it.
+    expect(
+      admin.events.filter((e) => e.event === "alerts" && e.data?.id === id),
+    ).toHaveLength(1);
   });
 });
 

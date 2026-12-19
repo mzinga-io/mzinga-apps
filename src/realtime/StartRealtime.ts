@@ -5,6 +5,7 @@ import { Server } from "socket.io";
 import { ChangeFeed } from "./ChangeFeed";
 import { ANONYMOUS, Credentials, type Audience } from "./Credentials";
 import { ModelFreshness } from "./Freshness";
+import { ModelPublishDates } from "./PublishDates";
 import { REALTIME_IDENTITY_PATH } from "./IdentityEndpoint";
 import type { RealtimeOptions } from "./RealtimeOptions";
 import { RealtimeHub, type Reader } from "./RealtimeHub";
@@ -142,6 +143,7 @@ export const StartRealtime = (args: {
     visibleCacheSize: options.visibleCacheSize,
     readDelayMs: options.readDelayMs,
     isCurrent: options.readDelayMs > 0 ? ModelFreshness(payload) : undefined,
+    ...ModelPublishDates(payload),
     log,
   });
 
@@ -235,6 +237,7 @@ export const StartRealtime = (args: {
     io,
     Stop: async () => {
       clearInterval(recheck);
+      hub.Stop();
       await feed.Stop();
       await new Promise<void>((resolve) => io.close(() => resolve()));
     },
