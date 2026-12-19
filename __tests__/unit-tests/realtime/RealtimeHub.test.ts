@@ -220,6 +220,27 @@ describe("RealtimeHub", () => {
     expect(hub.AudiencesInUse().size).toBe(0);
   });
 
+  it("waits the read delay from each change's arrival, without adding up queued waits", async () => {
+    const { hub, api, sent } = setup({ readDelayMs: 150 });
+    hub.AddSocket("a", ANONYMOUS);
+    await hub.Subscribe("a", "alerts");
+    for (const id of ["1", "2", "3"])
+      api.docs.set(id, { collection: "alerts", id });
+    const start = Date.now();
+    const done = Promise.all(
+      ["1", "2", "3"].map((id) =>
+        hub.OnChange({ collection: "alerts", id, operation: "insert" }),
+      ),
+    );
+    await new Promise((r) => setTimeout(r, 100));
+    expect(sent).toHaveLength(0);
+    await done;
+    const elapsed = Date.now() - start;
+    expect(sent.map((s) => s.data.id)).toEqual(["1", "2", "3"]);
+    expect(elapsed).toBeGreaterThanOrEqual(140);
+    expect(elapsed).toBeLessThan(400);
+  });
+
   it("keeps the order of changes within a collection and survives a failing read", async () => {
     const order: string[] = [];
     let fail = true;

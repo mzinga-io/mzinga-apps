@@ -36,6 +36,7 @@ describe("RealtimeSettings", () => {
       authRecheckSeconds: 60,
       warmupLimit: 1000,
       visibleCacheSize: 10000,
+      readDelayMs: 2000,
       path: "/socket.io",
     });
   });
@@ -53,5 +54,20 @@ describe("RealtimeSettings", () => {
     expect(settings.allowedOrigins).toEqual(["https://a.example.com"]);
     expect(settings.authRecheckSeconds).toBe(60);
     expect(settings.warmupLimit).toBe(50);
+  });
+
+  it("accepts a read delay of 0 and ignores invalid ones", () => {
+    expect(
+      RealtimeSettings.Parse({ REALTIME_READ_DELAY_MS: "0" }).readDelayMs,
+    ).toBe(0);
+    expect(
+      RealtimeSettings.Parse({ REALTIME_READ_DELAY_MS: "500" }).readDelayMs,
+    ).toBe(500);
+    expect(
+      RealtimeSettings.Parse({ REALTIME_READ_DELAY_MS: "-1" }).readDelayMs,
+    ).toBe(2000);
+    expect(
+      RealtimeSettings.Parse({ REALTIME_READ_DELAY_MS: "soon" }).readDelayMs,
+    ).toBe(2000);
   });
 });

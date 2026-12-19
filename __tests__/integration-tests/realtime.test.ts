@@ -9,6 +9,9 @@ const { PAYLOAD_PUBLIC_SERVER_URL, API_KEY, REALTIME_URL, API_MODE_URL } =
   process.env;
 const ADMIN = `api-clients API-Key ${API_KEY}`;
 const run = REALTIME_URL && API_MODE_URL ? describe : describe.skip;
+// The service reads each change REALTIME_READ_DELAY_MS (2 s by default) after it arrives,
+// and some tests wait for several changes in a row.
+jest.setTimeout(30_000);
 
 const call = async (method: string, path: string, body?: unknown) => {
   const res = await fetch(`${PAYLOAD_PUBLIC_SERVER_URL}/api${path}`, {

@@ -30,7 +30,20 @@ export type HubDeps = {
   allowList: string[];
   warmupLimit: number;
   visibleCacheSize: number;
+  /**
+   * Wait after a change arrives before reading it, in ms, so a secondary has applied it
+   * (reads use the connection's read preference). Counted from the arrival, so queued
+   * changes don't add up their waits.
+   */
+  readDelayMs?: number;
   log?: { warn: (msg: string) => void; debug?: (msg: string) => void };
+};
+
+const waitUntil = (due: number): Promise<void> => {
+  const wait = due - Date.now();
+  return wait > 0
+    ? new Promise((resolve) => setTimeout(resolve, wait))
+    : Promise.resolve();
 };
 
 /** Insertion-ordered set with a size bound: the oldest IDs are forgotten first. */
@@ -166,8 +179,10 @@ export class RealtimeHub {
 
   /** Queues a change; resolves when it has been sent. */
   OnChange(change: Change): Promise<void> {
+    const due = Date.now() + (this.deps.readDelayMs || 0);
     const previous = this.queues.get(change.collection) || Promise.resolve();
     const next = previous
+      .then(() => waitUntil(due))
       .then(() => this.dispatch(change))
       .catch((error) =>
         this.deps.log?.warn(
