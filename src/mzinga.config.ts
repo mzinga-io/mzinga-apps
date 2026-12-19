@@ -132,6 +132,8 @@ const config = {
     bundler: webpackBundler(),
     user: Slugs.Users,
     indexHTML: path.resolve(__dirname, "./index.html"),
+    // Backoffice palette (red, blue, black, grey, yellow); loaded after the admin styles.
+    css: path.resolve(__dirname, "./admin/theme.scss"),
     meta: {
       titleSuffix: Meta?.TitleSuffix,
       favicon: "/assets/favicon.ico",

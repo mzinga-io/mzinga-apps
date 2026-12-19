@@ -234,6 +234,10 @@ Use this method for quick tests where you do not need to keep your data.
 - If you change ports or credentials, update your `.env` and `docker-compose.yml` accordingly.
 - For advanced configuration, see the comments in `docker-compose.yml` and `src/mzinga.config.ts`.
 
+### Backoffice look
+
+The backoffice uses the Mzinga palette, in [`src/admin/theme.scss`](src/admin/theme.scss): steel greys and black for text and surfaces, blue for primary actions and keyboard focus, a red bar across the top and red for the current page and errors, yellow for warnings and for keyboard focus in the dark theme. Success messages stay green. The colours keep text at a contrast of at least 4.5:1 in the light and dark themes. The logo and icon come from `PAYLOAD_PUBLIC_CUSTOM_LOGO_SRC` and `PAYLOAD_PUBLIC_CUSTOM_ICON_SRC`.
+
 ### Internal endpoints
 
 | Key                                | Default  | Effect |
