@@ -9,9 +9,11 @@ We welcome responsible disclosures and are committed to resolving security issue
 
 | Version                              | Security fixes                    |
 | ------------------------------------ | --------------------------------- |
-| Latest mzinga-apps release (0.x)     | Yes                               |
+| Latest mzinga-apps release (1.x)     | Yes                               |
 | Older releases                       | No: upgrade to the latest release |
 | Helm chart `mzinga` (latest release) | Yes                               |
+
+mzinga-apps 1.0.0 is the 0.x line renumbered, without changes: Mzinga 2.0 ships core, apps and the chart together as 2.0.0.
 
 Fixes ship as a new mzinga-apps release (container images) and, when the chart changes or its default image moves, a new `mzinga` chart release. The core packages (`mzinga`, `@mzinga/*`) follow [mzinga-core's policy](https://github.com/mzinga-io/mzinga-core/blob/main/SECURITY.md).
 

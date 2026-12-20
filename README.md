@@ -213,6 +213,7 @@ Use this method for quick tests where you do not need to keep your data.
 
 ## Additional Notes
 
+- **Versions:** mzinga-apps 1.0.0 is the 0.x line renumbered, without changes, so that Mzinga 2.0 can ship core, apps and the Helm chart together as 2.0.0.
 - For development, you can use the default values provided in the `.env` example. You can use the `.env.template` file as a starting point and edit it accordingly.
 - If you change ports or credentials, update your `.env` and `docker-compose.yml` accordingly.
 - For advanced configuration, see the comments in `docker-compose.yml` and `src/mzinga.config.ts`.
