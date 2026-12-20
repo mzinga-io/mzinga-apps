@@ -1,5 +1,3 @@
-# Mzinga 2.0: core, apps and the Helm chart go GA together as 2.0.0.
-next-version: 2.0.0
 calculation:
   commit-message-incrementing: Enabled
   increment: None
