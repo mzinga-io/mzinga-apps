@@ -378,7 +378,7 @@ const EventSubscriptions: CollectionConfig = {
           return "Signing applies to HTTP targets only";
         }
         if (String(a.siblingData?.envelopeVersion ?? "1") !== "2") {
-          return "Signing needs envelope v2 (v1 requests stay unchanged in 1.x)";
+          return "Signing needs envelope v2 (v1 requests are never signed)";
         }
         return true;
       },
