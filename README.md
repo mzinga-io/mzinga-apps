@@ -273,7 +273,7 @@ The management API lists roles read-only: `GET /api/management/v1/roles` (built-
 
 A role without capabilities grants nothing on its own: use it in custom entity `accessByRoles`. Only admins can change a user's roles. A user can't be given a role that doesn't exist; roles from single sign-on that don't exist in Mzinga are ignored (logged as a warning).
 
-**Removed variables.** Mzinga apps 2.0 no longer reads `PAYLOAD_PUBLIC_ADDITIONAL_ROLES`, `PAYLOAD_PUBLIC_ADMIN_PANEL_ROLES`, `PAYLOAD_PUBLIC_CONTENT_WRITE_ROLES` or `PAYLOAD_PUBLIC_API_KEY_SELF_SERVICE_ROLES`: roles and their capabilities live only in the `roles` collection. Their values are copied there once, at the first start of 1.0 (see [Upgrading from 0.x](#upgrading-from-0x)), and a warning is logged while they're still set.
+**Removed variables.** Mzinga apps 2.0 no longer reads `PAYLOAD_PUBLIC_ADDITIONAL_ROLES`, `PAYLOAD_PUBLIC_ADMIN_PANEL_ROLES`, `PAYLOAD_PUBLIC_CONTENT_WRITE_ROLES` or `PAYLOAD_PUBLIC_API_KEY_SELF_SERVICE_ROLES`: roles and their capabilities live only in the `roles` collection. Their values are copied there once, at the first start of 2.0 (see [Upgrading from 0.x](#upgrading-from-0x)), and a warning is logged while they're still set.
 
 ### Audit log
 
@@ -333,7 +333,7 @@ Operations a definition doesn't set depend on `CUSTOM_ENTITIES_DEFAULT_ACCESS`:
 | Value | Unset operations |
 |---|---|
 | `closed` (default since Mzinga apps 2.0) | Staff only (roles that can create, edit and delete content). |
-| `open` | The 1.x behaviour, kept for one more major: any logged-in user when the definition has no `accessByRoles`; **nobody, admins included,** when it has. |
+| `open` | The 0.x behaviour, kept for one more major: any logged-in user when the definition has no `accessByRoles`; **nobody, admins included,** when it has. |
 
 The JSON editor offers templates that set every operation explicitly ("staff" means `admin` and `editor`):
 
@@ -421,7 +421,7 @@ Publishing, changing or deleting a custom entity definition (**Admin > Custom En
 - **Relationships:** an entity can only point to collections that exist. A definition can't be deleted while another definition references it: remove the relationship first.
 - **Admin UI:** the backoffice reads the definitions when the page loads; reload the page to see a new entity.
 - **Cache plugin:** entities added this way aren't cached by the Redis cache plugin (they're always read from the database).
-- `CUSTOM_ENTITIES_LIVE_REGISTRATION=false` turns this off: every definition is read at startup, as in 1.x, and changes need a restart.
+- `CUSTOM_ENTITIES_LIVE_REGISTRATION=false` turns this off: every definition is read at startup, as in 0.x, and changes need a restart.
 
 ## Deployment modes
 
@@ -435,7 +435,7 @@ One image, three ways to run it. `MZINGA_MODE` chooses what a process serves:
 
 A single process (local, Docker Compose) keeps the default. In a cluster, the backoffice host runs `backoffice`, the public API host `api`, and the WebSocket host `realtime`; the Helm chart sets this per deployment. Health probes (`/probes/health`, `/probes/ready`) answer in every mode. An unknown value stops the process at start.
 
-A `realtime` process only reads: it doesn't run the scheduled tasks, the 1.x migrations, the custom entity file import or the outbox relay, and doesn't write an instance heartbeat. `api` and `backoffice` processes start everything, as before.
+A `realtime` process only reads: it doesn't run the scheduled tasks, the upgrade migrations from 0.x, the custom entity file import or the outbox relay, and doesn't write an instance heartbeat. `api` and `backoffice` processes start everything, as before.
 
 ### Real-time (`MZINGA_MODE=realtime`)
 
@@ -475,6 +475,78 @@ socket.on("unauthorized", () => {}); // the credential stopped working: the sock
 | `REALTIME_VISIBLE_CACHE_SIZE`   | `10000`      | Document IDs remembered per audience and collection for deletes. |
 | `REALTIME_READ_DELAY_MS`        | `2000`       | Wait after each change before reading it, so the secondaries have applied it. Counted from the change's arrival; `0` reads at once. |
 | `REALTIME_PATH`                 | `/socket.io` | Socket.IO path. |
+
+### Messages: from the WSS service to `realtime`
+
+The separate WSS service (`mzinga-wss-publisher`, used with Mzinga 0.x) is replaced by `MZINGA_MODE=realtime` in Mzinga 2.0. Clients keep Socket.IO and the event named after the collection, but the message changes. The same alert change as in [Message samples](#message-samples-an-alert-v1-and-v2):
+
+**WSS service (0.x):** event `alerts`, the MongoDB document as stored.
+
+```json
+{
+  "_id": "6b2798db399afb85f51b78f6",
+  "title": {
+    "en": "Planned maintenance"
+  },
+  "alertType": {
+    "_id": "6b2798d8399afb85f51b78f5",
+    "type": "maintenance",
+    "iconURL": "https://cdn.example.com/icons/maintenance.svg",
+    "createdAt": "2026-12-20T08:59:04.628Z",
+    "updatedAt": "2026-12-20T08:59:04.628Z",
+    "__v": 0
+  },
+  "content": {
+    "en": "The service is read-only on Sunday from 02:00 to 05:00 UTC."
+  },
+  "destinationURL": "https://status.example.com",
+  "publishDate": "2026-12-20T09:00:00.000Z",
+  "isPrivate": false,
+  "createdAt": "2026-12-20T08:59:07.089Z",
+  "updatedAt": "2026-12-20T08:59:12.536Z",
+  "__v": 0
+}
+```
+
+**`realtime` (2.0):** event `alerts`, the document as `GET /api/alerts/<id>` returns it to this client.
+
+```json
+{
+  "id": "6b2798db399afb85f51b78f6",
+  "title": "Planned maintenance",
+  "alertType": {
+    "id": "6b2798d8399afb85f51b78f5",
+    "type": "maintenance",
+    "iconURL": "https://cdn.example.com/icons/maintenance.svg",
+    "createdAt": "2026-12-20T08:59:04.628Z",
+    "updatedAt": "2026-12-20T08:59:04.628Z"
+  },
+  "content": "The service is read-only on Sunday from 02:00 to 05:00 UTC.",
+  "destinationURL": "https://status.example.com",
+  "publishDate": "2026-12-20T09:00:00.000Z",
+  "isPrivate": false,
+  "createdAt": "2026-12-20T08:59:07.089Z",
+  "updatedAt": "2026-12-20T08:59:12.536Z"
+}
+```
+
+When the alert is deleted, or the client can no longer read it, `realtime` also sends the event `alerts:delete`:
+
+```json
+{ "id": "6b2798db399afb85f51b78f6" }
+```
+
+| | WSS service (0.x) | `realtime` (2.0) |
+| --- | --- | --- |
+| Document ID | `_id` | `id` |
+| Localized fields | an object with every locale (`{ "en": "..." }`) | the value in the client's locale (`auth.locale`, else the default locale) |
+| Relationships | `alertType` and `thumb` replaced by the stored documents (`_id`, `__v`) | as the REST API populates them (depth 1) |
+| Internal keys | `__v` | none |
+| Receivers | every connected client | clients that subscribed to `alerts`, through the REST API's access rules |
+| Deletes | not sent | `alerts:delete` with `{ "id" }` |
+| Connection | no credential | optional `auth.token`; anonymous clients get what anonymous requests see |
+
+Moving a client: connect to the `realtime` host, call `emitWithAck("subscribe", ["alerts"])` (or set `REALTIME_DEFAULT_COLLECTIONS=alerts` for clients that can't be changed yet), read `id` instead of `_id`, read localized fields as plain values, and handle `alerts:delete`.
 
 ## Upgrading from 0.x
 
@@ -583,13 +655,135 @@ v2 sends a [CloudEvents 1.0](https://cloudevents.io/) event in structured mode, 
 }
 ```
 
-- **Staying on v1:** set **Envelope version** to v1 on a subscription (or `envelopeVersion: 1` in the management API), or set `HOOKS_ENVELOPE_VERSION=1` to keep all `HOOKSURL_*` subscriptions on v1. A v1 and a v2 subscription for the same event both deliver, so consumers can move one at a time. After upgrading to 1.0, check for a `HOOKSURL_*` variable and a stored subscription with the same target: the variable is now v2 and the stored one keeps v1, so the target receives both formats.
+- **Staying on v1:** set **Envelope version** to v1 on a subscription (or `envelopeVersion: 1` in the management API), or set `HOOKS_ENVELOPE_VERSION=1` to keep all `HOOKSURL_*` subscriptions on v1. A v1 and a v2 subscription for the same event both deliver, so consumers can move one at a time. After upgrading to 2.0, check for a `HOOKSURL_*` variable and a stored subscription with the same target: the variable is now v2 and the stored one keeps v1, so the target receives both formats.
 - **RabbitMQ:** v2 events go to the durable topic exchange `mzinga_events_v2` (same routing keys), never to `mzinga_events`, so v1 consumers never receive them. Properties: `contentType: application/cloudevents+json`, `messageId` (the event `id`), `correlationId`, `type`, `timestamp`, and the headers `mzinga-tenant`, `mzinga-origin` and `mzinga-hops`. The exchange is declared on the first v2 event.
 - **HTTP:** the envelope is POSTed with `Content-Type: application/cloudevents+json`.
 - **`id`** is a ULID, the same for every v2 delivery of one event: use it to drop duplicates.
 - **`origin`** says who caused the write: `user:<id>`, `apikey:<id>` (user API key), `apiclient:<name>`, `integration:<name>` (API client with the `integration` role), `anonymous`, or `system` (Local API). Only an `integration` API client can add to it, with the `X-Mzinga-Origin` header (`integration:<name>:<header>`).
 - **`hops` and loops:** a consumer that writes back to Mzinga because of an event sends `X-Mzinga-Hops: <hops + 1>` (and `X-Correlation-Id: <correlationid>`). When a write arrives with `hops` at or above `HOOKS_MAX_HOPS` (default `5`), its v2 events are skipped and a warning is logged. v1 events are always sent.
 - **`correlationid`** comes from `X-Correlation-Id`, otherwise from the OpenTelemetry trace, otherwise it is the event `id`.
+
+### Message samples: an alert, v1 and v2
+
+An editor changes the `content` of an alert (`PATCH /api/alerts/<id>`). These are the messages that the `alerts` / `afterChange` subscriptions deliver, captured from Mzinga apps 2.0 (tenant `example`, `ENV=staging`).
+
+**The v1 payload.** v1 HTTP posts it as the body; v1 RabbitMQ wraps it in `{ "type", "data" }`; v2 carries it unchanged under `data`.
+
+```json
+{
+  "hook": {
+    "envKey": "HOOKSURL_ALERTS_AFTERCHANGE",
+    "key": "alerts",
+    "type": "afterChange"
+  },
+  "doc": {
+    "id": "6b2798db399afb85f51b78f6",
+    "title": "Planned maintenance",
+    "alertType": {
+      "id": "6b2798d8399afb85f51b78f5",
+      "type": "maintenance",
+      "iconURL": "https://cdn.example.com/icons/maintenance.svg",
+      "createdAt": "2026-12-20T08:59:04.628Z",
+      "updatedAt": "2026-12-20T08:59:04.628Z"
+    },
+    "content": "The service is read-only on Sunday from 02:00 to 05:00 UTC.",
+    "destinationURL": "https://status.example.com",
+    "publishDate": "2026-12-20T09:00:00.000Z",
+    "isPrivate": false,
+    "createdAt": "2026-12-20T08:59:07.089Z",
+    "updatedAt": "2026-12-20T08:59:12.536Z"
+  },
+  "previousDoc": {
+    "id": "6b2798db399afb85f51b78f6",
+    "title": "Planned maintenance",
+    "alertType": "6b2798d8399afb85f51b78f5",
+    "content": "The service is read-only on Sunday from 02:00 to 04:00 UTC.",
+    "destinationURL": "https://status.example.com",
+    "publishDate": "2026-12-20T09:00:00.000Z",
+    "isPrivate": false,
+    "createdAt": "2026-12-20T08:59:07.089Z",
+    "updatedAt": "2026-12-20T08:59:07.089Z"
+  },
+  "operation": "update"
+}
+```
+
+- `doc` is the document after the change, with relationships populated (`alertType`); `previousDoc` is the stored version before it, with IDs only.
+- `operation` is `create` or `update`; on `create`, `previousDoc` is `{}`. Keys without a value (`data`, `originalDoc`, `findMany`) are left out.
+
+**v1 over HTTP:** `POST <url>` with `Content-Type: application/json` and the v1 payload as body. No event ID, no signature.
+
+**v1 over RabbitMQ:** exchange `mzinga_events` (also routed to `mzinga_events_durable`), routing key `HOOKSURL_ALERTS_AFTERCHANGE`, `contentType: application/json`, and this body:
+
+```jsonc
+{
+  "type": "HOOKSURL_ALERTS_AFTERCHANGE",
+  "data": { "hook": { ... }, "doc": { ... }, "previousDoc": { ... }, "operation": "update" }
+}
+```
+
+**v2 over HTTP:** the CloudEvents envelope, with the Standard Webhooks headers when the subscription signs its deliveries:
+
+```http
+POST <url>
+Content-Type: application/cloudevents+json
+webhook-id: 01MA9ATB93XTB5CGCAD4K9WB0J
+webhook-timestamp: 1797757152
+webhook-signature: v1,zNdvKp1typdK6VrLNlRD8pK1hvZvzv3+mENEgt8w6UE=
+```
+
+```jsonc
+{
+  "specversion": "1.0",
+  "id": "01MA9ATB93XTB5CGCAD4K9WB0J",
+  "source": "mzinga/example/staging",
+  "type": "HOOKSURL_ALERTS_AFTERCHANGE",
+  "subject": "alerts/6b2798db399afb85f51b78f6",
+  "time": "2026-12-20T08:59:12.547Z",
+  "datacontenttype": "application/json",
+  "tenant": "example",
+  "origin": "user:6b262fe84195ea5bc00b3253",
+  "hops": 0,
+  "correlationid": "01MA9ATB93XTB5CGCAD4K9WB0J",
+  "schemaversion": "2",
+  "data": { "hook": { ... }, "doc": { ... }, "previousDoc": { ... }, "operation": "update" }
+}
+```
+
+**v2 over RabbitMQ:** the same envelope as body, on exchange `mzinga_events_v2`, with these properties:
+
+```json
+{
+  "exchange": "mzinga_events_v2",
+  "routingKey": "HOOKSURL_ALERTS_AFTERCHANGE",
+  "properties": {
+    "contentType": "application/cloudevents+json",
+    "messageId": "01MA9ATB93XTB5CGCAD4K9WB0J",
+    "correlationId": "01MA9ATB93XTB5CGCAD4K9WB0J",
+    "type": "HOOKSURL_ALERTS_AFTERCHANGE",
+    "timestamp": 1797757152,
+    "headers": {
+      "mzinga-hops": 0,
+      "mzinga-origin": "user:6b262fe84195ea5bc00b3253",
+      "mzinga-tenant": "example"
+    }
+  }
+}
+```
+
+`id`, `webhook-id` and `messageId` are the same ULID for every v2 delivery of the event. Without an `X-Correlation-Id` on the request, `correlationid` is the event `id`.
+
+| | v1 | v2 |
+| --- | --- | --- |
+| HTTP body | the payload | the envelope, payload under `data` |
+| RabbitMQ body | `{ "type", "data": payload }` | the envelope, payload under `data` |
+| RabbitMQ exchange | `mzinga_events` (and `mzinga_events_durable`) | `mzinga_events_v2` |
+| Content type | `application/json` | `application/cloudevents+json` |
+| Event ID for duplicates | none | `id` (`messageId`, `webhook-id`) |
+| Signature | none | `webhook-signature`, when signing is on |
+| Context | none | `source`, `subject`, `tenant`, `origin`, `hops`, `correlationid` |
+
+A RabbitMQ consumer reads the payload at `body.data` in both versions. An HTTP receiver moving to v2 reads `body.data` instead of `body`, and should drop duplicates by `id`.
 
 ### Guaranteed delivery (outbox)
 
@@ -601,7 +795,7 @@ v2 events are delivered at least once through a transactional outbox:
 
 Transactions need a MongoDB replica set (as in production). On a standalone MongoDB, a warning is logged at startup and records are written without a transaction.
 
-v1 deliveries go through the outbox too since Mzinga apps 2.0: same message and request, now retried, so a consumer may see a duplicate. `HOOKS_V1_VIA_OUTBOX=false` keeps the 1.x direct path: sent from the hook, once, with no retry.
+v1 deliveries go through the outbox too since Mzinga apps 2.0: same message and request, now retried, so a consumer may see a duplicate. `HOOKS_V1_VIA_OUTBOX=false` keeps the 0.x direct path: sent from the hook, once, with no retry.
 
 The relay runs in every API and backoffice process; several relays share the work safely through leases. Settings:
 
@@ -615,7 +809,7 @@ The relay runs in every API and backoffice process; several relays share the wor
 | `OUTBOX_LEASE_MS`                              | `60000`           | How long a relay holds a record; a crashed relay's records are taken over after it. |
 | `OUTBOX_POLL_MS`                               | `1000`            | Poll interval; a change stream wakes the relay earlier on a replica set.            |
 | `OUTBOX_RETENTION_DAYS`                        | `7`               | How long delivered records are kept.                                                |
-| `HOOKS_V1_VIA_OUTBOX`                          | `true`            | Send v1 deliveries through the outbox. `false` keeps the 1.x direct path.           |
+| `HOOKS_V1_VIA_OUTBOX`                          | `true`            | Send v1 deliveries through the outbox. `false` keeps the 0.x direct path.           |
 
 ### Event subscriptions
 
@@ -623,7 +817,7 @@ The relay runs in every API and backoffice process; several relays share the wor
 
 - `key`: stable, unique identifier (lower-case letters, digits, dashes), generated when empty.
 - `collectionSlug` (any collection, custom entities and plugins included), optional top-level `field` for field hooks, and one or more `events`.
-- Target `http` (with `url`) or `rabbitmq`, `envelopeVersion` (`1` by default in 1.x; `2` goes through the outbox), `enabled`.
+- Target `http` (with `url`) or `rabbitmq`, `envelopeVersion` (`2` by default; `1` keeps the 0.x message), `enabled`.
 - `managedBy`: set for subscriptions owned by a pipeline; they can only be changed there.
 
 Each subscription delivers on its own: it is never merged with an env subscription to the same target.
@@ -667,7 +861,7 @@ Responses carry an `ETag`; `PUT`, `PATCH` and `DELETE` accept `If-Match` and ans
 
 Statuses: `pending`, `delivered`, `dead` (gave up after `OUTBOX_MAX_ATTEMPTS`), `cancelled` (the subscription was disabled or deleted before delivery). Pages are cursor-based: pass `nextCursor` as `cursor`.
 
-**Signing** (v2 HTTP deliveries; v1 requests stay unchanged in 1.x). With **Sign deliveries** on, every delivery carries [Standard Webhooks](https://github.com/standard-webhooks/standard-webhooks/blob/main/spec/standard-webhooks.md) headers: `webhook-id` (the event id), `webhook-timestamp` (seconds) and `webhook-signature: v1,<base64 HMAC-SHA256 of "<id>.<timestamp>.<body>">`. Receivers can verify them with any Standard Webhooks library, using the secret (`whsec_...`).
+**Signing** (v2 HTTP deliveries; v1 requests are never signed). With **Sign deliveries** on, every delivery carries [Standard Webhooks](https://github.com/standard-webhooks/standard-webhooks/blob/main/spec/standard-webhooks.md) headers: `webhook-id` (the event id), `webhook-timestamp` (seconds) and `webhook-signature: v1,<base64 HMAC-SHA256 of "<id>.<timestamp>.<body>">`. Receivers can verify them with any Standard Webhooks library, using the secret (`whsec_...`).
 
 - Enabling signing creates a secret; the management API returns it once (`secret` in the response). Secrets are stored encrypted and never shown again.
 - `POST /event-subscriptions/:id/rotate-secret` with `{ "graceSeconds": 86400 }` (default 24 h, at most 7 days) returns a new secret; the previous one also signs during the grace period, so `webhook-signature` then carries two signatures. The backoffice has the same action (**Generate new secret**).
@@ -734,6 +928,176 @@ Collections that hold data owned by another system (an ERP, a CRM, a data pipeli
    - `INGESTION_CONCURRENCY` (default `8`, at most `32`) limits how many items of one call are written at the same time.
 
 Collections without `custom.externalIdField` are not changed.
+
+## Receiving webhooks from other systems
+
+Tools such as GitLab, Azure DevOps and Jira can push their events to Mzinga with their own webhooks, with no code in between: each event becomes a document of a custom entity, and from there it is served by the REST and GraphQL APIs, sent to event subscriptions and to real-time clients like any other document. Mzinga 0.x tenants used this model; it works the same in 2.0, with an API client instead of a user API key.
+
+1. **Define a custom entity per source** (**Admin > Custom Entities**, or `POST /api/customEntities` as an admin) whose fields are the top-level keys of the payload you want to keep. Use `json` fields for nested objects. Mzinga keeps the fields the entity defines and ignores the rest of the payload, including a top-level `id`: documents get their own ID. Publish the definition (`"_status": "published"`); it is served within about a second (`applyStatus: "applied"`).
+2. **Create an API client** for the source (**Admin > API clients**), with the `integration` role, and give that role `create` in the entity's `accessByRoles` (plus `update` and `delete` for upserts). Generate its key.
+3. **Point the webhook at Mzinga:** `POST https://<api host>/api/<slug>` with the header `Authorization: api-clients API-Key <key>`. A request without a valid key answers `403`.
+
+Two models:
+
+- **One document per event** (`POST /api/<slug>`): the payload as the tool sends it, as an event log. Works with any tool that can add a header.
+- **One document per item, kept current** (`POST /api/<slug>/upsert`, see [Bulk upsert by external ID](#bulk-upsert-by-external-id)): needs a tool that lets you write the body, such as Jira Automation, because the body must be `{ "docs": [ ... ] }`.
+
+Things to know:
+
+- The API key is the authentication. Mzinga doesn't check the tools' own secrets or signatures (`X-Gitlab-Token`, signing tokens). Use HTTPS, one API client per source, and rotate the key from the backoffice.
+- Header values are visible to whoever can edit the webhook in the tool: give the API client only the `integration` role and only the entities it writes.
+- Coming from 0.x, where integrations sent `Authorization: users API-Key <key>`: at the first start, Mzinga apps 2.0 copies each enabled user key to an API client `user:<email>` with the same roles and the same key, so only the header changes (see [API clients](#api-clients-application-credentials)).
+- Write access for `integration` comes only from the entity's `accessByRoles`; access rules can narrow it further.
+
+### GitLab (one document per event)
+
+Custom entity `gitlab-events`:
+
+```json
+{
+  "name": "GitLab events",
+  "slug": "gitlab-events",
+  "_status": "published",
+  "jsonDefinition": {
+    "json": {
+      "admin": { "useAsTitle": "object_kind", "group": "Integrations" },
+      "accessByRoles": {
+        "create": ["admin", "integration"],
+        "read": ["admin", "editor", "integration"],
+        "update": ["admin"],
+        "delete": ["admin"]
+      },
+      "fields": [
+        { "name": "object_kind", "type": "text", "required": true },
+        { "name": "event_type", "type": "text" },
+        { "name": "user", "type": "json" },
+        { "name": "project", "type": "json" },
+        { "name": "object_attributes", "type": "json" },
+        { "name": "labels", "type": "json" },
+        { "name": "changes", "type": "json" }
+      ]
+    }
+  }
+}
+```
+
+In GitLab, **Settings > Webhooks > Add new webhook** on the project or group:
+
+- **URL:** `https://api.tenant.example.com/api/gitlab-events`
+- **Custom headers:** `Authorization` = `api-clients API-Key <key>`
+- **Trigger:** for example **Issues events** and **Merge request events**.
+
+GitLab posts, for an issue (shortened):
+
+```json
+{
+  "object_kind": "issue",
+  "event_type": "issue",
+  "user": { "id": 1, "name": "Ada Example", "username": "ada" },
+  "project": { "id": 42, "name": "Portal", "path_with_namespace": "example-group/portal" },
+  "object_attributes": { "id": 301, "iid": 23, "title": "Login page times out", "state": "opened", "action": "update" },
+  "labels": [{ "id": 7, "title": "bug" }],
+  "changes": { "labels": { "previous": [], "current": [{ "id": 7, "title": "bug" }] } },
+  "repository": { "name": "Portal" }
+}
+```
+
+Mzinga answers `201` and stores the document with its own `id`, `createdAt` and `updatedAt`. `repository` isn't a field of the entity, so it isn't stored.
+
+### Azure DevOps (one document per event)
+
+Custom entity `azure-devops-events`, with the fields `eventType` (`text`, required), `notificationId` (`number`), `publisherId` (`text`), `message`, `resource` and `resourceContainers` (`json`), and `createdDate` (`date`); same `accessByRoles` as above.
+
+In Azure DevOps, **Project settings > Service hooks > Create subscription > Web Hooks**:
+
+- **Trigger:** for example **Work item created** or **Work item updated**, with filters if needed.
+- **URL:** `https://api.tenant.example.com/api/azure-devops-events`
+- **HTTP headers:** `Authorization:api-clients API-Key <key>` (one `key:value` per line).
+- **Resource details to send:** **All**.
+
+Azure DevOps posts (shortened):
+
+```json
+{
+  "subscriptionId": "00000000-0000-0000-0000-000000000000",
+  "notificationId": 5,
+  "id": "27646e0e-b520-4d2b-9411-bba7524947cd",
+  "eventType": "workitem.updated",
+  "publisherId": "tfs",
+  "message": { "text": "Bug #5 (Some great new idea!) updated by Jamal Hartnett." },
+  "resource": {
+    "workItemId": 5,
+    "rev": 2,
+    "fields": { "System.State": { "oldValue": "New", "newValue": "Approved" } },
+    "revision": { "fields": { "System.Title": "Some great new idea!", "System.WorkItemType": "Bug" } }
+  },
+  "resourceVersion": "1.0",
+  "resourceContainers": { "project": { "id": "be9b3917-87e6-42a4-a549-2bc06a7a878f" } },
+  "createdDate": "2026-12-20T09:00:00.000Z"
+}
+```
+
+The payload's own `id` isn't stored: the document gets a Mzinga ID, and `notificationId` stays as a field.
+
+### Jira (one document per issue, kept current)
+
+Jira Cloud's own webhooks can't send an `Authorization` header. Use a Jira **Automation** rule with the **Send web request** action, which can, and which lets you write the body, so each issue is one document kept up to date.
+
+Custom entity `jira-issues`, with `issueKey` as external ID:
+
+```json
+{
+  "name": "Jira issues",
+  "slug": "jira-issues",
+  "_status": "published",
+  "jsonDefinition": {
+    "json": {
+      "admin": { "useAsTitle": "summary", "group": "Integrations" },
+      "custom": { "externalIdField": "issueKey" },
+      "accessByRoles": {
+        "create": ["admin", "integration"],
+        "read": ["admin", "editor", "integration"],
+        "update": ["admin", "integration"],
+        "delete": ["admin", "integration"]
+      },
+      "fields": [
+        { "name": "issueKey", "type": "text", "required": true },
+        { "name": "summary", "type": "text" },
+        { "name": "status", "type": "text" },
+        { "name": "issueType", "type": "text" }
+      ]
+    }
+  }
+}
+```
+
+The Automation rule:
+
+- **Trigger:** for example **Work item created**, **Work item transitioned** and **Work item updated** (one rule per trigger, or a multi-trigger rule).
+- **Action: Send web request**
+  - **Web request URL:** `https://api.tenant.example.com/api/jira-issues/upsert`
+  - **HTTP method:** `POST`
+  - **Headers:** `Authorization` = `api-clients API-Key <key>`, `Content-Type` = `application/json`
+  - **Web request body:** **Custom data**:
+
+    ```text
+    { "docs": [ {
+      "issueKey": "{{issue.key}}",
+      "summary": {{issue.summary.asJsonString}},
+      "status": {{issue.status.name.asJsonString}},
+      "issueType": {{issue.issueType.name.asJsonString}}
+    } ] }
+    ```
+
+  `asJsonString` adds the quotes and escapes the text. For a deleted issue, a rule on **Work item deleted** sends `{ "docs": [ { "issueKey": "{{issue.key}}", "op": "delete" } ] }`.
+
+The first call creates the document, the next ones update it:
+
+```json
+{"created":0,"updated":1,"deleted":0,"notFound":0,"failed":0,"results":[{"index":0,"externalId":"PORTAL-123","status":"updated","id":"6b279ac9f57c5f2791e2aa12"}]}
+```
+
+References: [GitLab webhooks](https://docs.gitlab.com/user/project/integrations/webhooks/), [Azure DevOps Web Hooks](https://learn.microsoft.com/en-us/azure/devops/service-hooks/services/webhooks?view=azure-devops), [Jira Automation actions](https://support.atlassian.com/cloud-automation/docs/jira-automation-actions/) and [JSON smart value functions](https://support.atlassian.com/cloud-automation/docs/jira-smart-values-json-functions/).
 
 ---
 
