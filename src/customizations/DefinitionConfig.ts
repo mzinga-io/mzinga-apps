@@ -50,6 +50,10 @@ export const ToCollectionConfig = (data: Record<string, any>, slug: string) => {
     },
     upload: data.upload,
     auth: data.auth,
+    // Collection settings read by Mzinga, e.g. custom.externalIdField (bulk upsert).
+    ...(data.custom && typeof data.custom === "object"
+      ? { custom: data.custom }
+      : {}),
     fields: fields.map(transformToJSON),
   };
 };
