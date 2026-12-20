@@ -116,7 +116,7 @@ Every release is published as two public images, free to pull without credential
 | `ghcr.io/mzinga-io/mzinga-api` | The API (REST, GraphQL, management API, event delivery) |
 | `ghcr.io/mzinga-io/mzinga-backoffice` | The admin panel |
 
-Tags are the release versions (for example `2.0.0`); `latest` points to the newest stable release. Pre-releases of 2.0 (`2.0.0-alpha.N`, `2.0.0-beta.N`, `2.0.0-rc.N`) are published from the `release/2.0` branch and never tagged `latest`. Mzinga 2.0 ships core, apps and the Helm chart together as 2.0.0, so apps goes from 0.x straight to 2.0.0. The `1.0.0-alpha.N` and `1.0.0-beta.N` images published earlier are prereleases of the same version.
+Tags are the release versions (for example `2.0.0`); `latest` points to the newest stable release. Pre-releases of 2.0 (`2.0.0-alpha.N`, `2.0.0-beta.N`, `2.0.0-rc.N`) are published from the `release/2.0` branch and never tagged `latest`. Mzinga 2.0 ships core, apps and the Helm chart together as 2.0.0. Apps 1.0.0 is the last 0.x release renumbered, without changes, so that the three share the major version. The `1.0.0-alpha.N` and `1.0.0-beta.N` images were early 2.0 prereleases: use `2.0.0-*` instead.
 
 These are the official images from Mzinga 2.0 (apps 2.0) onward. Earlier versions were published only to `newesissrl.azurecr.io/mzinga/payload/gh/api` and `newesissrl.azurecr.io/mzinga/payload/gh/backoffice`. Every build is still pushed there too, for compatibility, until that registry is retired. To run Mzinga on Kubernetes, use the Helm chart in [mzinga-io/helm-charts](https://github.com/mzinga-io/helm-charts).
 
