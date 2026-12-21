@@ -561,6 +561,24 @@ At its first start, Mzinga apps 2.0 runs the migrations that 0.x left to scripts
 
 The old collections' documents stay in MongoDB; delete them once the upgrade is confirmed.
 
+### Several instances starting together
+
+Backoffice, API and real-time pods may start at the same time (a rollout, or several replicas). The migrations stay safe:
+
+- **One instance runs each migration; the others wait for it.** An instance claims a migration in `apps-migrations` (`legacy:<name>`) and renews the claim every 15 seconds while it runs. The others wait, logging `is running on another instance (<owner>): waiting for it`, and continue when it's done. If it fails, they continue without it and the next start retries it.
+- **A claim that is no longer renewed is taken over after 2 minutes**, so a pod killed in the middle of a migration doesn't block the others for long. The record's `owner` (`host:pid:random`) says which instance holds it.
+- **Pods aren't ready until their start is complete.** `/probes/startup` and the liveness probes answer as soon as the process listens, so Kubernetes doesn't restart a pod that is waiting; `/probes/ready` answers `503` until the migrations and the rest of the start are done, so no traffic reaches a pod that would still see the 0.x data.
+- **The custom entity definition files** (`<tenant>/custom-entities/definitions`) are imported by one instance at a time (lock `lock:custom-entity-files`), after the roles migration, so a definition that grants a role created from the environment is imported at the first start and is never imported twice.
+
+The migrations can also run before the new pods start, as a one-off job. The Helm chart does this in a pre-upgrade job (`migrations.job`); elsewhere, run in the API image:
+
+```bash
+node dist/scripts/runStartupMigrations.js      # MZINGA_CONFIG_PATH=dist/mzinga.config.js is set in the image
+npm run migrations:run                         # from a checkout
+```
+
+It uses the API's environment (database, roles variables), exits `0` when every migration is done (here or before) and `1` when one failed. Running it again, or running it while pods start, is safe.
+
 ## Webhook Notifications in Mzinga
 
 In the Mzinga domain, the term **webhook notification** refers to both traditional HTTP webhooks (HTTP POST requests to external URLs) and events published to RabbitMQ. This is a broader definition than in most software projects, where "webhook" typically means only HTTP callbacks. In Mzinga, both mechanisms are configured and triggered in the same way, allowing you to integrate with external systems using either HTTP or RabbitMQ.

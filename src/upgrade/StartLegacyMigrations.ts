@@ -5,15 +5,21 @@ import {
   RawUserKeySource,
 } from "../scripts/migrateUserApiKeys";
 import { MigrateWebhooks, RawWebhooksSource } from "../scripts/migrateWebhooks";
-import { MigrateRolesFromEnvironment } from "../utils/RolesRegistry";
+import {
+  MigrateRolesFromEnvironment,
+  RolesRegistry,
+} from "../utils/RolesRegistry";
+import { MZingaLogger } from "../utils/MZingaLogger";
 import { LegacyMigration, RunLegacyMigrations } from "./LegacyMigrations";
 
 // server.ts loads this module before Mzinga starts: light imports only (no
 // collections or configs, which pull in the admin UI styles).
 
 /**
- * The 1.x migrations apps 2.0 runs at startup (M2-1), in order. The built-in
- * roles are seeded by RolesRegistry.Start, before these.
+ * The 0.x migrations apps 2.0 runs at startup (M2-1), in order. The built-in
+ * roles are seeded by RolesRegistry.Start, before these. The first one runs
+ * before the custom entity file import (definitions may use the migrated
+ * roles); the others after the access rules are loaded.
  */
 export const LEGACY_MIGRATIONS: LegacyMigration[] = [
   {
@@ -61,5 +67,29 @@ export const LEGACY_MIGRATIONS: LegacyMigration[] = [
   },
 ];
 
+/** Run before the custom entity file import: the roles. */
+export const EARLY_MIGRATIONS = ["roles-from-environment"];
+
+const byPhase = (early: boolean) =>
+  LEGACY_MIGRATIONS.filter((m) => EARLY_MIGRATIONS.includes(m.name) === early);
+
+/** The roles migration; then reloads the roles another instance may have created. */
+export const StartEarlyMigrations = async (payload: Payload) => {
+  const outcome = await RunLegacyMigrations(payload, byPhase(true));
+  await RolesRegistry.Refresh(payload).catch((error) =>
+    MZingaLogger.Instance?.warn(
+      `[MIGRATIONS] Could not reload the roles: ${(error as Error)?.message}`,
+    ),
+  );
+  return outcome;
+};
+
+/** The other migrations, after the access rules are loaded. */
 export const StartLegacyMigrations = (payload: Payload) =>
-  RunLegacyMigrations(payload, LEGACY_MIGRATIONS);
+  RunLegacyMigrations(payload, byPhase(false));
+
+/** Every migration in order (the chart's migration Job). */
+export const RunAllLegacyMigrations = async (payload: Payload) => ({
+  ...(await StartEarlyMigrations(payload)),
+  ...(await StartLegacyMigrations(payload)),
+});

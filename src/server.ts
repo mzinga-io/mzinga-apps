@@ -35,7 +35,11 @@ import {
   InstanceHeartbeat,
 } from "./operations/InstanceHeartbeat";
 import { eventSubscriptionsSync } from "./hooks/WebHooksSync";
-import { StartLegacyMigrations } from "./upgrade/StartLegacyMigrations";
+import {
+  StartEarlyMigrations,
+  StartLegacyMigrations,
+} from "./upgrade/StartLegacyMigrations";
+import { RunExclusive } from "./upgrade/LegacyMigrations";
 import { messageBusService } from "./messageBusService";
 import { DBUtils } from "./utils/DBUtils";
 import { EnvUtils } from "./utils/EnvUtils";
@@ -115,6 +119,117 @@ if (ServeModes.ServesHttpApi(serveMode)) {
   app.use("/assets", express.static(path.resolve(__dirname, "../assets")));
   RegisterConfigRoutes(app);
 }
+// Probes answer from the start, also while the migrations run (they may take
+// minutes and wait for other pods): /probes/startup and the health probes
+// pass once Mzinga has its collections; /probes/ready waits for the end of the
+// startup.
+let startupComplete = false;
+const RegisterProbes = () => {
+  if (realtimeMode) {
+    // The old WebSocket service's liveness probe.
+    app.get("/probes/health", (_, res) => {
+      res.sendStatus(200);
+    });
+  }
+  app.get("/probes/backoffice/health", async (_, res) => {
+    if (!(await fs.stat(envConfigPath))) {
+      res.status(404).send(`${envConfigFileName} not found`);
+      return;
+    }
+    const envConfigContent = await fs.readFile(envConfigPath, {
+      encoding: "utf8",
+    });
+    try {
+      const script = new vm.Script(envConfigContent);
+      const ctx = vm.createContext({ window: {} });
+      script.runInContext(ctx);
+      assert.equal(
+        ctx.window._env_ != null,
+        true,
+        `The file "${envConfigFileName}" doesn't contain the mandatory "_env_" property`,
+      );
+    } catch (e) {
+      res.status(500).send({ msg: e.message, content: envConfigContent });
+      return;
+    }
+    res.status(200).send(`Valid "${envConfigFileName}" file found`);
+  });
+  app.get("/probes/api/health", async (req: PayloadRequest, res) => {
+    const collectionWithAuth = Object.values(payload.collections).find(
+      (c: Collection) => Boolean(c.config.auth),
+    );
+    if (!collectionWithAuth) {
+      res.status(404).send(`No collection with "auth" property found`);
+      return;
+    }
+    try {
+      await payload.find({
+        collection: (collectionWithAuth as any).config.slug,
+        limit: 1,
+        select: { _id: 1 },
+      });
+    } catch {
+      res
+        .status(500)
+        .send(`Cannot find "${(collectionWithAuth as any).config.slug}"`);
+      return;
+    }
+    res.sendStatus(200);
+  });
+  app.get("/probes/ready", (req: PayloadRequest, res) => {
+    if (!startupComplete) {
+      // Migrations and the first loads run before the pod takes traffic.
+      res.status(503).send("Starting");
+      return;
+    }
+    if (realtime && !realtime.feed.IsOpen()) {
+      res.status(503).send("Change stream not open");
+      return;
+    }
+    if (!AccessRulesRegistry.IsReady()) {
+      res.status(503).send("Access rules not loaded");
+      return;
+    }
+    if (customEntitiesSync && !customEntitiesSync.IsReady()) {
+      res.status(503).send("Custom entities not loaded");
+      return;
+    }
+    const { url } = payload.db;
+    if (!url) {
+      res.sendStatus(500);
+      return;
+    }
+    const values = mongoURLRegex.exec(url);
+    if (values.length <= 1) {
+      res
+        .status(500)
+        .send(
+          `mongoURL provided not fitting the regex ${mongoURLRegex.source}`,
+        );
+      return;
+    }
+    values.shift();
+    const [rawHost, port] = values;
+    let host = rawHost;
+    if (host.indexOf("@") > -1) {
+      host = host.split("@")[1];
+    }
+    const tcpClient = new net.Socket();
+    tcpClient.connect(+port, host, () => {
+      res.sendStatus(200);
+      tcpClient.destroy();
+    });
+  });
+
+  app.get("/probes/startup", (req: PayloadRequest, res) => {
+    if (!(payload.collections && Object.keys(payload.collections).length)) {
+      res.sendStatus(500);
+      return;
+    }
+    res.sendStatus(200);
+  });
+};
+RegisterProbes();
 let outboxRelay: OutboxRelay | null = null;
 let taskScheduler: TaskScheduler | null = null;
 let realtime: RealtimeService | null = null;
@@ -176,8 +291,15 @@ const start = async () => {
       // After the roles: definitions are validated against them. Writes once, so
       // the api and backoffice processes do it, not the real-time ones.
       if (!realtimeMode) {
+        // M2-1: the roles from the 0.x environment first, since definition
+        // files may use them. Waits if another instance is running it.
+        await StartEarlyMigrations(payload);
         try {
-          await ImportCustomEntityFiles(payload, customEntities);
+          // One instance at a time, so pods starting together don't import
+          // the same file twice.
+          await RunExclusive(payload, "custom-entity-files", () =>
+            ImportCustomEntityFiles(payload, customEntities),
+          );
         } catch (error) {
           MZingaLogger.Instance?.error(
             `[CUSTOM-ENTITIES] Could not move definition files into the collection: ${error}`,
@@ -192,8 +314,9 @@ const start = async () => {
       // ready (/probes/ready) until a refresh succeeds.
       await AccessRulesRegistry.Start(payload, process.env as any);
       if (!realtimeMode) {
-        // M2-1: pending 1.x migrations (admin-webhooks, user API keys,
-        // admin-operations), once, before the subscriptions load. Never throws.
+        // M2-1: pending 0.x migrations (admin-webhooks, user API keys,
+        // admin-operations), once, before the subscriptions load. Waits for
+        // the ones another instance is running. Never throws.
         await StartLegacyMigrations(payload);
         // Never throws: TTL index of the audit log.
         await StartAudit(payload);
@@ -249,103 +372,9 @@ const start = async () => {
         error: (msg) => MZingaLogger.Instance?.error(msg),
       },
     });
-    // The old WebSocket service's liveness probe.
-    app.get("/probes/health", (_, res) => {
-      res.sendStatus(200);
-    });
   }
-  app.get("/probes/backoffice/health", async (_, res) => {
-    if (!(await fs.stat(envConfigPath))) {
-      res.status(404).send(`${envConfigFileName} not found`);
-      return;
-    }
-    const envConfigContent = await fs.readFile(envConfigPath, {
-      encoding: "utf8",
-    });
-    try {
-      const script = new vm.Script(envConfigContent);
-      const ctx = vm.createContext({ window: {} });
-      script.runInContext(ctx);
-      assert.equal(
-        ctx.window._env_ != null,
-        true,
-        `The file "${envConfigFileName}" doesn't contain the mandatory "_env_" property`,
-      );
-    } catch (e) {
-      res.status(500).send({ msg: e.message, content: envConfigContent });
-      return;
-    }
-    res.status(200).send(`Valid "${envConfigFileName}" file found`);
-  });
-  app.get("/probes/api/health", async (req: PayloadRequest, res) => {
-    const collectionWithAuth = Object.values(payload.collections).find(
-      (c: Collection) => Boolean(c.config.auth),
-    );
-    if (!collectionWithAuth) {
-      res.status(404).send(`No collection with "auth" property found`);
-      return;
-    }
-    try {
-      await payload.find({
-        collection: (collectionWithAuth as any).config.slug,
-        limit: 1,
-        select: { _id: 1 },
-      });
-    } catch {
-      res
-        .status(500)
-        .send(`Cannot find "${(collectionWithAuth as any).config.slug}"`);
-      return;
-    }
-    res.sendStatus(200);
-  });
-  app.get("/probes/ready", (req: PayloadRequest, res) => {
-    if (realtime && !realtime.feed.IsOpen()) {
-      res.status(503).send("Change stream not open");
-      return;
-    }
-    if (!AccessRulesRegistry.IsReady()) {
-      res.status(503).send("Access rules not loaded");
-      return;
-    }
-    if (customEntitiesSync && !customEntitiesSync.IsReady()) {
-      res.status(503).send("Custom entities not loaded");
-      return;
-    }
-    const { url } = payload.db;
-    if (!url) {
-      res.sendStatus(500);
-      return;
-    }
-    const values = mongoURLRegex.exec(url);
-    if (values.length <= 1) {
-      res
-        .status(500)
-        .send(
-          `mongoURL provided not fitting the regex ${mongoURLRegex.source}`,
-        );
-      return;
-    }
-    values.shift();
-    const [rawHost, port] = values;
-    let host = rawHost;
-    if (host.indexOf("@") > -1) {
-      host = host.split("@")[1];
-    }
-    const tcpClient = new net.Socket();
-    tcpClient.connect(+port, host, () => {
-      res.sendStatus(200);
-      tcpClient.destroy();
-    });
-  });
-
-  app.get("/probes/startup", (req: PayloadRequest, res) => {
-    if (!(payload.collections && Object.keys(payload.collections).length)) {
-      res.sendStatus(500);
-      return;
-    }
-    res.sendStatus(200);
-  });
+  startupComplete = true;
+  MZingaLogger.Instance?.info("Startup complete: ready for traffic");
 };
 start().catch(ProcessUtils.ExitOnStartupFailure(MZingaLogger.Instance));
 process.on("SIGINT", async function () {
