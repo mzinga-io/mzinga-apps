@@ -31,7 +31,8 @@
     "format": "prettier --write src/*.{ts,tsx,css} src/**/*.{ts,tsx,css} src/*.{ts,tsx,css,html}",
     "mzinga:base": "cross-env MZINGA_CONFIG_PATH=src/mzinga.config.ts cross-env IS_BUILD_PROCESS=1 mzinga",
     "apikeys:migrate": "cross-env MZINGA_CONFIG_PATH=src/mzinga.config.ts ts-node -T src/scripts/migrateUserApiKeys.ts",
-    "webhooks:migrate": "cross-env MZINGA_CONFIG_PATH=src/mzinga.config.ts ts-node -T src/scripts/migrateWebhooks.ts"
+    "webhooks:migrate": "cross-env MZINGA_CONFIG_PATH=src/mzinga.config.ts ts-node -T src/scripts/migrateWebhooks.ts",
+    "migrations:run": "cross-env MZINGA_CONFIG_PATH=src/mzinga.config.ts ts-node -T src/scripts/runStartupMigrations.ts"
   },
   "engines": {
     "node": ">=22.12"

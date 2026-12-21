@@ -170,21 +170,32 @@ describe("MongoMigrationClaims", () => {
 
   it("claims with an upsert on apps-migrations, taking over stale claims", async () => {
     const { mz, collection, findOneAndUpdate } = fakeDb();
-    expect(await MongoMigrationClaims(mz).Claim("x", NOW)).toBe(true);
+    expect(
+      await MongoMigrationClaims(mz, { owner: "pod-a" }).Claim("x", NOW),
+    ).toBe(true);
     expect(collection).toHaveBeenCalledWith("apps-migrations");
+    const stale = new Date(NOW.getTime() - STALE_CLAIM_MS);
     expect(findOneAndUpdate).toHaveBeenCalledWith(
       {
         _id: "legacy:x",
         status: { $ne: "done" },
         $or: [
           { status: { $ne: "running" } },
-          { startedAt: { $lt: new Date(NOW.getTime() - STALE_CLAIM_MS) } },
+          { heartbeatAt: { $lt: stale } },
+          { heartbeatAt: { $exists: false }, startedAt: { $lt: stale } },
         ],
       },
-      { $set: { status: "running", startedAt: NOW } },
+      {
+        $set: {
+          status: "running",
+          owner: "pod-a",
+          startedAt: NOW,
+          heartbeatAt: NOW,
+        },
+      },
       { upsert: true, returnDocument: "after" },
     );
-    expect(STALE_CLAIM_MS).toBe(10 * 60 * 1000);
+    expect(STALE_CLAIM_MS).toBe(2 * 60 * 1000);
   });
 
   it("returns false on a duplicate key (done, or held by another pod)", async () => {
@@ -249,9 +260,7 @@ describe("LEGACY_MIGRATIONS", () => {
         update: jest.fn<Fn>(),
       };
       const [roles] = LEGACY_MIGRATIONS;
-      expect(await roles.run(mz as never)).toBe(
-        "1 role(s) created, 0 updated",
-      );
+      expect(await roles.run(mz as never)).toBe("1 role(s) created, 0 updated");
       expect(create).toHaveBeenCalledWith(
         expect.objectContaining({
           collection: "roles",
