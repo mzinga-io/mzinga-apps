@@ -27,7 +27,7 @@ import {
 import { eventSubscriptionsSync } from "../../hooks/WebHooksSync";
 import { AccessUtils } from "../../utils/AccessUtils";
 import { MZingaLogger } from "../../utils/MZingaLogger";
-import { Slugs } from "../Slugs";
+import { CollectionSlugField } from "../../fields/CollectionSlugField";
 
 const access = new AccessUtils();
 
@@ -59,13 +59,6 @@ const collectionOf = (args: ValidateArgs, slug?: string) =>
   slug ? args.payload?.collections?.[slug] : undefined;
 
 const randomSuffix = () => Math.random().toString(36).slice(2, 8);
-
-const BuiltInCollectionOptions = () =>
-  Object.keys(Slugs)
-    .map((s) => ({ label: s, value: (Slugs as Record<string, unknown>)[s] }))
-    .filter(
-      (o): o is { label: string; value: string } => typeof o.value === "string",
-    );
 
 /**
  * Pending deliveries of a disabled or deleted subscription are cancelled
@@ -261,19 +254,10 @@ const EventSubscriptions: CollectionConfig = {
           "Disabling cancels the deliveries still waiting for this subscription.",
       },
     },
-    {
-      name: "collectionSlug",
-      label: "Collection",
-      type: "select",
-      required: true,
-      // Completed with every collection of the running config (custom
-      // entities and plugins included) by ConfigUtils.AddWebHooksCollectionOptions.
-      options: BuiltInCollectionOptions(),
-      admin: {
-        description:
-          "Any collection: built-in, custom entity or plugin (see GET /api/management/v1/event-types).",
-      },
-    },
+    CollectionSlugField({
+      description:
+        "Any collection: built-in, custom entity or plugin (see GET /api/management/v1/event-types).",
+    }),
     {
       name: "field",
       type: "text",

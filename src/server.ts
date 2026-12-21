@@ -39,6 +39,7 @@ import {
   StartEarlyMigrations,
   StartLegacyMigrations,
 } from "./upgrade/StartLegacyMigrations";
+import { MonacoLanguageFiles } from "./utils/MonacoLanguageFiles";
 import { RunExclusive } from "./upgrade/LegacyMigrations";
 import { messageBusService } from "./messageBusService";
 import { DBUtils } from "./utils/DBUtils";
@@ -109,10 +110,9 @@ if (ServeModes.ServesAdmin(serveMode)) {
   app.get("/", (_, res) => {
     res.redirect("/admin");
   });
-  app.use(
-    "/monaco-editor",
-    express.static(path.resolve(__dirname, "../node_modules/monaco-editor")),
-  );
+  const monacoDir = path.resolve(__dirname, "../node_modules/monaco-editor");
+  app.use("/monaco-editor", MonacoLanguageFiles(monacoDir));
+  app.use("/monaco-editor", express.static(monacoDir));
   app.use(`/${envConfigFileName}`, express.static(envConfigPath));
 }
 if (ServeModes.ServesHttpApi(serveMode)) {

@@ -307,8 +307,6 @@ const buildConfigAsync = async () => {
       .filter((c) => c && !c.extends)
       .map((c) => c.slug),
   );
-  utils.AddWebHooksCollectionOptions(config);
-  utils.AddAccessRulesCollectionOptions(config);
   config.plugins = await utils.GetEnabledPlugins(additionalCollections);
   const builtConfig = await buildConfig(config);
   builtConfig.collections = utils
