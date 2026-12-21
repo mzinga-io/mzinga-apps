@@ -43,7 +43,6 @@ import type {
   InstanceConfig,
   SafeAccess,
 } from "../types";
-import { PROTECTED_COLLECTIONS } from "./AccessRules";
 import { AccessUtils } from "./AccessUtils";
 import { EnvUtils } from "./EnvUtils";
 import { MZingaLogger } from "./MZingaLogger";
@@ -653,64 +652,6 @@ export class ConfigUtils {
       ];
     }
     return collections;
-  }
-  /** Lists every configured collection, custom entities included, as a webhook target. */
-  AddWebHooksCollectionOptions(config: Config | SanitizedConfig) {
-    this.AddCollectionOptions(
-      config,
-      Slugs.EventSubscriptions,
-      "collectionSlug",
-    );
-  }
-  private AddCollectionOptions(
-    config: Config | SanitizedConfig,
-    slug: string,
-    fieldName: string,
-  ) {
-    const webHooksCollection = config.collections?.find((c) => c.slug === slug);
-    const collectionReference = webHooksCollection?.fields.find(
-      (f) => (f as FieldBase).name === fieldName,
-    ) as { options?: { label: string; value: string }[] } | undefined;
-    if (!collectionReference?.options) {
-      return;
-    }
-    const known = new Set(collectionReference.options.map((o) => o.value));
-    for (const collection of config.collections) {
-      if (known.has(collection.slug)) {
-        continue;
-      }
-      const plural = collection.labels?.plural;
-      collectionReference.options.push({
-        label: typeof plural === "string" ? plural : collection.slug,
-        value: collection.slug,
-      });
-      known.add(collection.slug);
-    }
-  }
-  /** Lists the custom entities as targets of access rules (protected collections excluded). */
-  AddAccessRulesCollectionOptions(config: Config | SanitizedConfig) {
-    const rules = config.collections?.find((c) => c.slug === Slugs.AccessRules);
-    const target = rules?.fields.find(
-      (f) => (f as FieldBase).name === "collectionSlug",
-    ) as { options?: { label: string; value: string }[] } | undefined;
-    if (!target?.options) {
-      return;
-    }
-    const known = new Set(target.options.map((o) => o.value));
-    for (const collection of config.collections) {
-      if (
-        known.has(collection.slug) ||
-        PROTECTED_COLLECTIONS.includes(collection.slug)
-      ) {
-        continue;
-      }
-      const plural = collection.labels?.plural;
-      target.options.push({
-        label: typeof plural === "string" ? plural : collection.slug,
-        value: collection.slug,
-      });
-      known.add(collection.slug);
-    }
   }
   FilterFields(collectionSlug: string, fields: Field[]): Field[] {
     const disableFieldsByCollection = (
