@@ -19,7 +19,7 @@ services:
         condition: no
 
   mzinga:
-    image: ${MZINGA_IMAGE:-ghcr.io/mzinga-io/mzinga-backoffice:2.0.0}
+    image: ${MZINGA_IMAGE:-ghcr.io/mzinga-io/mzinga-backoffice:2.0.1}
     # Published images are linux/amd64 only: Apple Silicon runs them emulated.
     platform: ${MZINGA_PLATFORM:-linux/amd64}
     ports:
