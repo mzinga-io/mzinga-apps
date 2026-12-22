@@ -56,7 +56,7 @@ services:
         max_attempts: 3
         window: 120s
   database:
-    image: percona/percona-server-mongodb:8.0.38-16
+    image: percona/percona-server-mongodb:8.3.18-6
     depends_on:
       - replica_key
     ports:
@@ -107,7 +107,7 @@ services:
       - RABBITMQ_DEFAULT_USER=${RABBITMQ_USER:-guest}
       - RABBITMQ_DEFAULT_PASS=${RABBITMQ_PASSWORD:-guest}
   cache:
-    image: redis:8.12.0-alpine
+    image: redis:8.12.2-alpine
     ports:
       - ${REDIS_PORT:-6379}:6379
     deploy:
@@ -252,7 +252,7 @@ services:
       replicas: ${GRAFANA_REPLICAS:-0}
 
   mongo-exporter:
-    image: "percona/mongodb_exporter:0.55"
+    image: "percona/mongodb_exporter:0.56"
     environment:
       - MONGODB_URI=mongodb://${MONGO_ROOTUSER:-admin}:${MONGO_ROOTPASSWORD:-admin}@database:27017/app?authSource=admin&directConnection=true
     command: ["--collect-all", "--compatible-mode", "--discovering-mode"]
