@@ -27,6 +27,51 @@ const ifMatch = {
   schema: { type: "string" },
 };
 
+const conflict = {
+  "409": {
+    description: "Another definition uses the slug",
+    content: json(ref("Errors")),
+  },
+};
+const entitySlugParam = {
+  name: "slug",
+  in: "path",
+  required: true,
+  schema: { type: "string" },
+};
+const restartParam = {
+  name: "restart",
+  in: "query",
+  description: "Start a rolling restart when the change needs one.",
+  schema: { type: "boolean", default: false },
+};
+
+const dryRunParam = {
+  name: "dryRun",
+  in: "query",
+  description:
+    "Check the request and return what would change, without saving anything.",
+  schema: { type: "boolean", default: false },
+};
+const allowDestructiveParam = {
+  name: "allowDestructive",
+  in: "query",
+  description:
+    "Confirm a change that drops stored values or makes them invalid.",
+  schema: { type: "boolean", default: false },
+};
+const planResponse = {
+  description: "With dryRun: what would change",
+  content: json(ref("EntityPlan")),
+};
+const destructive = {
+  "409": {
+    description:
+      "Code destructive_change: repeat with allowDestructive=true to confirm (the response holds the plan). Code conflict: another definition uses the slug",
+    content: json(ref("Errors")),
+  },
+};
+
 const eventIdParam = {
   name: "eventId",
   in: "path",
@@ -287,6 +332,155 @@ export const OpenApiPaths: Record<string, Record<string, object>> = {
       },
     },
   },
+  "/entities/deleted": {
+    get: {
+      summary:
+        "Deleted custom entity definitions that can be restored (kept in the audit log)",
+      responses: {
+        "200": {
+          description: "Newest deletion of each slug that no definition uses",
+          content: json({
+            type: "object",
+            properties: {
+              docs: { type: "array", items: ref("DeletedEntity") },
+            },
+          }),
+        },
+        ...errors,
+      },
+    },
+  },
+  "/entities": {
+    get: {
+      summary: "List custom entity definitions",
+      parameters: [
+        {
+          name: "status",
+          in: "query",
+          schema: { type: "string", enum: ["draft", "published"] },
+        },
+        {
+          name: "limit",
+          in: "query",
+          schema: { type: "integer", default: 50, maximum: 200 },
+        },
+        { name: "page", in: "query", schema: { type: "integer", default: 1 } },
+      ],
+      responses: {
+        "200": {
+          description: "A page of definitions",
+          content: json({
+            type: "object",
+            properties: {
+              docs: { type: "array", items: ref("Entity") },
+              totalDocs: { type: "integer" },
+              page: { type: "integer" },
+              limit: { type: "integer" },
+              hasNextPage: { type: "boolean" },
+            },
+          }),
+        },
+        ...errors,
+      },
+    },
+    post: {
+      summary: "Create a definition (or, with dryRun, only check it)",
+      parameters: [dryRunParam, restartParam],
+      requestBody: { required: true, content: json(ref("EntityInput")) },
+      responses: {
+        "200": planResponse,
+        "201": { description: "Created", content: json(ref("Entity")) },
+        ...errors,
+        ...conflict,
+      },
+    },
+  },
+  "/entities/{slug}": {
+    get: {
+      summary: "Read a definition",
+      parameters: [entitySlugParam],
+      responses: {
+        "200": {
+          description:
+            "The published definition, or its draft if never published",
+          content: json(ref("Entity")),
+        },
+        ...errors,
+        ...notFound,
+      },
+    },
+    put: {
+      summary: "Create or replace a definition (idempotent)",
+      parameters: [
+        entitySlugParam,
+        ifMatch,
+        dryRunParam,
+        allowDestructiveParam,
+        restartParam,
+      ],
+      requestBody: { required: true, content: json(ref("EntityInput")) },
+      responses: {
+        "200": {
+          description: "Replaced, or the plan with dryRun",
+          content: json({
+            oneOf: [ref("Entity"), ref("EntityPlan")],
+          }),
+        },
+        "201": { description: "Created", content: json(ref("Entity")) },
+        ...errors,
+        ...destructive,
+        "412": {
+          description: "If-Match doesn't match",
+          content: json(ref("Errors")),
+        },
+      },
+    },
+    delete: {
+      summary: "Delete a definition; the documents stay in the database",
+      parameters: [
+        entitySlugParam,
+        ifMatch,
+        dryRunParam,
+        allowDestructiveParam,
+        restartParam,
+      ],
+      responses: {
+        "200": {
+          description:
+            "slug, deleted, restartRequired and restart; or the plan with dryRun",
+        },
+        ...errors,
+        ...notFound,
+        ...destructive,
+      },
+    },
+  },
+  "/entities/{slug}/status": {
+    get: {
+      summary: "Whether every running instance serves the current revision",
+      parameters: [entitySlugParam],
+      responses: {
+        "200": {
+          description: "Poll until converged is true",
+          content: json(ref("EntityStatus")),
+        },
+        ...errors,
+        ...notFound,
+      },
+    },
+  },
+  "/entities/{slug}/restore": {
+    post: {
+      summary: "Create a deleted definition again, as it was",
+      parameters: [entitySlugParam, restartParam],
+      responses: {
+        "201": { description: "Restored" },
+        ...errors,
+        ...notFound,
+        ...conflict,
+      },
+    },
+  },
   "/instances": {
     get: {
       summary:
@@ -294,7 +488,7 @@ export const OpenApiPaths: Record<string, Record<string, object>> = {
       responses: {
         "200": {
           description:
-            "instances (id, version, startedAt, heartbeatAt), pendingRestart (slug, change: added, changed or removed), restartSupported",
+            "instances (id, version, startedAt, heartbeatAt), pendingRestart (slug, change: added, changed or removed, and for an extension the collection it extends), restartSupported",
         },
         ...errors,
       },
@@ -467,6 +661,18 @@ const inputProperties = {
   },
 };
 
+const applyStates = {
+  input: {
+    type: "string",
+    enum: ["draft", "published"],
+    default: "published",
+  },
+  output: {
+    type: "string",
+    enum: ["applied", "pending", "pendingRestart", "draft", "unknown"],
+  },
+};
+
 export const OpenApiDocument = () => ({
   openapi: "3.0.3",
   info: {
@@ -493,6 +699,116 @@ export const OpenApiDocument = () => ({
               },
             },
           },
+        },
+      },
+      EntityInput: {
+        type: "object",
+        additionalProperties: false,
+        required: ["definition"],
+        properties: {
+          slug: {
+            type: "string",
+            description: "Made from the name when it is missing.",
+          },
+          name: { type: "string" },
+          status: applyStates.input,
+          definition: {
+            type: "object",
+            description:
+              "The collection definition: fields, accessByRoles, labels, admin, versions, auth, upload, extends.",
+          },
+        },
+      },
+      Entity: {
+        type: "object",
+        properties: {
+          id: { type: "string" },
+          slug: { type: "string" },
+          name: { type: "string" },
+          extends: {
+            type: "string",
+            nullable: true,
+            description: "The collection an extension applies to.",
+          },
+          status: { type: "string", enum: ["draft", "published"] },
+          definition: { type: "object" },
+          revision: { type: "string", nullable: true },
+          applyStatus: applyStates.output,
+          restartRequired: { type: "boolean" },
+          restart: { type: "object" },
+          createdAt: { type: "string", format: "date-time" },
+          updatedAt: { type: "string", format: "date-time" },
+        },
+      },
+      EntityPlan: {
+        type: "object",
+        properties: {
+          dryRun: { type: "boolean" },
+          operation: {
+            type: "string",
+            enum: ["create", "update", "delete", "none"],
+          },
+          slug: { type: "string" },
+          changes: {
+            type: "array",
+            items: {
+              type: "object",
+              properties: {
+                path: { type: "string" },
+                change: {
+                  type: "string",
+                  enum: ["added", "removed", "changed"],
+                },
+                settings: { type: "array", items: { type: "string" } },
+                destructive: { type: "boolean" },
+                reason: { type: "string" },
+                affectedDocuments: { type: "integer", nullable: true },
+              },
+            },
+          },
+          destructive: { type: "boolean" },
+          documents: {
+            type: "integer",
+            nullable: true,
+            description:
+              "Documents in the collection today; null when no collection is served.",
+          },
+          restartRequired: { type: "boolean" },
+          revision: { type: "string", nullable: true },
+        },
+      },
+      EntityStatus: {
+        type: "object",
+        properties: {
+          slug: { type: "string" },
+          deleted: { type: "boolean" },
+          revision: { type: "string", nullable: true },
+          applyStatus: applyStates.output,
+          converged: { type: "boolean" },
+          restartRequired: { type: "boolean" },
+          instances: {
+            type: "array",
+            items: {
+              type: "object",
+              properties: {
+                id: { type: "string" },
+                revision: { type: "string", nullable: true },
+                current: { type: "boolean" },
+              },
+            },
+          },
+        },
+      },
+      DeletedEntity: {
+        type: "object",
+        properties: {
+          slug: { type: "string" },
+          name: { type: "string" },
+          extends: { type: "string", nullable: true },
+          status: { type: "string", enum: ["draft", "published"] },
+          deletedAt: { type: "string", format: "date-time" },
+          deletedBy: { type: "string", nullable: true },
+          definition: { type: "object" },
         },
       },
       DeliveryPage: {

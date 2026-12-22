@@ -15,6 +15,7 @@ import {
   ToCollectionConfig,
 } from "../../../src/customizations/DefinitionConfig";
 import {
+  DescribePendingRestart,
   PendingRestarts,
   StateOf,
   ToDefinitionVersion,
@@ -127,8 +128,36 @@ describe("definition status", () => {
     expect(PendingRestarts(versions, instances)).toEqual([
       { slug: "members", change: "added" },
       { slug: "scans", change: "removed" },
-      { slug: "users-ext", change: "changed" },
+      { slug: "users-ext", change: "changed", extends: "users" },
     ]);
+  });
+
+  it("says what waits for the restart, extensions and deletions included", () => {
+    const [removed] = PendingRestarts(
+      [],
+      [{ definitions: { gone: { hash: "x", live: false, extends: "users" } } }],
+    );
+    expect(removed).toEqual({
+      slug: "gone",
+      change: "removed",
+      extends: "users",
+    });
+    expect(DescribePendingRestart(removed)).toBe(
+      "extension of users, its definition was deleted, still active until the restart",
+    );
+    expect(DescribePendingRestart({ slug: "scans", change: "removed" })).toBe(
+      "collection, its definition was deleted, still served until the restart (its records stay in the database)",
+    );
+    expect(DescribePendingRestart({ slug: "a", change: "added" })).toBe(
+      "new collection, not active yet",
+    );
+    expect(
+      DescribePendingRestart({
+        slug: "a",
+        change: "changed",
+        extends: "users",
+      }),
+    ).toBe("extension of users changed, the previous version is still active");
   });
 
   it("uses the same hash as the sync", async () => {

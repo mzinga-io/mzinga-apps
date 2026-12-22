@@ -95,8 +95,8 @@ The 0.x names (`PAYLOAD_SECRET`, `PAYLOAD_PUBLIC_*` and the other `PAYLOAD_*` va
 | Line | Status | Updates |
 |---|---|---|
 | **2.x** (current) | Supported | New features, bug fixes and security fixes. |
-| **1.x** | Maintenance | Security fixes only. Upgrade to 2.x. |
-| **0.x** | End of life | No updates. Upgrade to 1.0.0, then to 2.x. |
+| **1.x** | End of support (22 December 2026) | No updates, security fixes included. Upgrade to 2.x. |
+| **0.x** | End of life | No updates. Upgrade to 2.x. |
 
 **0.x to 1.0.0 is a transparent upgrade.** Apps 1.0.0 is apps **0.31.1**, the last 0.x release, promoted to 1.0.0 without code changes (only the version number differs), so that core, apps and the Helm chart share the major version. Likewise, the `mzinga` chart 1.0.0 is chart **0.13.6** (application version 0.31.1) renumbered. From any 0.x release, upgrading to 1.0.0 is the same as upgrading to 0.31.1: no configuration or data changes.
 
@@ -277,7 +277,7 @@ A role without capabilities grants nothing on its own: use it in custom entity `
 Mzinga records changes to administration collections and operations in the **Audit log** collection (Admin group, `audit-log`). Nobody can create, change or delete entries through the API, GraphQL or the backoffice, admins included: only Mzinga writes them.
 
 - **Recorded:** creates, updates and deletes of roles, API clients, access rules, event subscriptions, DB indexes and custom entity definitions; role changes on users; instance restarts; signing secret rotations, test events, delivery replays and reads of delivery bodies.
-- **Each entry:** time, action, collection and document ID, outcome, actor (user, API client or system), origin and correlation ID (from `X-Correlation-Id`, or the trace ID), the changed fields with their old and new values, and details. Secrets (keys, passwords, tokens, signing secrets) are always shown as `[redacted]`.
+- **Each entry:** time, action, collection and document ID, outcome, actor (user, API client or system), origin and correlation ID (from `X-Correlation-Id`, or the trace ID), the changed fields with their old and new values, and details. Secrets (keys, passwords, tokens, signing secrets) are always shown as `[redacted]`. Long values are cut at 300 characters; for custom entity definitions, `details.definitionChanges` lists what changed field by field, and a deletion keeps the whole definition in `details.definition`.
 - **Reading:** admins and roles with **Can read the audit log**, in the backoffice or with `GET /api/management/v1/audit-log` (filters `action`, `collection`, `documentId`, `actor`, `outcome`, `correlationId`, `since`, `until`; newest first) and `GET /api/management/v1/audit-log/:id`. To stream entries to a SIEM, subscribe to the `audit-log` collection like any other.
 - **Retention:** `AUDIT_LOG_RETENTION_DAYS` (default 365; `0` keeps entries forever). It applies to entries written after the change.
 - **Admin operations:** the `admin-operations` collection was removed in Mzinga apps 2.0. Its records are copied into the audit log once at startup (see [Upgrading from 0.x](#upgrading-from-0x)).
@@ -403,7 +403,7 @@ curl -X POST -H "Authorization: api-clients API-Key [API_KEY]" -H "Content-Type:
 
 Import matches rules by `key`: new keys are created, changed ones updated. Add `"mode": "replace"` to delete the rules whose key isn't in the file, and `"dryRun": true` to see what would change. Every rule is validated first; if one is invalid, nothing is imported.
 
-**Custom entity slugs:** a custom entity can't use the slug of a built-in or plugin collection (for example `access-rules` or `roles`). An existing one that does is skipped at startup, with an error in the log, instead of stopping the instance.
+**Custom entity slugs:** a custom entity can't use the slug of a built-in or plugin collection (for example `access-rules` or `roles`). An existing one that does is skipped at startup, with an error in the log, instead of stopping the instance. Two definitions can't share a slug either, drafts and extensions included: the second one is refused with `409`. Definitions that already share one still work as before and can be edited; rename one of them.
 
 ### Custom entity changes without a restart
 
@@ -411,14 +411,40 @@ Publishing, changing or deleting a custom entity definition (**Admin > Custom En
 
 - **Restart needed:** auth and upload entities, extension (`extends`) definitions, and the plain entities they reference are read at startup only. A change to them is applied at the next restart:
   - every definition read through the API carries `applyStatus` (`applied`, `pending` for a few seconds, `pendingRestart`, `draft`, or `unknown` without instance reports) and `restartRequired`. Wait for `applied` before creating what depends on a new entity;
-  - the backoffice shows the definitions that wait for a restart (dashboard and Custom Entities list) with a **Restart now** button for admins;
+  - the backoffice shows the definitions that wait for a restart (dashboard and Custom Entities list) with a **Restart now** button for admins. It says what each change is: a new definition isn't active yet, a changed one still runs in its previous version, and a deleted one stays active until the restart;
   - API clients call `POST /api/management/v1/instances/restart` once after their changes, or add `restart=true` to the write (`POST`, `PATCH` or `DELETE` on `/api/customEntities`): the response's `restart` says whether a restart started (`not_needed`, `not_supported` without the chart's restart permission);
   - `GET /api/management/v1/instances` (admins) lists the running instances and the pending definitions. Instances report what they serve every `INSTANCE_HEARTBEAT_INTERVAL_MS` milliseconds (default `15000`) in the `admin-instances` MongoDB collection.
   - Restarts are never automatic.
 - **Relationships:** an entity can only point to collections that exist. A definition can't be deleted while another definition references it: remove the relationship first.
+- **Deleted definitions can be restored.** Deleting a definition removes the collection from the APIs, not its records: they stay in the database and are served again when the definition is back. The audit log keeps the whole deleted definition for `AUDIT_LOG_RETENTION_DAYS`. To bring it back, open **Deleted definitions** above the Custom Entities list and choose **Restore**, or call `POST /api/management/v1/entities/<slug>/restore` (add `?restart=true` if it needs a restart). `GET /api/management/v1/entities/deleted` lists what can be restored. Definitions deleted before Mzinga apps 2.1 weren't recorded and can't be restored this way.
 - **Admin UI:** the backoffice reads the definitions when the page loads; reload the page to see a new entity.
 - **Cache plugin:** entities added this way aren't cached by the Redis cache plugin (they're always read from the database).
 - `CUSTOM_ENTITIES_LIVE_REGISTRATION=false` turns this off: every definition is read at startup, as in 0.x, and changes need a restart.
+
+### Managing custom entities with the API
+
+The management API creates, changes and deletes definitions, for scripts, pipelines and the operator. Admins only (users or API clients with the `admin` role), on the backoffice deployment:
+
+| Request | What it does |
+|---|---|
+| `GET /api/management/v1/entities` | Lists the definitions (`status`, `limit`, `page`) |
+| `POST /api/management/v1/entities` | Creates one |
+| `GET`, `PUT`, `DELETE /api/management/v1/entities/<slug>` | Reads, creates or replaces, deletes one. `PUT` can be repeated safely |
+| `GET /api/management/v1/entities/<slug>/status` | Says whether every running instance serves the current revision |
+| `GET /api/management/v1/entities/deleted`, `POST .../entities/<slug>/restore` | Lists deleted definitions, restores one |
+
+```bash
+curl -X PUT "$MZINGA_URL/api/management/v1/entities/books?dryRun=true" \
+  -H "Authorization: api-clients API-Key $API_KEY" -H "Content-Type: application/json" \
+  -d '{"name":"Books","definition":{"fields":[{"name":"title","type":"text"}]}}'
+```
+
+- **Try first:** `dryRun=true` runs every check and answers with what would change, without saving: each change to a field or setting, how many documents hold a value it would drop, and whether a restart is needed.
+- **Destructive changes need a confirmation.** Removing a field, changing its type, removing options that documents may use, or deleting an entity that has documents is refused with `409` (`destructive_change`) and the plan. Add `allowDestructive=true` to confirm. The backoffice and `/api/customEntities` don't ask for it.
+- **Wait for it:** a write answers with the `revision`. Poll `/status` until `converged` is `true` before creating documents. `applyStatus: "pendingRestart"` means that it needs a restart: add `restart=true` to the write, or call `POST /api/management/v1/instances/restart`.
+- **Drafts:** send `"status": "draft"` to save without publishing. A draft of a published definition doesn't replace it.
+- **Concurrent edits:** send the `ETag` of a read back as `If-Match`; the write is refused with `412` if someone changed the definition in between.
+- A slug can't be changed: create the entity with the new slug, move the documents, then delete the old one.
 
 ## Deployment modes
 
@@ -843,6 +869,20 @@ The relay runs in every API and backoffice process; several relays share the wor
 | `OUTBOX_RETENTION_DAYS`                        | `7`               | How long delivered records are kept.                                                |
 | `HOOKS_V1_VIA_OUTBOX`                          | `true`            | Send v1 deliveries through the outbox. `false` keeps the 0.x direct path.           |
 
+### Metrics
+
+Every process serves Prometheus metrics at `/metrics`: HTTP requests by path, method and status code, and the Node.js process.
+
+Set `METRICS_PORT` (the Helm chart uses `8888`) to serve them on a port of their own. `/metrics` is then no longer on `PORT`, so it can stay inside the cluster, and it adds the state of the [outbox](#guaranteed-delivery-outbox):
+
+| Metric | Meaning |
+|---|---|
+| `mzinga_outbox_pending_events` | Events that wait for delivery, retries included |
+| `mzinga_outbox_dead_events` | Events with a destination that gave up after `OUTBOX_MAX_ATTEMPTS`, until they are replayed |
+| `mzinga_outbox_oldest_pending_age_seconds` | Age of the oldest event that waits, `0` when none does |
+
+The instances of a tenant share one outbox and report the same values: aggregate them with `max`, not `sum`. The values are read from the database at most every 10 seconds, and left out when it can't be read. With the default retry settings an event is delivered or dead after about 25 minutes, so an older pending event usually means that no relay is running. The Helm chart has optional alerts on both.
+
 ### Event subscriptions
 
 **Admin > Event subscriptions** (collection `event-subscriptions`) holds one document per subscription, and is the way forward for backoffice webhooks:
@@ -889,7 +929,7 @@ Responses carry an `ETag`; `PUT`, `PATCH` and `DELETE` accept `If-Match` and ans
 | `GET /deliveries/:eventId`                                                     | One event with all its destinations; `?include=body` adds the stored payload (each read is logged)                       |
 | `POST /deliveries/:eventId/replay`                                             | Send the dead destinations again (`?all=true`: every destination), same event id                                         |
 | `POST /event-subscriptions/:id/deliveries/replay`                              | Replay a subscription's dead deliveries, optionally `{ "since", "until" }`                                               |
-| `GET /deliveries/stats`                                                        | `pending`, `dead`, `oldestPendingAgeSeconds`, for alerts                                                                 |
+| `GET /deliveries/stats`                                                        | `pending`, `dead`, `oldestPendingAgeSeconds`; for Prometheus, see [Metrics](#metrics)                                    |
 
 Statuses: `pending`, `delivered`, `dead` (gave up after `OUTBOX_MAX_ATTEMPTS`), `cancelled` (the subscription was disabled or deleted before delivery). Pages are cursor-based: pass `nextCursor` as `cursor`.
 

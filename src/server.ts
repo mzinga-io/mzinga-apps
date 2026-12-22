@@ -3,6 +3,7 @@ import "./mzingaEnv";
 import { initRedis } from "@aengz/payload-redis-cache";
 import nodemailerSendgrid from "@newesissrl/nodemailer-sendgrid";
 import { OIDCRoutes, readSettings } from "@mzinga/plugin-oidc";
+import { register } from "@prometheus-io/client";
 import assert from "assert";
 import cookieParser from "cookie-parser";
 import dotenv from "dotenv";
@@ -21,6 +22,7 @@ import { RegisterConfigRoutes } from "./endpoints/configRoutes";
 import type { OutboxRelay } from "./events/outbox/OutboxRelay";
 import type { TaskScheduler } from "./scheduler/TaskScheduler";
 import { StartScheduler } from "./scheduler/StartScheduler";
+import { Outbox } from "./events/outbox/OutboxStore";
 import { StartOutbox } from "./events/outbox/StartOutbox";
 import { StartAudit } from "./audit/StartAudit";
 import {
@@ -34,6 +36,11 @@ import {
   HeartbeatInterval,
   InstanceHeartbeat,
 } from "./operations/InstanceHeartbeat";
+import {
+  MetricsPort,
+  RegisterOutboxMetrics,
+  ServeMetrics,
+} from "./operations/Metrics";
 import { eventSubscriptionsSync } from "./hooks/WebHooksSync";
 import {
   StartEarlyMigrations,
@@ -84,22 +91,33 @@ const privateApp = realtimeMode ? express() : app;
 // Behind an ingress the client address is in X-Forwarded-For: without this every client
 // shares the ingress address, and its rate limit.
 app.set("trust proxy", TrustProxy.Hops());
+const metricLabels = {
+  tenant: process.env.TENANT || "unknown",
+  project_type: "coredatalink",
+  version: payloadPkg.version,
+};
+const metricsPort = MetricsPort(process.env);
+const metricsApp = metricsPort ? express() : null;
 const metricsMiddleware = promBundle({
+  // With METRICS_PORT, /metrics is on that port only.
+  autoregister: !metricsApp,
+  metricsApp,
   includeMethod: true,
   includePath: true,
   includeStatusCode: true,
   includeUp: true,
-  customLabels: {
-    tenant: process.env.TENANT || "unknown",
-    project_type: "coredatalink",
-    version: payloadPkg.version,
-  },
+  customLabels: metricLabels,
   promClient: {
     collectDefaultMetrics: {},
   },
 });
 
 app.use(metricsMiddleware);
+if (metricsApp) {
+  // Not on the public port: it may be reachable from outside.
+  RegisterOutboxMetrics(register, () => Outbox.store, metricLabels);
+  ServeMetrics(metricsApp, metricsPort);
+}
 privateApp.use(
   express.json({
     limit: process.env.JSON_LIMITS_SIZE || "20mb",
