@@ -1,4 +1,4 @@
-![Node.js](https://img.shields.io/badge/Node.js-18.x-brightgreen?logo=node.js)
+![Node.js](https://img.shields.io/badge/Node.js-22.12+-brightgreen?logo=node.js)
 ![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)
 ![Dockerized](https://img.shields.io/badge/Docker-Supported-blue?logo=docker)
 ![MongoDB](https://img.shields.io/badge/Database-MongoDB-green?logo=mongodb)
@@ -12,57 +12,39 @@
 
 Mzinga is built on [Mzinga Core](https://github.com/mzinga-io/mzinga-core), the fork of [Payload CMS](https://payloadcms.com/) version 2 created and maintained by Newesis srl. Documentation: [docs.mzinga.io](https://docs.mzinga.io).
 
+**Documentation:** [docs.mzinga.io](https://docs.mzinga.io), with the [operator upgrade guide](https://docs.mzinga.io/upgrading/upgrading-mzinga-apps-2.0) and [versions and support](https://docs.mzinga.io/upgrading/versions-and-support). This README is the reference for the application's configuration.
+
 ## 🚀 Key Features
 
-- **Mzinga Core Foundation**
-  Built on [Mzinga Core](https://github.com/mzinga-io/mzinga-core), the Payload CMS 2 fork maintained by the Mzinga team, for flexible content and data management.
-
-- **Database & Messaging Integration**
-  - **MongoDB** for NoSQL data storage
-  - **Redis** for distributed caching and performance optimization
-  - **RabbitMQ** for asynchronous task orchestration and message-driven workflows
-
-- **Scheduled Tasks**
-  Native support for cron-style jobs to automate operations such as ETL pipelines, email dispatch, or data synchronization.
-
-- **Custom Entities**
-  Define and manage dynamic, modular data models without touching core logic.
-
-- **Advanced Admin Operations**
-  Extendable admin panel to manage users, roles, content, audit logs, batch operations, and data import/export.
-
-- **Security & Observability**
-  - Role-based access control (RBAC)
-  - JWT-based authentication
-  - Detailed audit logs
-  - Built-in system metrics, health checks, and structured logging
-
-- **High Availability & Scalability**
-  Multi-region, multi-zone deployment support with automated failover and elastic scaling.
-
-- **Automated Backups**
-  Scheduled backups and recovery points to ensure data integrity and service continuity.
-
-- **Built-in Observability**
-  Telemetry and monitoring tools to track system health, performance, and usage in real time.
+- **APIs from your data model:** collections and custom entities become REST and GraphQL APIs, with an admin panel to manage content.
+- **Custom entities without a release:** define collections in the admin panel or through the management API; plain collections are registered live, on every instance, without a restart.
+- **Access control:** roles and capabilities stored in the database, per-entity access settings (closed by default), access rules that restrict access without a release, and a permissions matrix.
+- **Single sign-on:** OIDC login (Zitadel, Keycloak or another provider) for the admin panel, plus bearer tokens and service accounts for applications.
+- **API clients:** application credentials with their own roles, separate from user accounts.
+- **Event-driven integration:** event subscriptions (no restart) to RabbitMQ and HTTP webhooks, CloudEvents envelope v2, guaranteed delivery through a transactional outbox.
+- **Real-time updates:** `MZINGA_MODE=realtime` pushes changes to Socket.IO clients, filtered by each client's own access.
+- **Scheduled tasks:** cron-style tasks fired by Mzinga itself.
+- **Audit log:** every change and administrative action, with its details.
+- **File storage:** local volume or cloud storage (Amazon S3 or S3-compatible, Azure Blob Storage, Google Cloud Storage), with signed URLs.
+- **Operations:** health probes, structured logs, OpenTelemetry tracing, rolling restarts, and the [Helm chart](https://github.com/mzinga-io/helm-charts) for Kubernetes.
 
 ## 🧩 Ideal Use Cases
 
-- SaaS platforms with customizable content structures and automation workflows
-- Enterprise applications that require orchestration of distributed services and asynchronous jobs
-- Cloud-native systems requiring high availability, security, and operational insight
+- Headless CMS for websites and mobile apps
+- SaaS platforms with customizable data models and automation workflows
+- Integration hubs that react to changes through RabbitMQ and webhooks
+- Internal tools and back offices with fine-grained access control
 
 ## 📋 System Overview
 
-| Feature           | Description                                        |
-| ----------------- | -------------------------------------------------- |
-| **Base Platform** | Mzinga Core (fork of Payload CMS 2)                |
-| **Databases**     | MongoDB, Redis, RabbitMQ                           |
-| **Core Features** | Scheduled tasks, custom entities, admin operations |
-| **Security**      | RBAC, JWT authentication, audit logs               |
-| **Deployment**    | Multi-zone, multi-region, cloud-native             |
-| **Resilience**    | Automated backups and recovery workflows           |
-| **Monitoring**    | Built-in observability and telemetry               |
+| Feature           | Description                                                                 |
+| ----------------- | --------------------------------------------------------------------------- |
+| **Base Platform** | Mzinga Core 2.x (hard fork of Payload CMS 2)                                |
+| **Runtime**       | Node.js 22.12 or later                                                      |
+| **Data**          | MongoDB (replica set); Redis (optional cache); RabbitMQ (messaging)         |
+| **Processes**     | One image per role: API, backoffice, real-time (`MZINGA_MODE`)              |
+| **Security**      | Roles and capabilities, access rules, OIDC SSO, API clients, audit log      |
+| **Deployment**    | Container images on `ghcr.io/mzinga-io`, Helm chart `mzinga`                |
 
 # SETUP
 
@@ -228,7 +210,7 @@ Use this method for quick tests where you do not need to keep your data.
    Open [http://localhost:3000](http://localhost:3000) (or the port you set in `PORT`).
 
 4. **Required services:**
-   - **MongoDB:** You can run a local MongoDB instance with:
+   - **MongoDB:** a replica set is recommended (event delivery uses transactions and change streams; on a standalone server Mzinga starts with a warning and loses those guarantees). `docker compose up` starts one. A standalone instance for quick tests:
 
      ```sh
      docker run --rm -it -d -p 27017:27017 -e MONGO_INITDB_ROOT_USERNAME=admin -e MONGO_INITDB_ROOT_PASSWORD=admin mongo:latest
@@ -268,7 +250,7 @@ Built-in roles are created at startup and can't be changed or deleted:
 
 | Role | Can do | Admin panel |
 |---|---|---|
-| `admin` | Everything, including administration: users, roles, custom entity definitions, webhooks, DB indexes, admin operations, scheduled tasks, communications. | Yes |
+| `admin` | Everything, including administration: users, roles, custom entity definitions, event subscriptions, DB indexes, audit log, scheduled tasks, communications. | Yes |
 | `editor` | Create, read, update and delete resources: content (stories, tags, media, files, videos, media galleries, collections), alerts and alert types, forms and form submissions. No administration. | Yes |
 | `mzinga-owner` | On the control-plane instance: create organizations, projects, environments and assets, and manage the ones it owns. Elsewhere, same as `public`. | Yes (Owners only) |
 | `public` | Frontend users, and the default for new users (including users created by SSO). Read, through the API, what isn't available to anonymous users; write nothing. Can't use the backoffice: logging in to the admin panel is refused. | No |
