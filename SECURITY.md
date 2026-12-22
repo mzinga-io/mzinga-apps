@@ -7,11 +7,13 @@ We welcome responsible disclosures and are committed to resolving security issue
 
 ## 📦 Supported Versions
 
-| Version                              | Security fixes                    |
-| ------------------------------------ | --------------------------------- |
-| Latest mzinga-apps release (0.x)     | Yes                               |
-| Older releases                       | No: upgrade to the latest release |
-| Helm chart `mzinga` (latest release) | Yes                               |
+| Version                                   | Security fixes                                       |
+| ----------------------------------------- | ---------------------------------------------------- |
+| mzinga-apps 2.x (latest release)          | Yes                                                  |
+| mzinga-apps 1.x (latest release)          | Yes, security fixes only: upgrade to 2.x             |
+| mzinga-apps 0.x                           | No: end of life. Upgrade to 1.0.0 (same as 0.31.1), then to 2.x |
+| Helm chart `mzinga` 2.x and 1.x (latest)  | Yes (1.x: security fixes only)                       |
+| Helm chart `mzinga` 0.x                   | No                                                   |
 
 Fixes ship as a new mzinga-apps release (container images) and, when the chart changes or its default image moves, a new `mzinga` chart release. The core packages (`mzinga`, `@mzinga/*`) follow [mzinga-core's policy](https://github.com/mzinga-io/mzinga-core/blob/main/SECURITY.md).
 
