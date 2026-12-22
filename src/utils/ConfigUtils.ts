@@ -56,6 +56,7 @@ import { RolesUtils } from "./RolesUtils";
 import { SlugUtils } from "./SlugUtils";
 import { CloudStoragePlugin } from "../storage/CloudStoragePlugin";
 import { TextUtils } from "./TextUtils";
+import { MoveLegacyFieldOptions } from "./LegacyFieldOptions";
 
 declare type CollectionGraph = {
   [key: string]: CollectionConfigWithExtends[];
@@ -363,6 +364,16 @@ export class ConfigUtils {
     collection: CollectionConfigWithExtends,
   ) {
     const result = Object.assign({}, collection);
+    // Definitions written for 0.x: options core 2.0 accepts only under `admin`.
+    if (Array.isArray(result.fields)) {
+      result.fields = MoveLegacyFieldOptions(result.fields);
+    }
+    if (result.extends && Array.isArray(result.extends.fields)) {
+      result.extends = {
+        ...result.extends,
+        fields: MoveLegacyFieldOptions(result.extends.fields),
+      };
+    }
     const { extends: _extends } = result;
     if (_extends) {
       const extendFromCollectionKey = _extends.collection;
