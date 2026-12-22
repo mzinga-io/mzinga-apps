@@ -39,7 +39,12 @@ export type CustomEntitiesSyncOptions = {
 };
 
 /** A definition an instance serves: its hash, and whether it was registered at runtime. */
-export type ServedDefinition = { hash: string; live: boolean };
+export type ServedDefinition = {
+  hash: string;
+  live: boolean;
+  /** Collection an extension applies to. */
+  extends?: string;
+};
 
 type Prepared = {
   collection: CollectionConfig;
@@ -74,6 +79,8 @@ export class CustomEntitiesSync {
   private readonly warned = new Set<string>();
   /** Definitions in the startup config (restart-bound) as first seen: slug → hash. */
   private startupDefinitions: Map<string, string> | null = null;
+  /** Extensions in the startup config: slug → collection they apply to. */
+  private readonly startupExtensions = new Map<string, string>();
   /** Restart-bound definitions added or changed since startup. */
   private pendingRestart: string[] = [];
   private ready = false;
@@ -126,7 +133,12 @@ export class CustomEntitiesSync {
   ServedDefinitions(): Record<string, ServedDefinition> {
     const served: Record<string, ServedDefinition> = {};
     this.startupDefinitions?.forEach((hash, slug) => {
-      served[slug] = { hash, live: false };
+      const target = this.startupExtensions.get(slug);
+      served[slug] = {
+        hash,
+        live: false,
+        ...(target ? { extends: target } : {}),
+      };
     });
     this.applied.forEach((key, slug) => {
       served[slug] = { hash: key.split("|")[0], live: true };
@@ -333,6 +345,11 @@ export class CustomEntitiesSync {
           ([slug]) => !keep.has(slug) && servedAtStartup.has(slug),
         ),
       );
+      for (const { slug, extends: target } of definitions.filter(Boolean)) {
+        if (this.startupDefinitions.has(slug) && target?.collection) {
+          this.startupExtensions.set(slug, target.collection);
+        }
+      }
     }
     this.pendingRestart = Array.from(restartBound)
       .filter(([slug, hash]) => this.startupDefinitions.get(slug) !== hash)

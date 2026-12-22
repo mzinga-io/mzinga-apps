@@ -27,6 +27,25 @@ const ifMatch = {
   schema: { type: "string" },
 };
 
+const conflict = {
+  "409": {
+    description: "Another definition uses the slug",
+    content: json(ref("Errors")),
+  },
+};
+const entitySlugParam = {
+  name: "slug",
+  in: "path",
+  required: true,
+  schema: { type: "string" },
+};
+const restartParam = {
+  name: "restart",
+  in: "query",
+  description: "Start a rolling restart when the change needs one.",
+  schema: { type: "boolean", default: false },
+};
+
 const eventIdParam = {
   name: "eventId",
   in: "path",
@@ -287,6 +306,36 @@ export const OpenApiPaths: Record<string, Record<string, object>> = {
       },
     },
   },
+  "/entities/deleted": {
+    get: {
+      summary:
+        "Deleted custom entity definitions that can be restored (kept in the audit log)",
+      responses: {
+        "200": {
+          description: "Newest deletion of each slug that no definition uses",
+          content: json({
+            type: "object",
+            properties: {
+              docs: { type: "array", items: ref("DeletedEntity") },
+            },
+          }),
+        },
+        ...errors,
+      },
+    },
+  },
+  "/entities/{slug}/restore": {
+    post: {
+      summary: "Create a deleted definition again, as it was",
+      parameters: [entitySlugParam, restartParam],
+      responses: {
+        "201": { description: "Restored" },
+        ...errors,
+        ...notFound,
+        ...conflict,
+      },
+    },
+  },
   "/instances": {
     get: {
       summary:
@@ -294,7 +343,7 @@ export const OpenApiPaths: Record<string, Record<string, object>> = {
       responses: {
         "200": {
           description:
-            "instances (id, version, startedAt, heartbeatAt), pendingRestart (slug, change: added, changed or removed), restartSupported",
+            "instances (id, version, startedAt, heartbeatAt), pendingRestart (slug, change: added, changed or removed, and for an extension the collection it extends), restartSupported",
         },
         ...errors,
       },
@@ -493,6 +542,18 @@ export const OpenApiDocument = () => ({
               },
             },
           },
+        },
+      },
+      DeletedEntity: {
+        type: "object",
+        properties: {
+          slug: { type: "string" },
+          name: { type: "string" },
+          extends: { type: "string", nullable: true },
+          status: { type: "string", enum: ["draft", "published"] },
+          deletedAt: { type: "string", format: "date-time" },
+          deletedBy: { type: "string", nullable: true },
+          definition: { type: "object" },
         },
       },
       DeliveryPage: {
