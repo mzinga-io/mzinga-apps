@@ -123,10 +123,11 @@ jobs:
             -t $ACR_NAME.azurecr.io/${{ needs.set-version.outputs.api_image }}:${{ needs.set-version.outputs.version }} .
           docker push $ACR_NAME.azurecr.io/${{ needs.set-version.outputs.api_image }}:${{ needs.set-version.outputs.version }}
 
-      # Builds of apps 2.0 and later: branch builds, and pull requests into main
-      # (the e2e job deploys them from here). 0.x builds stay on ACR only.
+      # Builds of apps 2.0 and later: branch builds, and pull requests (the e2e
+      # job deploys them from here), except into release/2.0, which has no e2e
+      # job. 0.x builds stay on ACR only.
       - name: Push API image to the GitHub container registry
-        if: ${{ !startsWith(needs.set-version.outputs.version, '0.') && (github.event_name != 'pull_request' || github.base_ref == 'main') }}
+        if: ${{ !startsWith(needs.set-version.outputs.version, '0.') && (github.event_name != 'pull_request' || github.base_ref != 'release/2.0') }}
         env:
           VERSION: ${{ needs.set-version.outputs.version }}
           SOURCE: ${{ env.ACR_NAME }}.azurecr.io/${{ needs.set-version.outputs.api_image }}:${{ needs.set-version.outputs.version }}
@@ -193,10 +194,11 @@ jobs:
             -t $ACR_NAME.azurecr.io/${{ needs.set-version.outputs.bo_image }}:${{ needs.set-version.outputs.version }} .
           docker push $ACR_NAME.azurecr.io/${{ needs.set-version.outputs.bo_image }}:${{ needs.set-version.outputs.version }}
 
-      # Builds of apps 2.0 and later: branch builds, and pull requests into main
-      # (the e2e job deploys them from here). 0.x builds stay on ACR only.
+      # Builds of apps 2.0 and later: branch builds, and pull requests (the e2e
+      # job deploys them from here), except into release/2.0, which has no e2e
+      # job. 0.x builds stay on ACR only.
       - name: Push Backoffice image to the GitHub container registry
-        if: ${{ !startsWith(needs.set-version.outputs.version, '0.') && (github.event_name != 'pull_request' || github.base_ref == 'main') }}
+        if: ${{ !startsWith(needs.set-version.outputs.version, '0.') && (github.event_name != 'pull_request' || github.base_ref != 'release/2.0') }}
         env:
           VERSION: ${{ needs.set-version.outputs.version }}
           SOURCE: ${{ env.ACR_NAME }}.azurecr.io/${{ needs.set-version.outputs.bo_image }}:${{ needs.set-version.outputs.version }}
