@@ -421,6 +421,31 @@ Publishing, changing or deleting a custom entity definition (**Admin > Custom En
 - **Cache plugin:** entities added this way aren't cached by the Redis cache plugin (they're always read from the database).
 - `CUSTOM_ENTITIES_LIVE_REGISTRATION=false` turns this off: every definition is read at startup, as in 0.x, and changes need a restart.
 
+### Managing custom entities with the API
+
+The management API creates, changes and deletes definitions, for scripts, pipelines and the operator. Admins only (users or API clients with the `admin` role), on the backoffice deployment:
+
+| Request | What it does |
+|---|---|
+| `GET /api/management/v1/entities` | Lists the definitions (`status`, `limit`, `page`) |
+| `POST /api/management/v1/entities` | Creates one |
+| `GET`, `PUT`, `DELETE /api/management/v1/entities/<slug>` | Reads, creates or replaces, deletes one. `PUT` can be repeated safely |
+| `GET /api/management/v1/entities/<slug>/status` | Says whether every running instance serves the current revision |
+| `GET /api/management/v1/entities/deleted`, `POST .../entities/<slug>/restore` | Lists deleted definitions, restores one |
+
+```bash
+curl -X PUT "$MZINGA_URL/api/management/v1/entities/books?dryRun=true" \
+  -H "Authorization: api-clients API-Key $API_KEY" -H "Content-Type: application/json" \
+  -d '{"name":"Books","definition":{"fields":[{"name":"title","type":"text"}]}}'
+```
+
+- **Try first:** `dryRun=true` runs every check and answers with what would change, without saving: each change to a field or setting, how many documents hold a value it would drop, and whether a restart is needed.
+- **Destructive changes need a confirmation.** Removing a field, changing its type, removing options that documents may use, or deleting an entity that has documents is refused with `409` (`destructive_change`) and the plan. Add `allowDestructive=true` to confirm. The backoffice and `/api/customEntities` don't ask for it.
+- **Wait for it:** a write answers with the `revision`. Poll `/status` until `converged` is `true` before creating documents. `applyStatus: "pendingRestart"` means that it needs a restart: add `restart=true` to the write, or call `POST /api/management/v1/instances/restart`.
+- **Drafts:** send `"status": "draft"` to save without publishing. A draft of a published definition doesn't replace it.
+- **Concurrent edits:** send the `ETag` of a read back as `If-Match`; the write is refused with `412` if someone changed the definition in between.
+- A slug can't be changed: create the entity with the new slug, move the documents, then delete the old one.
+
 ## Deployment modes
 
 One image, three ways to run it. `MZINGA_MODE` chooses what a process serves:
