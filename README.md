@@ -71,6 +71,7 @@ To run Mzinga locally, you need to configure several environment variables. Thes
 | `MZINGA_PUBLIC_SERVER_URL`           | Public URL of the Mzinga server (used for links, etc.).                  | [http://localhost:3031](http://localhost:3031)                                   | No       |
 | `TENANT`                             | Tenant identifier (used for multi-tenancy or data separation).           | local-tenant                                                                     | Yes      |
 | `ENV`                                | Environment (e.g., `prod`, `dev`).                                       | prod                                                                             | Yes      |
+| `MZINGA_TRUST_PROXY`                 | Number of reverse proxies in front of Mzinga (see [Behind a proxy](#behind-a-proxy)). `0` when clients connect directly. | 1 | No       |
 | `DISABLE_TRACING`                    | Set to `1` to disable OpenTelemetry tracing (recommended for local dev). | 1                                                                                | No       |
 | `REDIS_URI`                          | Redis connection string (required if using Redis cache plugin).          | redis://localhost:6379                                                           | No\*     |
 | `MZINGA_PUBLIC_ENABLE_CACHE_PLUGIN`  | Enable Redis cache plugin (`true` or `false`).                           | true                                                                             | No\*     |
@@ -432,6 +433,18 @@ One image, three ways to run it. `MZINGA_MODE` chooses what a process serves:
 A single process (local, Docker Compose) keeps the default. In a cluster, the backoffice host runs `backoffice`, the public API host `api`, and the WebSocket host `realtime`; the Helm chart sets this per deployment. Health probes (`/probes/health`, `/probes/ready`) answer in every mode. An unknown value stops the process at start.
 
 A `realtime` process only reads: it doesn't run the scheduled tasks, the upgrade migrations from 0.x, the custom entity file import or the outbox relay, and doesn't write an instance heartbeat. `api` and `backoffice` processes start everything, as before.
+
+### Behind a proxy
+
+Mzinga limits requests per client address (10,000 every 10 seconds per process). `MZINGA_TRUST_PROXY` says how many reverse proxies in front of it append to `X-Forwarded-For`, so the limit applies to the client and not to the proxy:
+
+- `1` (default, also `true`): one ingress or load balancer, as with the Helm chart.
+- `2` or more: other proxies in front of the ingress, when every one of them appends to the header.
+- `0` (also `false`): clients connect to Mzinga directly, as with Docker Compose.
+
+With a CDN in front of ingress-nginx, keep `1` and let the ingress find the client address: by default it sends the CDN's address as the client. Set `use-forwarded-headers: "true"` and `proxy-real-ip-cidr` with the CDN's address ranges in the ingress-nginx ConfigMap.
+
+Don't set more hops than there are: clients could then choose the address they are counted under. Any other value stops the process at start.
 
 ### Real-time (`MZINGA_MODE=realtime`)
 

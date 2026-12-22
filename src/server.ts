@@ -50,6 +50,7 @@ import { ProcessUtils } from "./utils/ProcessUtils";
 import { AccessRulesRegistry } from "./utils/AccessRulesRegistry";
 import { RolesRegistry } from "./utils/RolesRegistry";
 import { ServeModes } from "./utils/ServeMode";
+import { TrustProxy } from "./utils/TrustProxy";
 import { RealtimeSettings } from "./realtime/RealtimeOptions";
 import { StartRealtime, type RealtimeService } from "./realtime/StartRealtime";
 // What this process serves (RT2): backoffice (default), api or realtime.
@@ -80,6 +81,9 @@ ProcessUtils.LogUnhandledRejections(MZingaLogger.Instance);
 // only WebSockets, probes and metrics.
 const app = express();
 const privateApp = realtimeMode ? express() : app;
+// Behind an ingress the client address is in X-Forwarded-For: without this every client
+// shares the ingress address, and its rate limit.
+app.set("trust proxy", TrustProxy.Hops());
 const metricsMiddleware = promBundle({
   includeMethod: true,
   includePath: true,
