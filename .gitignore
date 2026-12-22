@@ -183,6 +183,8 @@ src/env-config.js
 # Generated per tenant by `npm run generate:types`
 src/payload-types.ts
 junit.xml
+junit-browser.xml
+browser-test-results/
 
 __tests__/**/*.test.js
 

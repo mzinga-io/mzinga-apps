@@ -406,7 +406,7 @@ jobs:
     # RabbitMQ, all inside the job. Nothing is deployed. The only job that runs
     # the api and realtime modes, so the only one that runs the real-time tests.
     name: Integration (API image in CI)
-    needs: [build-api, set-version]
+    needs: [build-api, build-backoffice, set-version]
     runs-on: [self-hosted]
     # Fixed container names and ports on shared runners: one run at a time.
     concurrency:
@@ -414,10 +414,12 @@ jobs:
       queue: max
     env:
       API_IMAGE_REF: ${{ needs.set-version.outputs.api_image }}:${{ needs.set-version.outputs.version }}
+      BO_IMAGE_REF: ${{ needs.set-version.outputs.bo_image }}:${{ needs.set-version.outputs.version }}
       # Uncommon host ports: the runners are shared with other jobs.
       API_HOST_PORT: "33000"
       API_MODE_HOST_PORT: "33002"
       REALTIME_HOST_PORT: "33001"
+      BO_HOST_PORT: "33003"
       RABBITMQ_HOST_PORT: "35672"
       SERVER_URL: http://127.0.0.1:33000
     steps:
@@ -434,7 +436,7 @@ jobs:
 
       - name: Start the API image
         run: |
-          docker rm -f mzinga-ci-api mzinga-ci-api-mode mzinga-ci-realtime >/dev/null 2>&1 || true
+          docker rm -f mzinga-ci-api mzinga-ci-api-mode mzinga-ci-realtime mzinga-ci-backoffice >/dev/null 2>&1 || true
           hooks=()
           for collection in ORGANIZATIONS PROJECTS ENVIRONMENTS; do
             for event in AFTERCHANGE AFTERDELETE; do
@@ -461,12 +463,18 @@ jobs:
 
       - name: Create the test user and API key
         run: |
+          # The browser tests log in with it.
+          CI_ADMIN_PASSWORD=$(openssl rand -hex 16)
+          echo "::add-mask::$CI_ADMIN_PASSWORD"
+          echo "CI_ADMIN_PASSWORD=$CI_ADMIN_PASSWORD" >> "$GITHUB_ENV"
+          export CI_ADMIN_PASSWORD
           key=$(.github/scripts/ci-api-key.sh)
           echo "::add-mask::$key"
           echo "API_KEY=$key" >> "$GITHUB_ENV"
 
-      - name: Start the api and realtime processes
+      - name: Start the api, realtime and backoffice processes
         # The public API and WebSocket deployments (RT2): same image, same database.
+        # The backoffice image, with the admin UI, is for the browser tests.
         run: |
           mapfile -t common < "$RUNNER_TEMP/mzinga-ci-common-args"
           rm -f "$RUNNER_TEMP/mzinga-ci-common-args"
@@ -476,7 +484,11 @@ jobs:
           docker run -d --name mzinga-ci-realtime -p "$REALTIME_HOST_PORT:$REALTIME_HOST_PORT" "${common[@]}" \
             -e PORT="$REALTIME_HOST_PORT" -e MZINGA_MODE=realtime \
             "$ACR_NAME.azurecr.io/$API_IMAGE_REF"
-          for port in "$API_MODE_HOST_PORT" "$REALTIME_HOST_PORT"; do
+          docker run -d --name mzinga-ci-backoffice -p "$BO_HOST_PORT:$BO_HOST_PORT" "${common[@]}" \
+            -e PORT="$BO_HOST_PORT" -e PAYLOAD_PUBLIC_SERVER_URL="http://127.0.0.1:$BO_HOST_PORT" \
+            -e OUTBOX_RELAY_ENABLED=false -e SCHEDULER_ENABLED=false \
+            "$ACR_NAME.azurecr.io/$BO_IMAGE_REF"
+          for port in "$API_MODE_HOST_PORT" "$REALTIME_HOST_PORT" "$BO_HOST_PORT"; do
             for _ in $(seq 1 90); do
               curl -fsS "http://127.0.0.1:$port/probes/ready" >/dev/null 2>&1 && continue 2
               sleep 2
@@ -504,10 +516,29 @@ jobs:
           name: junit-results-integration
           path: junit.xml
 
+      - name: Install the test browser
+        run: npx playwright install --with-deps chromium
+
+      - name: Run browser tests
+        id: browser
+        env:
+          BACKOFFICE_URL: http://127.0.0.1:${{ env.BO_HOST_PORT }}
+        run: npm run test:browser
+
+      - name: Upload browser test results
+        if: ${{ !cancelled() && steps.browser.outcome != 'skipped' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: browser-test-results
+          # Screenshots of the failed tests: the data lives only for this job.
+          path: |
+            junit-browser.xml
+            browser-test-results/
+
       - name: API log
         if: ${{ failure() }}
         run: |
-          for name in mzinga-ci-api mzinga-ci-api-mode mzinga-ci-realtime; do
+          for name in mzinga-ci-api mzinga-ci-api-mode mzinga-ci-realtime mzinga-ci-backoffice; do
             echo "::group::$name"
             docker logs --tail 300 "$name" || true
             echo "::endgroup::"
@@ -516,7 +547,7 @@ jobs:
       - name: Stop containers
         if: ${{ always() }}
         run: |
-          docker rm -f mzinga-ci-api mzinga-ci-api-mode mzinga-ci-realtime mzinga-ci-mongo mzinga-ci-rabbitmq >/dev/null 2>&1 || true
+          docker rm -f mzinga-ci-api mzinga-ci-api-mode mzinga-ci-realtime mzinga-ci-backoffice mzinga-ci-mongo mzinga-ci-rabbitmq >/dev/null 2>&1 || true
           docker network rm mzinga-ci >/dev/null 2>&1 || true
 
   tag:

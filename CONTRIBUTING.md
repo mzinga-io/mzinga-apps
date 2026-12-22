@@ -45,6 +45,21 @@ We review all PRs and provide feedback as needed. Please be patient and respectf
 
 ---
 
+## 🧪 Tests
+
+- `npm run test:unit` needs nothing else running.
+- `npm run test:integration` needs a running API, MongoDB and RabbitMQ. CI starts them for every pull request (`.github/workflows/docker.yaml`, job `integration`).
+- `npm run test:browser` checks the backoffice in Chromium with [Playwright](https://playwright.dev/): login, custom entities and the permissions page. It needs a running backoffice and an admin of it:
+
+  ```bash
+  npx playwright install chromium # once
+  BACKOFFICE_URL=http://localhost:3000 CI_ADMIN_EMAIL=admin@example.com CI_ADMIN_PASSWORD=[PASSWORD] npm run test:browser
+  ```
+
+The integration and browser tests create and delete data: run them only against a throwaway database. The browser tests try a wrong password once per run, which counts towards the lock of that account.
+
+---
+
 ## ✅ Pull Request Checklist
 
 Before submitting:
