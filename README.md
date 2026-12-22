@@ -844,6 +844,20 @@ The relay runs in every API and backoffice process; several relays share the wor
 | `OUTBOX_RETENTION_DAYS`                        | `7`               | How long delivered records are kept.                                                |
 | `HOOKS_V1_VIA_OUTBOX`                          | `true`            | Send v1 deliveries through the outbox. `false` keeps the 0.x direct path.           |
 
+### Metrics
+
+Every process serves Prometheus metrics at `/metrics`: HTTP requests by path, method and status code, and the Node.js process.
+
+Set `METRICS_PORT` (the Helm chart uses `8888`) to serve them on a port of their own. `/metrics` is then no longer on `PORT`, so it can stay inside the cluster, and it adds the state of the [outbox](#guaranteed-delivery-outbox):
+
+| Metric | Meaning |
+|---|---|
+| `mzinga_outbox_pending_events` | Events that wait for delivery, retries included |
+| `mzinga_outbox_dead_events` | Events with a destination that gave up after `OUTBOX_MAX_ATTEMPTS`, until they are replayed |
+| `mzinga_outbox_oldest_pending_age_seconds` | Age of the oldest event that waits, `0` when none does |
+
+The instances of a tenant share one outbox and report the same values: aggregate them with `max`, not `sum`. The values are read from the database at most every 10 seconds, and left out when it can't be read. With the default retry settings an event is delivered or dead after about 25 minutes, so an older pending event usually means that no relay is running. The Helm chart has optional alerts on both.
+
 ### Event subscriptions
 
 **Admin > Event subscriptions** (collection `event-subscriptions`) holds one document per subscription, and is the way forward for backoffice webhooks:
@@ -890,7 +904,7 @@ Responses carry an `ETag`; `PUT`, `PATCH` and `DELETE` accept `If-Match` and ans
 | `GET /deliveries/:eventId`                                                     | One event with all its destinations; `?include=body` adds the stored payload (each read is logged)                       |
 | `POST /deliveries/:eventId/replay`                                             | Send the dead destinations again (`?all=true`: every destination), same event id                                         |
 | `POST /event-subscriptions/:id/deliveries/replay`                              | Replay a subscription's dead deliveries, optionally `{ "since", "until" }`                                               |
-| `GET /deliveries/stats`                                                        | `pending`, `dead`, `oldestPendingAgeSeconds`, for alerts                                                                 |
+| `GET /deliveries/stats`                                                        | `pending`, `dead`, `oldestPendingAgeSeconds`; for Prometheus, see [Metrics](#metrics)                                    |
 
 Statuses: `pending`, `delivered`, `dead` (gave up after `OUTBOX_MAX_ATTEMPTS`), `cancelled` (the subscription was disabled or deleted before delivery). Pages are cursor-based: pass `nextCursor` as `cursor`.
 
