@@ -19,7 +19,9 @@ services:
         condition: no
 
   mzinga:
-    image: newesissrl.azurecr.io/mzinga/payload/gh/backoffice:0.12.6
+    image: ${MZINGA_IMAGE:-ghcr.io/mzinga-io/mzinga-backoffice:2.0.0}
+    # Published images are linux/amd64 only: Apple Silicon runs them emulated.
+    platform: ${MZINGA_PLATFORM:-linux/amd64}
     ports:
       - ${PORT:-3000}:${PORT:-3000}
     volumes:
@@ -32,6 +34,8 @@ services:
       - MONGODB_URI=mongodb://${MONGO_ROOTUSER:-admin}:${MONGO_ROOTPASSWORD:-admin}@database:${MONGO_PORT:-27017}/app?authSource=admin&directConnection=true
       - MZINGA_SECRET=${MZINGA_SECRET:-${PAYLOAD_SECRET:-secret_key}}
       - PORT=${PORT:-3000}
+      # Clients connect directly, without a proxy.
+      - MZINGA_TRUST_PROXY=${MZINGA_TRUST_PROXY:-0}
       - DISABLE_TRACING=${DISABLE_TRACING:-0}
       - MZINGA_PUBLIC_ENABLE_OIDC_PLUGIN=false
       - RABBITMQ_URL=amqp://${RABBITMQ_USER:-guest}:${RABBITMQ_PASSWORD:-guest}@messagebus:${RABBITMQ_PORT:-5672}/
@@ -107,21 +111,11 @@ services:
       - RABBITMQ_DEFAULT_USER=${RABBITMQ_USER:-guest}
       - RABBITMQ_DEFAULT_PASS=${RABBITMQ_PASSWORD:-guest}
   cache:
-    image: redis:8.12.0-alpine
+    image: redis:8.12.2-alpine
     ports:
       - ${REDIS_PORT:-6379}:6379
     deploy:
       replicas: ${REDIS_REPLICAS:-1}
-  ce-enabler:
-    image: bash:latest
-    volumes:
-      - ./compose-scripts:/scripts
-      - mzinga_data:/app/${TENANT:-local}
-    command: ["/scripts/ce-enabler.sh"]
-    environment:
-      - TENANT=${TENANT:-local}
-    deploy:
-      replicas: ${MZINGA_DOCKER_COMPOSE_REPLICAS:-1}
   webhook-subscriber:
     build:
       context: ./examples/webhook-subscriber
@@ -252,7 +246,7 @@ services:
       replicas: ${GRAFANA_REPLICAS:-0}
 
   mongo-exporter:
-    image: "percona/mongodb_exporter:0.55"
+    image: "percona/mongodb_exporter:0.56"
     environment:
       - MONGODB_URI=mongodb://${MONGO_ROOTUSER:-admin}:${MONGO_ROOTPASSWORD:-admin}@database:27017/app?authSource=admin&directConnection=true
     command: ["--collect-all", "--compatible-mode", "--discovering-mode"]
