@@ -31,7 +31,7 @@ env:
   # build is also pushed to the ACR above, kept for compatibility.
   GHCR_PREFIX: ghcr.io/mzinga-io
   # Mzinga 2.0 work (apps 2.0): pushes to release/2.0 and PRs into it.
-  # They test inside the job instead of the shared e2e namespace (R-2.0d).
+  # They test only inside the `integration` job, not in the shared e2e namespace (R-2.0d).
   RELEASE_2_0: ${{ github.ref == 'refs/heads/release/2.0' || github.base_ref == 'release/2.0' }}
 
 jobs:
@@ -123,10 +123,11 @@ jobs:
             -t $ACR_NAME.azurecr.io/${{ needs.set-version.outputs.api_image }}:${{ needs.set-version.outputs.version }} .
           docker push $ACR_NAME.azurecr.io/${{ needs.set-version.outputs.api_image }}:${{ needs.set-version.outputs.version }}
 
-      # Builds of apps 2.0 and later: branch builds, and pull requests into main
-      # (the e2e job deploys them from here). 0.x builds stay on ACR only.
+      # Builds of apps 2.0 and later: branch builds, and pull requests (the e2e
+      # job deploys them from here), except into release/2.0, which has no e2e
+      # job. 0.x builds stay on ACR only.
       - name: Push API image to the GitHub container registry
-        if: ${{ !startsWith(needs.set-version.outputs.version, '0.') && (github.event_name != 'pull_request' || github.base_ref == 'main') }}
+        if: ${{ !startsWith(needs.set-version.outputs.version, '0.') && (github.event_name != 'pull_request' || github.base_ref != 'release/2.0') }}
         env:
           VERSION: ${{ needs.set-version.outputs.version }}
           SOURCE: ${{ env.ACR_NAME }}.azurecr.io/${{ needs.set-version.outputs.api_image }}:${{ needs.set-version.outputs.version }}
@@ -193,10 +194,11 @@ jobs:
             -t $ACR_NAME.azurecr.io/${{ needs.set-version.outputs.bo_image }}:${{ needs.set-version.outputs.version }} .
           docker push $ACR_NAME.azurecr.io/${{ needs.set-version.outputs.bo_image }}:${{ needs.set-version.outputs.version }}
 
-      # Builds of apps 2.0 and later: branch builds, and pull requests into main
-      # (the e2e job deploys them from here). 0.x builds stay on ACR only.
+      # Builds of apps 2.0 and later: branch builds, and pull requests (the e2e
+      # job deploys them from here), except into release/2.0, which has no e2e
+      # job. 0.x builds stay on ACR only.
       - name: Push Backoffice image to the GitHub container registry
-        if: ${{ !startsWith(needs.set-version.outputs.version, '0.') && (github.event_name != 'pull_request' || github.base_ref == 'main') }}
+        if: ${{ !startsWith(needs.set-version.outputs.version, '0.') && (github.event_name != 'pull_request' || github.base_ref != 'release/2.0') }}
         env:
           VERSION: ${{ needs.set-version.outputs.version }}
           SOURCE: ${{ env.ACR_NAME }}.azurecr.io/${{ needs.set-version.outputs.bo_image }}:${{ needs.set-version.outputs.version }}
@@ -400,12 +402,16 @@ jobs:
           exit 1
 
   integration:
-    # release/2.0 only (R-2.0d): the API image this run built, with its own
-    # MongoDB and RabbitMQ, all inside the job. Nothing is deployed.
+    # Every build: the API image this run built, with its own MongoDB and
+    # RabbitMQ, all inside the job. Nothing is deployed. The only job that runs
+    # the api and realtime modes, so the only one that runs the real-time tests.
     name: Integration (API image in CI)
     needs: [build-api, set-version]
     runs-on: [self-hosted]
-    if: ${{ github.ref == 'refs/heads/release/2.0' || github.base_ref == 'release/2.0' }}
+    # Fixed container names and ports on shared runners: one run at a time.
+    concurrency:
+      group: ${{ github.workflow }}-integration
+      queue: max
     env:
       API_IMAGE_REF: ${{ needs.set-version.outputs.api_image }}:${{ needs.set-version.outputs.version }}
       # Uncommon host ports: the runners are shared with other jobs.
@@ -495,7 +501,7 @@ jobs:
         if: ${{ !cancelled() && steps.tests.outcome != 'skipped' }}
         uses: actions/upload-artifact@v7
         with:
-          name: junit-results
+          name: junit-results-integration
           path: junit.xml
 
       - name: API log
@@ -515,9 +521,9 @@ jobs:
 
   tag:
     name: Push Git Tag
-    needs: [e2e, set-version]
+    needs: [e2e, integration, set-version]
     runs-on: [self-hosted]
-    if: ${{ needs.e2e.result == 'success' && github.event_name != 'pull_request' }}
+    if: ${{ needs.e2e.result == 'success' && needs.integration.result == 'success' && github.event_name != 'pull_request' }}
     permissions:
       contents: write
     steps:
