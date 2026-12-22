@@ -10,6 +10,8 @@ dist
 coverage
 __tests__
 __mocks__
+browser-tests
+playwright.config.ts
 .vscode
 GitVersion.yml
 

@@ -23,6 +23,7 @@
     "test": "npm run test:unit && npm run test:integration",
     "test:unit": "cross-env NODE_OPTIONS=--experimental-vm-modules jest __tests__/unit-tests --verbose",
     "test:integration": "cross-env NODE_OPTIONS=--experimental-vm-modules jest __tests__/integration-tests --verbose --forceExit",
+    "test:browser": "playwright test",
     "test:watch": "cross-env NODE_OPTIONS=--experimental-vm-modules jest --watch",
     "coverage": "cross-env NODE_OPTIONS=--experimental-vm-modules jest --ci --reporters=jest-junit --reporters=default --coverage --coverageReporters=cobertura --verbose",
     "lint": "eslint .",
@@ -117,6 +118,7 @@
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
+    "@playwright/test": "1.66.1",
     "@types/express": "^5.0.0",
     "@types/jest": "^30.0.0",
     "@types/mocha": "^10.0.1",
