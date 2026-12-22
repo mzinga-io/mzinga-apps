@@ -14,7 +14,7 @@ import { AccessUtils, Roles } from "../utils/AccessUtils";
 import { MZingaLogger } from "../utils/MZingaLogger";
 import { PermissionsMatrix } from "../utils/PermissionsMatrix";
 import { SlugUtils } from "../utils/SlugUtils";
-import { Slugs } from "./Slugs";
+import { CollectionSlugField } from "../fields/CollectionSlugField";
 
 const access = new AccessUtils();
 
@@ -64,7 +64,9 @@ export const GenerateKey = (description?: string): string => {
 };
 
 /** Only the rule fields, with defaults, always in the same order. */
-export const NormalizeRule = (input: any): Partial<AccessRule> & { [k: string]: unknown } => {
+export const NormalizeRule = (
+  input: any,
+): Partial<AccessRule> & { [k: string]: unknown } => {
   const effect = input?.effect;
   const rule = {
     key: input?.key || undefined,
@@ -148,7 +150,8 @@ export const ValidateAccessRule = async (
 };
 
 const cellsDiffer = (a: any, b: any) =>
-  a?.result !== b?.result || JSON.stringify(a?.where) !== JSON.stringify(b?.where);
+  a?.result !== b?.result ||
+  JSON.stringify(a?.where) !== JSON.stringify(b?.where);
 
 /**
  * POST /api/access-rules/preview { ...rule, id? }
@@ -177,10 +180,15 @@ const preview = async (req: PayloadRequest, res: Response) => {
     ...current.filter((r) => !id || r.id !== id),
     ...(draft.enabled === false ? [] : [{ ...(draft as AccessRule), id }]),
   ];
-  const env = process.env as { [key: string]: string };
   const options = { collection: draft.collectionSlug as string };
-  const before = await PermissionsMatrix.Compute(req, { ...options, rules: current }, env);
-  const after = await PermissionsMatrix.Compute(req, { ...options, rules: withDraft }, env);
+  const before = await PermissionsMatrix.Compute(req, {
+    ...options,
+    rules: current,
+  });
+  const after = await PermissionsMatrix.Compute(req, {
+    ...options,
+    rules: withDraft,
+  });
   const changes: any[] = [];
   const [b] = before.collections;
   const [a] = after.collections;
@@ -198,7 +206,13 @@ const preview = async (req: PayloadRequest, res: Response) => {
       for (const [caller, cell] of Object.entries(row)) {
         const old = (oldField?.operations as any)?.[operation]?.[caller];
         if (cellsDiffer(old, cell)) {
-          changes.push({ field: field.path, operation, caller, before: old, after: cell });
+          changes.push({
+            field: field.path,
+            operation,
+            caller,
+            before: old,
+            after: cell,
+          });
         }
       }
     }
@@ -291,7 +305,14 @@ const importRules = async (req: PayloadRequest, res: Response) => {
   const byKey = new Map<string, any>(
     (existing?.docs || []).map((doc: any) => [doc.key, doc]),
   );
-  const summary = { mode, dryRun: body.dryRun === true, created: [], updated: [], unchanged: [], deleted: [] };
+  const summary = {
+    mode,
+    dryRun: body.dryRun === true,
+    created: [],
+    updated: [],
+    unchanged: [],
+    deleted: [],
+  };
   const same = (doc: any, rule: any) =>
     JSON.stringify(NormalizeRule(doc)) === JSON.stringify(NormalizeRule(rule));
   for (const rule of incoming) {
@@ -319,13 +340,26 @@ const importRules = async (req: PayloadRequest, res: Response) => {
   for (const rule of incoming) {
     const doc = byKey.get(rule.key);
     if (!doc) {
-      await req.payload.create({ collection: ACCESS_RULES_SLUG, data: rule, ...options });
+      await req.payload.create({
+        collection: ACCESS_RULES_SLUG,
+        data: rule,
+        ...options,
+      });
     } else if (summary.updated.includes(rule.key)) {
-      await req.payload.update({ collection: ACCESS_RULES_SLUG, id: doc.id, data: rule, ...options });
+      await req.payload.update({
+        collection: ACCESS_RULES_SLUG,
+        id: doc.id,
+        data: rule,
+        ...options,
+      });
     }
   }
   for (const key of summary.deleted) {
-    await req.payload.delete({ collection: ACCESS_RULES_SLUG, id: byKey.get(key).id, ...options });
+    await req.payload.delete({
+      collection: ACCESS_RULES_SLUG,
+      id: byKey.get(key).id,
+      ...options,
+    });
   }
   await AccessRulesRegistry.Refresh(req.payload);
   res.status(200).json(summary);
@@ -337,7 +371,9 @@ const withErrors =
     try {
       await handler(req, res);
     } catch (error) {
-      MZingaLogger.Instance?.error(`[ACCESS-RULES] ${req.method} ${req.path}: ${error}`);
+      MZingaLogger.Instance?.error(
+        `[ACCESS-RULES] ${req.method} ${req.path}: ${error}`,
+      );
       fail(res, 500, error instanceof Error ? error.message : String(error));
     }
   };
@@ -354,7 +390,14 @@ const AccessRules: CollectionConfig = {
   labels: { singular: "Access rule", plural: "Access rules" },
   admin: {
     useAsTitle: "description",
-    defaultColumns: ["description", "collectionSlug", "operation", "field", "effect", "enabled"],
+    defaultColumns: [
+      "description",
+      "collectionSlug",
+      "operation",
+      "field",
+      "effect",
+      "enabled",
+    ],
     group: "Admin",
     description:
       "Rules only restrict: they deny an operation or a field, or add a filter on top of the collection's own access. They never apply to admins. See Access control > Permissions for the result.",
@@ -368,7 +411,11 @@ const AccessRules: CollectionConfig = {
   },
   endpoints: [
     { path: "/export", method: "get", handler: withErrors(exportRules) as any },
-    { path: "/import", method: "post", handler: withErrors(importRules) as any },
+    {
+      path: "/import",
+      method: "post",
+      handler: withErrors(importRules) as any,
+    },
     { path: "/preview", method: "post", handler: withErrors(preview) as any },
   ],
   hooks: {
@@ -403,7 +450,9 @@ const AccessRules: CollectionConfig = {
       name: "description",
       type: "text",
       required: true,
-      admin: { description: "What the rule is for. Shown in the permissions matrix." },
+      admin: {
+        description: "What the rule is for. Shown in the permissions matrix.",
+      },
     },
     {
       name: "key",
@@ -416,7 +465,10 @@ const AccessRules: CollectionConfig = {
           "Stable name used by export and import. Generated from the description when empty.",
       },
       validate: (value: unknown) =>
-        value === undefined || value === null || value === "" || RULE_KEY_PATTERN.test(String(value))
+        value === undefined ||
+        value === null ||
+        value === "" ||
+        RULE_KEY_PATTERN.test(String(value))
           ? true
           : "Use lowercase letters, digits and dashes (up to 64 characters).",
     },
@@ -426,25 +478,9 @@ const AccessRules: CollectionConfig = {
       defaultValue: true,
       admin: { position: "sidebar" },
     },
-    {
-      // Not "collection": Mongoose reserves that name on documents.
-      name: "collectionSlug",
-      label: "Collection",
-      type: "select",
-      required: true,
-      // Built-in and plugin collections; custom entities are added when the
-      // config is built (ConfigUtils.AddAccessRulesCollectionOptions).
-      options: [
-        ...Object.keys(Slugs)
-          .map((s) => ({ label: s, value: Slugs[s] }))
-          .filter(
-            (s) =>
-              typeof s.value === "string" && !PROTECTED_COLLECTIONS.includes(s.value),
-          ),
-        { label: "Forms", value: Slugs.Plugins.Forms },
-        { label: "Form Submissions", value: Slugs.Plugins.FormSubmissions },
-      ],
-    },
+    // Any collection except the protected ones, custom entities created
+    // while the instance runs included.
+    CollectionSlugField({ exclude: PROTECTED_COLLECTIONS }),
     {
       name: "operation",
       type: "select",
@@ -480,7 +516,8 @@ const AccessRules: CollectionConfig = {
       type: "checkbox",
       defaultValue: false,
       admin: {
-        condition: (data) => Array.isArray(data?.roles) && data.roles.length > 0,
+        condition: (data) =>
+          Array.isArray(data?.roles) && data.roles.length > 0,
       },
     },
     {

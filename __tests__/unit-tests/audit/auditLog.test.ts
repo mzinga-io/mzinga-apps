@@ -9,6 +9,7 @@ jest.mock("../../../src/utils/MZingaLogger", () => ({
   },
 }));
 import { beforeEach, describe, expect, it, jest } from "@jest/globals";
+import { ObjectId } from "mongodb";
 import {
   ActorOf,
   AUDIT_ACTION_CONTEXT,
@@ -27,9 +28,8 @@ import {
   CreateAfterChange,
   CreateAfterDelete,
 } from "../../../src/audit/AuditHooks";
-import { ImportAdminOperations } from "../../../src/audit/StartAudit";
+import { ImportAdminOperations, RefId } from "../../../src/audit/StartAudit";
 import AuditLog from "../../../src/collections/Admin/AuditLog";
-import AdminOperations from "../../../src/collections/Admin/Operations";
 import { EVENT_CONTEXT_KEY } from "../../../src/events/EventContext";
 import {
   auditLogEndpoints,
@@ -190,7 +190,38 @@ describe("audit log: writing", () => {
     expect(req.context).toEqual({ a: 1 });
   });
 
-  it("never throws and skips when the collection is missing", async () => {
+  it("throws a failed write made inside an open transaction", async () => {
+    const payload = fakePayload();
+    payload.create.mockImplementationOnce(async () => {
+      throw new Error("Unable to acquire IX lock");
+    });
+    const req = {
+      transactionID: "tx",
+      payload: { db: { sessions: { tx: { inTransaction: () => true } } } },
+    };
+    await expect(
+      RecordAudit(payload as any, { action: "create" }, { req }),
+    ).rejects.toThrow("Unable to acquire IX lock");
+  });
+
+  it("only logs a failed write when the request has no open transaction", async () => {
+    const payload = fakePayload();
+    payload.create.mockImplementation(async () => {
+      throw new Error("db down");
+    });
+    const closed = {
+      transactionID: "tx",
+      payload: { db: { sessions: { tx: { inTransaction: () => false } } } },
+    };
+    await expect(
+      RecordAudit(payload as any, { action: "x" }, { req: closed }),
+    ).resolves.toBeUndefined();
+    await expect(
+      RecordAudit(payload as any, { action: "x" }, { req: {} }),
+    ).resolves.toBeUndefined();
+  });
+
+  it("doesn't throw outside a transaction and skips when the collection is missing", async () => {
     const payload = fakePayload();
     payload.create.mockImplementationOnce(async () => {
       throw new Error("db down");
@@ -342,57 +373,139 @@ describe("audit log collection", () => {
     RolesRegistry.SetCustomRoles([]);
   });
 
-  it("admin-operations becomes read-only", () => {
-    const access = AdminOperations.access as any;
-    expect(access.create()).toBe(false);
-    expect(access.update()).toBe(false);
-    expect(access.delete()).toBe(false);
-  });
-
-  it("copies admin-operations records once", async () => {
+  // Mzinga apps 2.0 has no admin-operations collection: its documents are
+  // read straight from MongoDB (M2-1).
+  const rawOperationsPayload = (
+    docs: Array<Record<string, unknown>> | Error,
+  ) => {
     const created: any[] = [];
+    const collection = jest.fn<(name: string) => unknown>(() => ({
+      find: jest.fn(() => ({
+        toArray: async () => {
+          if (docs instanceof Error) {
+            throw docs;
+          }
+          return docs;
+        },
+      })),
+    }));
     const payload: any = {
-      collections: { [AUDIT_LOG_SLUG]: {}, "admin-operations": {} },
-      find: jest.fn<Fn>(async (args: any) =>
-        args.collection === "admin-operations"
-          ? {
-              docs: [
-                {
-                  id: "o1",
-                  operation: "restart-instance",
-                  user: { relationTo: "users", value: "u1" },
-                  createdAt: "2026-12-01T00:00:00.000Z",
-                },
-                {
-                  id: "o2",
-                  operation: "restart-instance",
-                  createdAt: "2026-12-02T00:00:00.000Z",
-                },
-              ],
-            }
-          : {
-              totalDocs: created.some(
-                (c) => c.data.legacyId === args.where.legacyId.equals,
-              )
-                ? 1
-                : 0,
-            },
-      ),
+      created,
+      collection,
+      collections: { [AUDIT_LOG_SLUG]: {} },
+      db: { connection: { db: { collection } } },
+      find: jest.fn<Fn>(async (args: any) => ({
+        totalDocs: created.some(
+          (c) => c.data.legacyId === args.where.legacyId.equals,
+        )
+          ? 1
+          : 0,
+      })),
       create: jest.fn<Fn>(async (args: any) => {
         created.push(args);
         return args.data;
       }),
     };
+    return payload;
+  };
+
+  it("copies admin-operations records from MongoDB once", async () => {
+    const payload = rawOperationsPayload([
+      {
+        _id: new ObjectId("64b7f0c2a1b2c3d4e5f60701"),
+        operation: "restart-instance",
+        user: { relationTo: "users", value: "64b7f0c2a1b2c3d4e5f607aa" },
+        createdAt: new Date("2026-12-01T00:00:00.000Z"),
+      },
+      {
+        _id: new ObjectId("64b7f0c2a1b2c3d4e5f60702"),
+        operation: "restart-instance",
+        createdAt: new Date("2026-12-02T00:00:00.000Z"),
+      },
+    ]);
     expect(await ImportAdminOperations(payload, {})).toBe(2);
+    expect(payload.collection).toHaveBeenCalledWith("admin-operations");
     expect(await ImportAdminOperations(payload, {})).toBe(0);
-    expect(created[0].data).toMatchObject({
+    expect(payload.created).toHaveLength(2);
+    expect(payload.created[0].data).toEqual({
       action: "restart-instance",
-      actor: { type: "user", id: "u1" },
-      legacyId: "o1",
+      outcome: "success",
+      actor: { type: "user", id: "64b7f0c2a1b2c3d4e5f607aa" },
+      origin: "user:64b7f0c2a1b2c3d4e5f607aa",
+      summary: "Copied from admin-operations",
+      details: { recordedAt: "2026-12-01T00:00:00.000Z" },
+      legacyId: "64b7f0c2a1b2c3d4e5f60701",
       expiresAt: "2027-12-01T00:00:00.000Z",
     });
-    expect(created[1].data.actor).toEqual({ type: "system" });
-    expect(created[0].context).toEqual({ [AUDIT_WRITE_CONTEXT]: true });
+    expect(payload.created[1].data).toMatchObject({
+      actor: { type: "system" },
+      origin: "system",
+      legacyId: "64b7f0c2a1b2c3d4e5f60702",
+    });
+    expect(payload.created[0].context).toEqual({ [AUDIT_WRITE_CONTEXT]: true });
+  });
+
+  it("skips records already in the audit log", async () => {
+    const payload = rawOperationsPayload([
+      {
+        _id: new ObjectId("64b7f0c2a1b2c3d4e5f60701"),
+        operation: "restart-instance",
+      },
+    ]);
+    payload.find.mockImplementation(async () => ({ totalDocs: 1 }));
+    expect(await ImportAdminOperations(payload, {})).toBe(0);
+    expect(payload.find).toHaveBeenCalledWith(
+      expect.objectContaining({
+        collection: AUDIT_LOG_SLUG,
+        where: { legacyId: { equals: "64b7f0c2a1b2c3d4e5f60701" } },
+      }),
+    );
+    expect(payload.create).not.toHaveBeenCalled();
+  });
+
+  // An ObjectId's `id` getter holds its 12 raw bytes, not the hex id.
+  it("uses the hex id of an ObjectId user", async () => {
+    const payload = rawOperationsPayload([
+      {
+        _id: new ObjectId("64b7f0c2a1b2c3d4e5f60701"),
+        operation: "restart-instance",
+        user: {
+          relationTo: "users",
+          value: new ObjectId("64b7f0c2a1b2c3d4e5f607aa"),
+        },
+      },
+    ]);
+    await ImportAdminOperations(payload, {});
+    expect(payload.created[0].data.actor).toEqual({
+      type: "user",
+      id: "64b7f0c2a1b2c3d4e5f607aa",
+    });
+  });
+
+  it("reads the id of any raw relationship value", () => {
+    const oid = new ObjectId("64b7f0c2a1b2c3d4e5f607aa");
+    expect(RefId(oid)).toBe("64b7f0c2a1b2c3d4e5f607aa");
+    expect(RefId({ relationTo: "users", value: oid })).toBe(
+      "64b7f0c2a1b2c3d4e5f607aa",
+    );
+    expect(RefId({ relationTo: "users", value: "u1" })).toBe("u1");
+    expect(RefId({ _id: oid, email: "a@example.com" })).toBe(
+      "64b7f0c2a1b2c3d4e5f607aa",
+    );
+    expect(RefId({ id: "u2" })).toBe("u2");
+    expect(RefId(42)).toBe("42");
+    expect(RefId("")).toBeUndefined();
+    expect(RefId(null)).toBeUndefined();
+    expect(RefId({ relationTo: "users", value: null })).toBeUndefined();
+    expect(RefId({})).toBeUndefined();
+  });
+
+  it("throws when the admin-operations records can't be read", async () => {
+    const payload = rawOperationsPayload(new Error("not authorized"));
+    await expect(ImportAdminOperations(payload, {})).rejects.toThrow(
+      "not authorized",
+    );
+    expect(payload.create).not.toHaveBeenCalled();
   });
 });
 

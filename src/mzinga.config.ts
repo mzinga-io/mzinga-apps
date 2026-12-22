@@ -1,14 +1,14 @@
 import { loader } from "@monaco-editor/react";
 import { webpackBundler } from "@mzinga/bundler-webpack";
 import { mongooseAdapter } from "@mzinga/db-mongodb";
-import { postgresAdapter } from "@mzinga/db-postgres";
 import { slateEditor } from "@mzinga/richtext-slate";
-import payload from "mzinga";
 import { buildConfig, Config } from "mzinga/config";
 import type { SanitizedCollectionConfig } from "mzinga/types";
 import { collections } from "./collections";
 import { Slugs } from "./collections/Slugs";
 import AdministerInstance from "./components/AdministerInstance";
+import ConfigRefresh from "./components/ConfigRefresh";
+import RestartPending from "./components/RestartPending";
 import Avatar from "./components/Avatar";
 import PoweredByMzinga from "./components/PoweredByMzinga";
 import UnauthorizedUploadField from "./components/fields/UnauthorizedUploadField";
@@ -28,18 +28,28 @@ import { ConfigUtils } from "./utils/ConfigUtils";
 import { EnvUtils } from "./utils/EnvUtils";
 import { MZingaLogger } from "./utils/MZingaLogger";
 import { AttachAuditHooks } from "./audit/AuditHooks";
-import { RecordAudit } from "./audit/AuditLog";
+import { AdminConfigState } from "./customizations/AdminConfigState";
+import { LoadCustomCollections } from "./customizations/ServerCustomCollections";
+import {
+  CUSTOM_COLLECTIONS_PATH,
+  customCollectionsEndpoints,
+} from "./endpoints/customCollectionsEndpoints";
+import {
+  IsLiveRegistrationEnabled,
+  SetCustomEntityTransforms,
+  SplitCustomEntities,
+} from "./customizations/LiveCustomEntities";
 import { auditLogEndpoints } from "./management/auditLogEndpoints";
 import { rolesEndpoints } from "./management/rolesEndpoints";
-import {
-  instancesEndpoints,
-  RequestRestart,
-  SendRestartOutcome,
-} from "./management/instancesEndpoints";
+import { instancesEndpoints } from "./management/instancesEndpoints";
+import { ServeModes } from "./utils/ServeMode";
+import { realtimeIdentityEndpoints } from "./realtime/IdentityEndpoint";
 // Kept as require: this file is also bundled in the admin UI, where "path" is replaced.
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const path = require("path");
 const { Env, Meta } = new ConfigLoader().Load();
+// What this process serves (RT2): the api and realtime modes get no admin UI and no management API.
+const serveMode = ServeModes.Get();
 const corsConfigs = Env.CORS_CONFIGS || "";
 const csrfConfigs = Env.CSRF_CONFIGS || "";
 const utils = new ConfigUtils(collections, null, { UnauthorizedUploadField });
@@ -55,17 +65,15 @@ loader.config({
 const isReadPreferenceSecondary = () => {
   return MONGODB_URI.indexOf("readPreference=secondary") > -1;
 };
-const dbConfig = { db: null };
-if (POSTGRES_URI) {
-  MZingaLogger.Instance?.debug("Connecting to PostgreSQL database");
-  dbConfig.db = postgresAdapter({
-    pool: {
-      connectionString: POSTGRES_URI,
-    },
-  });
-} else {
-  MZingaLogger.Instance?.debug("Connecting to MongoDB database");
-  dbConfig.db = mongooseAdapter({
+// Mzinga 2.0 supports MongoDB only (D5): fail at startup instead of
+// connecting to a database that would be empty.
+if (POSTGRES_URI && !MONGODB_URI) {
+  throw new Error(
+    "POSTGRES_URI is set but PostgreSQL is no longer supported (Mzinga 2.0 uses MongoDB only): set MONGODB_URI",
+  );
+}
+const dbConfig = {
+  db: mongooseAdapter({
     url: MONGODB_URI,
     ...(isReadPreferenceSecondary()
       ? {
@@ -76,8 +84,8 @@ if (POSTGRES_URI) {
           },
         }
       : {}),
-  });
-}
+  }),
+};
 
 const config = {
   i18n: {
@@ -98,60 +106,37 @@ const config = {
   },
   serverURL: PAYLOAD_PUBLIC_SERVER_URL,
   endpoints: [
-    {
-      path: "/admin/restart-instance",
-      method: "post",
-      // Dashboard button. Rolling restart of the tenant's Deployments when
-      // the chart allows it (AO2); otherwise, as before, this pod exits.
-      // Removed in 2.0 in favour of POST /api/management/v1/instances/restart.
-      handler: async (req, res) => {
-        const { user } = req;
-        if (!user) {
-          MZingaLogger.Instance?.debug("No req.user found. Skipping");
-          res.status(401).json({ errors: [{ message: "Unauthorized" }] });
-          return;
-        }
-        if (!user.roles?.includes("admin") || user.collection !== Slugs.Users) {
-          MZingaLogger.Instance?.debug(
-            `User ${user.id} not an admin. Skipping`,
-          );
-          res.status(401).json({ errors: [{ message: "Unauthorized" }] });
-          return;
-        }
-        const outcome = await RequestRestart(req, "restart-instance");
-        if (outcome.supported) {
-          SendRestartOutcome(res, outcome);
-          return;
-        }
-        await RecordAudit(
-          payload,
-          { action: "restart-instance", details: { mode: "process-exit" } },
-          { user: user as any, context: req.context },
-        );
-        MZingaLogger.Instance?.info(
-          `Restarting instance. Requested by user: ${user.id}`,
-        );
-        res.status(202).json({ mode: "process-exit" });
-        setTimeout(() => process.exit(1), 500);
-      },
-    },
-    ...permissionsEndpoints,
-    // Management API (Phase 5): /api/management/v1
-    ...eventSubscriptionsEndpoints,
-    ...deliveriesEndpoints,
-    ...auditLogEndpoints,
-    ...rolesEndpoints,
-    ...instancesEndpoints,
-    ...openApiEndpoints,
+    // Used only by the admin UI: /api/admin/*
+    ...(ServeModes.ServesAdmin(serveMode)
+      ? [...permissionsEndpoints, ...customCollectionsEndpoints]
+      : []),
+    // Who a socket's credential is; registered only in realtime mode, where no route is exposed
+    ...(ServeModes.ServesRealtime(serveMode) ? realtimeIdentityEndpoints : []),
+    // Management API (Phase 5): /api/management/v1, backoffice only (RT2)
+    ...(ServeModes.ServesManagementApi(serveMode)
+      ? [
+          ...eventSubscriptionsEndpoints,
+          ...deliveriesEndpoints,
+          ...auditLogEndpoints,
+          ...rolesEndpoints,
+          ...instancesEndpoints,
+          ...openApiEndpoints,
+        ]
+      : []),
   ],
   admin: {
-    disable: EnvUtils.GetAsBoolean(process.env.PAYLOAD_DISABLE_ADMIN) || false,
+    disable:
+      !ServeModes.ServesAdmin(serveMode) ||
+      EnvUtils.GetAsBoolean(process.env.PAYLOAD_DISABLE_ADMIN) ||
+      false,
     bundler: webpackBundler(),
     user: Slugs.Users,
     indexHTML: path.resolve(__dirname, "./index.html"),
+    // Backoffice palette (red, blue, black, grey, yellow); loaded after the admin styles.
+    css: path.resolve(__dirname, "./admin/theme.scss"),
     meta: {
       titleSuffix: Meta?.TitleSuffix,
-      favicon: "/assets/favicon.ico",
+      favicon: "/assets/favicon.svg",
       ogImage: "/assets/logo.svg",
     },
     avatar: Avatar,
@@ -159,7 +144,9 @@ const config = {
       ...(Env.CAN_HIDE_PRESENTED_BY
         ? {}
         : { beforeNavLinks: [PoweredByMzinga] }),
-      beforeDashboard: [AdministerInstance],
+      beforeDashboard: [RestartPending, AdministerInstance],
+      // Reloads once after login when the config was built without custom entities.
+      providers: [ConfigRefresh],
       afterNavLinks: [PermissionsNavLink],
       views: {
         Permissions: {
@@ -204,6 +191,14 @@ const config = {
             "@mzinga/plugin-cloud-storage/azure": false,
             "@mzinga/plugin-cloud-storage/gcs": false,
             "@azure/identity": false,
+            // Server only (DBUtils, CustomEntitiesStore). mongoose 9 and the
+            // MongoDB 7 driver need Node built-ins webpack can't bundle.
+            mongoose: false,
+            mongodb: false,
+            // Reads custom entities from MongoDB: server only. The browser
+            // asks GET /api/admin/custom-collections.
+            [path.resolve(__dirname, "customizations/ServerCustomCollections")]:
+              false,
             payload: path.resolve("./node_modules/mzinga"),
           },
         },
@@ -215,7 +210,9 @@ const config = {
   cookiePrefix: utils.GetCookiePrefix(),
   collections: utils.GetFilteredCollections(),
   rateLimit: {
-    max: 10000,
+    // Real-time mode: the HTTP routes are only reached in process (never exposed), one
+    // read per change and audience, all from the same address: no limit there.
+    max: ServeModes.ServesRealtime(serveMode) ? 0 : 10000,
     window: 10000,
   },
   express: {
@@ -235,7 +232,8 @@ const config = {
   },
   graphQL: {
     schemaOutputFile: path.resolve(__dirname, "generated-schema.graphql"),
-    disable: Env.GRAPHQL_DISABLE || false,
+    disable:
+      Env.GRAPHQL_DISABLE || !ServeModes.ServesHttpApi(serveMode) || false,
     disablePlaygroundInProduction:
       EnvUtils.GetAsBoolean(Env.GRAPHQL_DISABLE_PLAYGROUND_IN_PRODUCTION) ||
       true,
@@ -254,33 +252,54 @@ if (csrfConfigs) {
   config.csrf = csrfConfigs.split(",");
 }
 const buildConfigAsync = async () => {
-  const serverURL = Env.CONTAINER_PORT
-    ? `http://localhost:${Env.CONTAINER_PORT}`
-    : Env.PAYLOAD_PUBLIC_CONFIG_SERVER_URL || config.serverURL;
   let additionalCollections = [];
+  let unavailable: Error | undefined;
   try {
-    if (!Env.IS_BUILD_PROCESS) {
-      MZingaLogger.Instance?.debug(
-        `Fetching: "${serverURL}/configs/custom-collections"`,
-      );
-    }
-    const response: { ok?: boolean; status?: number; json: () => unknown } =
-      Env.IS_BUILD_PROCESS
-        ? { json: () => [] }
-        : await fetch(`${serverURL}/configs/custom-collections`);
-    // A closed endpoint (CUSTOM_COLLECTIONS_CONFIG_ACCESS=internal) or an
-    // error answer means no custom entities here, not a broken config.
-    if (response.ok === false) {
-      MZingaLogger.Instance?.warn(
-        `"${serverURL}/configs/custom-collections" answered ${response.status}: no custom entities loaded`,
-      );
+    if (Env.IS_BUILD_PROCESS) {
+      additionalCollections = [];
+    } else if (typeof window === "undefined") {
+      // Server and scripts: straight from the database. The server can't
+      // start without its custom entities: fail, so the pod restarts and
+      // retries.
+      try {
+        additionalCollections = await LoadCustomCollections();
+      } catch (error) {
+        unavailable = new Error(
+          `Custom entities couldn't be loaded: ${(error as Error)?.message}`,
+        );
+      }
     } else {
-      const body = await response.json();
-      additionalCollections = Array.isArray(body) ? body : [];
+      // Admin UI: logged-in users only. Before login the config has no custom
+      // entities; ConfigRefresh reloads the page once the user has logged in.
+      const base =
+        Env.PAYLOAD_PUBLIC_CONFIG_SERVER_URL || config.serverURL || "";
+      const url = `${base}${config.routes?.api || "/api"}${CUSTOM_COLLECTIONS_PATH}`;
+      const response = await fetch(url, { credentials: "include" });
+      if (response.status === 401) {
+        AdminConfigState.loadedWithoutUser = true;
+      } else if (!response.ok) {
+        MZingaLogger.Instance?.warn(
+          `"${url}" answered ${response.status}: no custom entities loaded`,
+        );
+      } else {
+        const body = await response.json();
+        additionalCollections = Array.isArray(body) ? body : [];
+      }
     }
-    utils.FilterValidCollections(config, additionalCollections);
+    // On the server, plain custom entities are registered at runtime once
+    // mzinga is up (CustomEntitiesSync): they can then change without a
+    // restart. The admin UI in the browser still gets every definition.
+    const startupCollections =
+      typeof window === "undefined" &&
+      IsLiveRegistrationEnabled(process.env as Record<string, string>)
+        ? SplitCustomEntities(additionalCollections).startup
+        : additionalCollections;
+    utils.FilterValidCollections(config, startupCollections);
   } catch (e) {
     MZingaLogger.Instance?.error(e);
+  }
+  if (unavailable) {
+    throw unavailable;
   }
   CollectionCatalog.SetBuiltIn(collections.map((c) => c.slug));
   CollectionCatalog.SetCustomEntities(
@@ -288,8 +307,6 @@ const buildConfigAsync = async () => {
       .filter((c) => c && !c.extends)
       .map((c) => c.slug),
   );
-  utils.AddWebHooksCollectionOptions(config);
-  utils.AddAccessRulesCollectionOptions(config);
   config.plugins = await utils.GetEnabledPlugins(additionalCollections);
   const builtConfig = await buildConfig(config);
   builtConfig.collections = utils
@@ -301,6 +318,17 @@ const buildConfigAsync = async () => {
   utils.AttachIngestionEndpoints(builtConfig.collections);
   // Audit log (AO1): administration collections, including custom entity definitions.
   AttachAuditHooks(builtConfig.collections);
+  // The same steps for custom entities registered at runtime.
+  SetCustomEntityTransforms({
+    transform: (current, definition) =>
+      utils.AttachIngestionEndpoints([
+        utils.TransformCollection(current, definition),
+      ])[0],
+    attach: (collection) => {
+      utils.AttachWebHooks([collection]);
+      AttachAuditHooks([collection]);
+    },
+  });
 
   return builtConfig;
 };

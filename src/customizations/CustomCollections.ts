@@ -2,18 +2,15 @@ import { MZingaLogger } from "../utils/MZingaLogger";
 import type { CustomEntities } from "./CustomEntities";
 
 /**
- * Custom entity configs, as served by `GET /configs/custom-collections`.
- * mzinga.config.ts fetches this route while it builds the config.
+ * Custom entity configs: read by mzinga.config.ts on the server and served
+ * to the admin UI by `GET /api/admin/custom-collections`.
  */
 export const GetCustomCollections = async (
   customEntities: CustomEntities,
 ): Promise<unknown[]> => {
-  const results = [];
-  try {
-    results.push(await customEntities.GetAll());
-  } catch {
-    // No custom entities available: return an empty list.
-  }
+  // Errors (database unreachable) reach the caller: a config built without
+  // the tenant's custom entities would silently hide their APIs.
+  const results = [await customEntities.GetAll()];
   return results
     .flat()
     .map((r) => {

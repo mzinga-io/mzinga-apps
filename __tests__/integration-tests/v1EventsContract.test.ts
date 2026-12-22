@@ -2,7 +2,10 @@
  * Contract of the v1 event path on a running instance (decision EV1).
  *
  * Reads a real message from RabbitMQ and checks the properties and the shape
- * consumers in production rely on. The unit contract test
+ * consumers in production rely on. Since Mzinga apps 2.0, HOOKSURL_* and new
+ * subscriptions use envelope v2 (see v2EventsContract.test.ts): this test
+ * creates its own subscription with `envelopeVersion: 1`, the opt-out that
+ * keeps 1.x consumers working. The unit contract test
  * (__tests__/unit-tests/contracts) pins the exact bytes; this one checks what
  * actually reaches the broker. Don't relax it: put new properties or fields on
  * the v2 path (`mzinga_events_v2`).
@@ -11,6 +14,7 @@ import { config } from "dotenv";
 import { Connection } from "rabbitmq-client";
 import type { AsyncMessage, Consumer } from "rabbitmq-client";
 import { BusConfiguration } from "../../src/messageBusService";
+import { OwnerId } from "../../test-helpers/owner";
 config();
 
 jest.setTimeout(30000);
@@ -40,6 +44,8 @@ describe("contract: v1 events on the broker (EV1)", () => {
   let connection: Connection;
   let consumer: Consumer;
   let organizationId: string | undefined;
+  let subscriptionId: string | undefined;
+  const AUTH = `api-clients API-Key ${API_KEY}`;
   let received: Promise<AsyncMessage>;
 
   beforeAll(async () => {
@@ -73,15 +79,36 @@ describe("contract: v1 events on the broker (EV1)", () => {
     );
     await new Promise<void>((resolve) => consumer.once("ready", resolve));
 
+    const subscription = await fetch(
+      `${PAYLOAD_PUBLIC_SERVER_URL}/api/management/v1/event-subscriptions`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: AUTH },
+        body: JSON.stringify({
+          key: `v1-contract-${crypto.randomUUID().substring(0, 8)}`,
+          collection: "organizations",
+          events: ["afterChange"],
+          target: { type: "rabbitmq" },
+          envelopeVersion: 1,
+        }),
+      },
+    );
+    if (subscription.status >= 299) {
+      throw `Could not create the v1 subscription: ${subscription.status}. ${await subscription.text()}`;
+    }
+    subscriptionId = (await subscription.json()).id;
+    // The registry reloads the subscriptions right after the change.
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+
     const response = await fetch(
       `${PAYLOAD_PUBLIC_SERVER_URL}/api/organizations`,
       {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          Authorization: `users API-Key ${API_KEY}`,
+          Authorization: `api-clients API-Key ${API_KEY}`,
         },
-        body: JSON.stringify(organization),
+        body: JSON.stringify({ ...organization, by: await OwnerId() }),
       },
     );
     if (response.status >= 299) {
@@ -96,8 +123,14 @@ describe("contract: v1 events on the broker (EV1)", () => {
         `${PAYLOAD_PUBLIC_SERVER_URL}/api/organizations/${organizationId}`,
         {
           method: "DELETE",
-          headers: { Authorization: `users API-Key ${API_KEY}` },
+          headers: { Authorization: `api-clients API-Key ${API_KEY}` },
         },
+      );
+    }
+    if (subscriptionId) {
+      await fetch(
+        `${PAYLOAD_PUBLIC_SERVER_URL}/api/management/v1/event-subscriptions/${subscriptionId}`,
+        { method: "DELETE", headers: { Authorization: AUTH } },
       );
     }
     await consumer?.close().catch(() => undefined);

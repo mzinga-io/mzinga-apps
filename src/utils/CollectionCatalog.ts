@@ -3,9 +3,10 @@ export type CollectionKind = "built-in" | "custom-entity" | "plugin";
 
 /**
  * Remembers which collections are built into mzinga-apps and which come from
- * custom entity definitions, as decided when the config is built. Everything
+ * custom entity definitions, as decided when the config is built
+ * and updated when custom entities are registered at runtime. Everything
  * else in the running config was added by a plugin (forms, form submissions,
- * ...). Filled once by `mzinga.config.ts`.
+ * ...). Filled by `mzinga.config.ts`.
  */
 class Catalog {
   private builtIn = new Set<string>();
@@ -17,6 +18,17 @@ class Catalog {
 
   SetCustomEntities(slugs: string[]): void {
     this.customEntities = new Set(slugs.filter(Boolean));
+  }
+
+  /** A custom entity registered at runtime (live registration). */
+  AddCustomEntity(slug: string): void {
+    if (slug) {
+      this.customEntities.add(slug);
+    }
+  }
+
+  RemoveCustomEntity(slug: string): void {
+    this.customEntities.delete(slug);
   }
 
   IsBuiltIn(slug: string): boolean {

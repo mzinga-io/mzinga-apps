@@ -1,4 +1,4 @@
-import type { FieldBase } from "mzinga/types";
+import type { CollectionConfig, FieldBase } from "mzinga/types";
 import Owners from "../../../src/collections/Owners";
 import Users from "../../../src/collections/Users";
 import { ByField } from "../../../src/fields";
@@ -9,6 +9,41 @@ const withRoles = (roles?: string[], id = "user-1") =>
 
 const findField = (fields: any[], name: string) =>
   fields.find((f) => f.name === name);
+
+const API_KEY_FIELDS = ["enableAPIKey", "apiKey", "apiKeyIndex"];
+
+/**
+ * Loads Users afresh: it reads PAYLOAD_PUBLIC_USER_API_KEYS_ENABLED at load.
+ * Also returns the RolesRegistry of the same isolated module graph, the one
+ * its access checks use.
+ */
+const loadUsersWithRegistry = async (apiKeysEnabled?: string) => {
+  const original = process.env.PAYLOAD_PUBLIC_USER_API_KEYS_ENABLED;
+  if (apiKeysEnabled === undefined) {
+    delete process.env.PAYLOAD_PUBLIC_USER_API_KEYS_ENABLED;
+  } else {
+    process.env.PAYLOAD_PUBLIC_USER_API_KEYS_ENABLED = apiKeysEnabled;
+  }
+  let users: CollectionConfig;
+  let registry: typeof import("../../../src/utils/RolesRegistry").RolesRegistry;
+  try {
+    await jest.isolateModulesAsync(async () => {
+      users = (await import("../../../src/collections/Users")).default;
+      registry = (await import("../../../src/utils/RolesRegistry"))
+        .RolesRegistry;
+    });
+  } finally {
+    if (original === undefined) {
+      delete process.env.PAYLOAD_PUBLIC_USER_API_KEYS_ENABLED;
+    } else {
+      process.env.PAYLOAD_PUBLIC_USER_API_KEYS_ENABLED = original;
+    }
+  }
+  return { users, registry };
+};
+
+const loadUsers = async (apiKeysEnabled?: string) =>
+  (await loadUsersWithRegistry(apiKeysEnabled)).users;
 
 describe("access control", () => {
   describe("Users", () => {
@@ -27,54 +62,100 @@ describe("access control", () => {
       expect(Users.access.admin(withRoles(["public"]))).toBe(false);
       expect(Users.access.admin(withRoles())).toBe(false);
     });
-    it.each(["enableAPIKey", "apiKey", "apiKeyIndex"])(
-      "lets only admins create or update %s",
-      (name) => {
-        const field = findField(Users.fields, name) as FieldBase;
-        expect(field.access.create(withRoles(["admin"]))).toBe(true);
-        expect(field.access.update(withRoles(["admin"]))).toBe(true);
-        expect(field.access.create(withRoles(["editor"]))).toBeFalsy();
-        expect(field.access.update(withRoles(["public"]))).toBeFalsy();
-        // Not even their own key, unless self-service is configured.
-        expect(
-          field.access.update({ ...withRoles(["editor"]), id: "user-1" }),
-        ).toBeFalsy();
-      },
-    );
+    it("has no API key fields and no useAPIKey by default", async () => {
+      const users = await loadUsers();
+      expect(users.auth).toMatchObject({ useAPIKey: false });
+      for (const name of API_KEY_FIELDS) {
+        expect(findField(users.fields, name)).toBeUndefined();
+      }
+    });
 
-    describe("PAYLOAD_PUBLIC_API_KEY_SELF_SERVICE_ROLES", () => {
-      const originalEnv = { ...process.env };
-      const access = (name: string, roles: string[], id?: string) =>
-        (findField(Users.fields, name) as FieldBase).access.update({
-          ...withRoles(roles),
-          id,
-        });
-
-      beforeEach(() => {
-        process.env.PAYLOAD_PUBLIC_API_KEY_SELF_SERVICE_ROLES = "editor";
-      });
-      afterEach(() => {
-        process.env = { ...originalEnv };
+    describe("with PAYLOAD_PUBLIC_USER_API_KEYS_ENABLED=true", () => {
+      let UsersWithKeys: CollectionConfig;
+      let registry: Awaited<
+        ReturnType<typeof loadUsersWithRegistry>
+      >["registry"];
+      beforeAll(async () => {
+        ({ users: UsersWithKeys, registry } =
+          await loadUsersWithRegistry("true"));
       });
 
-      it.each(["enableAPIKey", "apiKey", "apiKeyIndex"])(
-        "lets a listed role update its own %s",
+      it("turns useAPIKey on and adds the API key fields", () => {
+        expect(UsersWithKeys.auth).toMatchObject({ useAPIKey: true });
+        for (const name of API_KEY_FIELDS) {
+          expect(findField(UsersWithKeys.fields, name)).toBeDefined();
+        }
+      });
+      it.each(API_KEY_FIELDS)(
+        "lets only admins create or update %s",
         (name) => {
-          expect(access(name, ["editor"], "user-1")).toBe(true);
+          const field = findField(UsersWithKeys.fields, name) as FieldBase;
+          expect(field.access.create(withRoles(["admin"]))).toBe(true);
+          expect(field.access.update(withRoles(["admin"]))).toBe(true);
+          expect(field.access.create(withRoles(["editor"]))).toBeFalsy();
+          expect(field.access.update(withRoles(["public"]))).toBeFalsy();
+          // Not even their own key, unless self-service is configured.
+          expect(
+            field.access.update({ ...withRoles(["editor"]), id: "user-1" }),
+          ).toBeFalsy();
         },
       );
-      it("doesn't let a listed role update another user's key", () => {
-        expect(access("apiKey", ["editor"], "user-2")).toBe(false);
+
+      describe("custom roles with apiKeySelfService", () => {
+        const access = (name: string, roles: string[], id?: string) =>
+          (findField(UsersWithKeys.fields, name) as FieldBase).access.update({
+            ...withRoles(roles),
+            id,
+          });
+
+        beforeEach(() => {
+          registry.SetCustomRoles([
+            { id: "bot-owner", apiKeySelfService: true },
+            { id: "finance" },
+          ]);
+        });
+        afterEach(() => {
+          registry.SetCustomRoles([]);
+        });
+
+        it.each(API_KEY_FIELDS)(
+          "lets a role with the capability update its own %s",
+          (name) => {
+            expect(access(name, ["bot-owner"], "user-1")).toBe(true);
+          },
+        );
+        it("doesn't let it update another user's key", () => {
+          expect(access("apiKey", ["bot-owner"], "user-2")).toBe(false);
+        });
+        it("doesn't let it set a key when creating a user", () => {
+          const field = findField(UsersWithKeys.fields, "apiKey") as FieldBase;
+          expect(field.access.create(withRoles(["bot-owner"]))).toBe(false);
+        });
+        it("doesn't apply to roles without the capability", () => {
+          expect(access("apiKey", ["finance"], "user-1")).toBe(false);
+          expect(access("apiKey", ["public"], "user-1")).toBe(false);
+        });
+        it("still lets admins update any user's key", () => {
+          expect(access("apiKey", ["admin"], "user-2")).toBe(true);
+        });
       });
-      it("doesn't let a listed role set a key when creating a user", () => {
-        const field = findField(Users.fields, "apiKey") as FieldBase;
-        expect(field.access.create(withRoles(["editor"]))).toBe(false);
-      });
-      it("doesn't apply to roles that aren't listed", () => {
-        expect(access("apiKey", ["public"], "user-1")).toBe(false);
-      });
-      it("still lets admins update any user's key", () => {
-        expect(access("apiKey", ["admin"], "user-2")).toBe(true);
+
+      describe("PAYLOAD_PUBLIC_API_KEY_SELF_SERVICE_ROLES (no longer read)", () => {
+        const originalEnv = { ...process.env };
+        afterEach(() => {
+          process.env = { ...originalEnv };
+        });
+
+        it.each(API_KEY_FIELDS)(
+          "doesn't let a listed role update its own %s",
+          (name) => {
+            process.env.PAYLOAD_PUBLIC_API_KEY_SELF_SERVICE_ROLES = "editor";
+            const field = findField(UsersWithKeys.fields, name) as FieldBase;
+            expect(
+              field.access.update({ ...withRoles(["editor"]), id: "user-1" }),
+            ).toBe(false);
+          },
+        );
       });
     });
   });

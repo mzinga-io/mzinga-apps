@@ -20,6 +20,7 @@ import {
 import type { EventSubscriptionDoc } from "../events/subscriptions/SubscriptionModel";
 import { messageBusService } from "../messageBusService";
 import { MZingaLogger } from "../utils/MZingaLogger";
+import { TransactionSession } from "../utils/TransactionUtils";
 import { SafeUrl } from "../utils/LogRedaction";
 
 export const FIELD_LEVEL_HOOKS = [
@@ -64,10 +65,10 @@ export type WebHookSubscription = {
   /** Routing key, e.g. HOOKSURL_STORIES_AFTERCHANGE */
   key: string;
   target: WebHookTarget;
-  /** env: HOOKSURL_*; db: admin-webhooks; subscription: event-subscriptions (ES1). */
-  source: "env" | "db" | "subscription";
+  /** env: HOOKSURL_*; subscription: event-subscriptions (ES1). */
+  source: "env" | "subscription";
   envelopeVersion: EnvelopeVersion;
-  /** Id of the admin-webhooks or event-subscriptions document */
+  /** Id of the event-subscriptions document */
   subscriptionId?: string;
   /** event-subscriptions only */
   subscriptionKey?: string;
@@ -75,57 +76,26 @@ export type WebHookSubscription = {
   signing?: boolean;
 };
 
-/** Anything but 2 is v1: v1 stays the default for every subscription in 1.x. */
+/** Anything but 2 is v1: stored subscriptions record their version. */
 export const ParseEnvelopeVersion = (value: unknown): EnvelopeVersion =>
   String(value ?? "").trim() === "2" ? 2 : 1;
 
-export const DEFAULT_MAX_HOPS = 5;
+/**
+ * HOOKSURL_* subscriptions: envelope v2 since Mzinga apps 2.0;
+ * HOOKS_ENVELOPE_VERSION=1 keeps the 1.x payload.
+ */
+export const ParseEnvEnvelopeVersion = (value: unknown): EnvelopeVersion =>
+  String(value ?? "").trim() === "1" ? 1 : 2;
 
-/** True for "true", "1", "yes" or "on" (any case). */
-const IsTrue = (value: unknown): boolean =>
-  ["true", "1", "yes", "on"].includes(
+/** False only for "false", "0", "no" or "off" (any case). */
+const IsFalse = (value: unknown): boolean =>
+  ["false", "0", "no", "off"].includes(
     String(value ?? "")
       .trim()
       .toLowerCase(),
   );
 
-/**
- * The MongoDB session of the hook's transaction, if it is still open. An
- * outbox record written with it commits or rolls back with the change.
- */
-const TransactionSession = async (
-  req: unknown,
-): Promise<OutboxSession | undefined> => {
-  const request = req as
-    | {
-        transactionID?: unknown;
-        payload?: { db?: { sessions?: Record<string, OutboxSession> } };
-      }
-    | undefined;
-  let id = request?.transactionID;
-  if (id instanceof Promise) {
-    id = await id.catch(() => undefined);
-  }
-  if (!id || (typeof id !== "string" && typeof id !== "number")) {
-    return undefined;
-  }
-  const session = request?.payload?.db?.sessions?.[String(id)];
-  return session?.inTransaction?.() ? session : undefined;
-};
-
-export type WebHookDocument = {
-  id?: string;
-  collectionReference?: string;
-  webhooks?: {
-    event?: string;
-    type?: string;
-    url?: string;
-    fieldReference?: string;
-    envelopeVersion?: string | number;
-    /** Set by `npm run webhooks:migrate` once the row lives in event-subscriptions. */
-    disabled?: boolean;
-  }[];
-};
+export const DEFAULT_MAX_HOPS = 5;
 
 export const BuildHookKey = (
   collectionSlug: string,
@@ -156,13 +126,12 @@ const SubscriptionIdentity = (subscription: WebHookSubscription): string =>
 
 /**
  * In-memory list of the active subscriptions, from env variables
- * (HOOKSURL_*) and from the admin-webhooks collection.
+ * (HOOKSURL_*) and from the event-subscriptions collection.
  * Dispatchers read it on every call, so changes apply without touching
  * the collection hooks.
  */
 export class WebHookRegistry {
   private envSubscriptions = new Map<string, WebHookSubscription[]>();
-  private dbSubscriptions = new Map<string, WebHookSubscription[]>();
   private apiSubscriptions = new Map<string, WebHookSubscription[]>();
   private subscriptionDocs = new Map<string, EventSubscriptionDoc>();
   private subscriptionsLoaded = false;
@@ -170,11 +139,11 @@ export class WebHookRegistry {
 
   /**
    * Replaces the env subscriptions with the HOOKSURL_* entries of env.
-   * `HOOKS_ENVELOPE_VERSION=2` moves all of them to envelope v2 (opt-in).
+   * They use envelope v2; `HOOKS_ENVELOPE_VERSION=1` keeps the 1.x payload.
    */
   LoadFromEnv(env: Record<string, unknown> = {}): void {
     const subscriptions = new Map<string, WebHookSubscription[]>();
-    const envelopeVersion = ParseEnvelopeVersion(env.HOOKS_ENVELOPE_VERSION);
+    const envelopeVersion = ParseEnvEnvelopeVersion(env.HOOKS_ENVELOPE_VERSION);
     for (const [rawKey, value] of Object.entries(env)) {
       if (!rawKey.toUpperCase().startsWith(HOOK_KEY_PREFIX) || !value) {
         continue;
@@ -193,40 +162,6 @@ export class WebHookRegistry {
       }
     }
     this.envSubscriptions = subscriptions;
-    this.revision++;
-  }
-
-  /** Replaces the database subscriptions with the given admin-webhooks documents. */
-  SetDbDocuments(docs: WebHookDocument[] = []): void {
-    const subscriptions = new Map<string, WebHookSubscription[]>();
-    for (const doc of docs) {
-      if (!doc?.collectionReference) {
-        continue;
-      }
-      for (const hook of doc.webhooks || []) {
-        if (!hook?.event || !hook?.type || hook.disabled) {
-          continue;
-        }
-        const target = ParseTarget(
-          hook.type === RABBITMQ_TARGET ? RABBITMQ_TARGET : hook.url,
-        );
-        if (!target) {
-          continue;
-        }
-        this.Add(subscriptions, {
-          key: BuildHookKey(
-            doc.collectionReference,
-            hook.event,
-            hook.fieldReference || undefined,
-          ),
-          target,
-          source: "db",
-          envelopeVersion: ParseEnvelopeVersion(hook.envelopeVersion),
-          subscriptionId: doc.id,
-        });
-      }
-    }
-    this.dbSubscriptions = subscriptions;
     this.revision++;
   }
 
@@ -290,8 +225,8 @@ export class WebHookRegistry {
   }
 
   /**
-   * Active subscriptions for a key. Env and admin-webhooks first, with
-   * duplicates of the same target removed; then every event-subscriptions
+   * Active subscriptions for a key. Env first, with duplicates of the same
+   * target removed; then every event-subscriptions
    * entry, never merged with another one (each has its own delivery log).
    */
   Get(key: string): WebHookSubscription[] {
@@ -300,7 +235,6 @@ export class WebHookRegistry {
     const seen = new Set<string>();
     for (const subscription of [
       ...(this.envSubscriptions.get(normalizedKey) || []),
-      ...(this.dbSubscriptions.get(normalizedKey) || []),
     ]) {
       const identity = SubscriptionIdentity(subscription);
       if (seen.has(identity)) {
@@ -315,9 +249,9 @@ export class WebHookRegistry {
 
   GetAll(): WebHookSubscription[] {
     const keys = new Set(
-      Array.from(this.envSubscriptions.keys())
-        .concat(Array.from(this.dbSubscriptions.keys()))
-        .concat(Array.from(this.apiSubscriptions.keys())),
+      Array.from(this.envSubscriptions.keys()).concat(
+        Array.from(this.apiSubscriptions.keys()),
+      ),
     );
     return Array.from(keys).flatMap((key) => this.Get(key));
   }
@@ -494,8 +428,9 @@ export class WebHooks {
         ]);
         return undefined;
       }
-      // v2 always goes through the outbox; v1 only when opted in (EV1).
-      const v1ViaOutbox = IsTrue(this.env.HOOKS_V1_VIA_OUTBOX);
+      // v2 always goes through the outbox; v1 too unless
+      // HOOKS_V1_VIA_OUTBOX=false (direct, at most once, as in 1.x).
+      const v1ViaOutbox = !IsFalse(this.env.HOOKS_V1_VIA_OUTBOX);
       await Promise.all([
         ...(v1ViaOutbox
           ? []
@@ -572,7 +507,7 @@ export class WebHooks {
       return;
     }
     const store = Outbox.store;
-    const session = await TransactionSession(req);
+    const session = await TransactionSession<OutboxSession>(req);
     const createdAt = new Date();
     const destinations: OutboxDestination[] = subscriptions.map(
       (subscription, index) => ({
@@ -646,8 +581,8 @@ export class WebHooks {
         await messageBusService.publishEnvelope(envelope);
       } catch (error) {
         MZingaLogger.Instance?.error(
-          `Failed to publish v2 event ${envelope.id} to RabbitMQ:`,
-          error,
+          { err: error },
+          `Failed to publish v2 event ${envelope.id} to RabbitMQ`,
         );
       }
       return;
@@ -704,8 +639,8 @@ export class WebHooks {
         await messageBusService.publishEvent({ type: key, data: eventData });
       } catch (error) {
         MZingaLogger.Instance?.error(
-          `Failed to publish event to RabbitMQ:`,
-          error,
+          { err: error },
+          `Failed to publish event to RabbitMQ`,
         );
       }
       return;

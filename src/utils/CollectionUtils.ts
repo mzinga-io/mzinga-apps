@@ -13,7 +13,7 @@ export class CollectionUtils {
       Env[`PAYLOAD_PUBLIC_${collectionSlug?.toUpperCase()}_PREVIEW_URL`];
     if (this.PREVIEW_URL) {
       this.logger?.debug(
-        `[${collectionSlug}] Preview URL: ${this.PREVIEW_URL}`
+        `[${collectionSlug}] Preview URL: ${this.PREVIEW_URL}`,
       );
     }
   }
@@ -27,7 +27,7 @@ export class CollectionUtils {
   }
   GeneratePreviewURL(doc, { locale }) {
     placeholderRe.lastIndex = 0;
-    let m = null;
+    let m: RegExpExecArray | null;
     const enrichedDocument = {
       ...doc,
       collectionSlug: this.collectionSlug,
@@ -40,7 +40,7 @@ export class CollectionUtils {
 
       replacedUrl = replacedUrl.replace(
         placeholder,
-        enrichedDocument[propToFind] || ""
+        enrichedDocument[propToFind] || "",
       );
       placeholderRe.lastIndex = 0;
     }

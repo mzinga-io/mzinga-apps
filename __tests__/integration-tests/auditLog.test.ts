@@ -3,7 +3,7 @@ import crypto from "node:crypto";
 
 config();
 const { PAYLOAD_PUBLIC_SERVER_URL, API_KEY } = process.env;
-const ADMIN = `users API-Key ${API_KEY}`;
+const ADMIN = `api-clients API-Key ${API_KEY}`;
 
 const call = async (method: string, path: string, body?: unknown) => {
   const res = await fetch(`${PAYLOAD_PUBLIC_SERVER_URL}/api${path}`, {

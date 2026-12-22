@@ -103,7 +103,7 @@ export const CloudStoragePlugin = {
 
     const adapter = createAdapter(settings);
 
-    return (incomingConfig: Config): Config => {
+    return (incomingConfig: Config) => {
       const { targetSlugs, unknown } = getTargetSlugs(
         settings,
         incomingConfig.collections,

@@ -1,0 +1,214 @@
+// Mzinga backoffice palette, inspired by the colours of the super robot the name recalls:
+// gunmetal grey and black for the body, red for the chest plates, blue for the armour,
+// yellow for the eyes. Loaded last by the admin (`admin.css`), it re-maps the core colour
+// variables and adds a few accents; success stays green, so it keeps its meaning.
+//
+//   black  #14161B  text, dark theme surfaces       (--color-base-950)
+//   grey   steel greys with a cool tint             (--color-base-*)
+//   blue   #1E4FA3  primary actions, focus (light)   (--color-blue-500)
+//   red    #D52B1E  brand accent, errors             (--color-error-500)
+//   yellow #F2C200  warnings, focus (dark)           (--color-warning-500)
+
+:root {
+  --color-base-0: rgb(255, 255, 255);
+  --color-base-50: rgb(242, 242, 243);
+  --color-base-100: rgb(229, 230, 231);
+  --color-base-150: rgb(216, 217, 219);
+  --color-base-200: rgb(202, 204, 206);
+  --color-base-250: rgb(189, 191, 194);
+  --color-base-300: rgb(176, 177, 182);
+  --color-base-350: rgb(163, 165, 170);
+  --color-base-400: rgb(150, 152, 158);
+  --color-base-450: rgb(136, 139, 145);
+  --color-base-500: rgb(124, 127, 134);
+  --color-base-550: rgb(111, 114, 120);
+  --color-base-600: rgb(99, 101, 107);
+  --color-base-650: rgb(86, 88, 93);
+  --color-base-700: rgb(75, 76, 81);
+  --color-base-750: rgb(62, 64, 67);
+  --color-base-800: rgb(49, 51, 53);
+  --color-base-850: rgb(37, 38, 40);
+  --color-base-900: rgb(28, 31, 37);
+  --color-base-950: rgb(20, 22, 27);
+  --color-base-1000: rgb(10, 11, 14);
+
+  --color-error-50: rgb(251, 229, 227);
+  --color-error-100: rgb(247, 209, 205);
+  --color-error-150: rgb(242, 188, 183);
+  --color-error-200: rgb(238, 167, 161);
+  --color-error-250: rgb(234, 146, 140);
+  --color-error-300: rgb(230, 126, 118);
+  --color-error-350: rgb(226, 105, 96);
+  --color-error-400: rgb(221, 84, 74);
+  --color-error-450: rgb(217, 64, 52);
+  --color-error-500: rgb(213, 43, 30);
+  --color-error-550: rgb(194, 39, 27);
+  --color-error-600: rgb(175, 35, 25);
+  --color-error-650: rgb(155, 31, 22);
+  --color-error-700: rgb(136, 28, 19);
+  --color-error-750: rgb(117, 24, 16);
+  --color-error-800: rgb(98, 20, 14);
+  --color-error-850: rgb(79, 16, 11);
+  --color-error-900: rgb(60, 12, 8);
+  --color-error-950: rgb(40, 8, 6);
+
+  --color-warning-50: rgb(254, 247, 216);
+  --color-warning-100: rgb(252, 241, 192);
+  --color-warning-150: rgb(251, 235, 168);
+  --color-warning-200: rgb(250, 229, 144);
+  --color-warning-250: rgb(248, 224, 120);
+  --color-warning-300: rgb(247, 218, 96);
+  --color-warning-350: rgb(246, 212, 72);
+  --color-warning-400: rgb(245, 206, 48);
+  --color-warning-450: rgb(243, 200, 24);
+  --color-warning-500: rgb(242, 194, 0);
+  --color-warning-550: rgb(220, 177, 0);
+  --color-warning-600: rgb(198, 159, 0);
+  --color-warning-650: rgb(177, 142, 0);
+  --color-warning-700: rgb(155, 124, 0);
+  --color-warning-750: rgb(133, 107, 0);
+  --color-warning-800: rgb(111, 89, 0);
+  --color-warning-850: rgb(90, 72, 0);
+  --color-warning-900: rgb(68, 54, 0);
+  --color-warning-950: rgb(46, 37, 0);
+
+  --color-blue-50: rgb(225, 233, 246);
+  --color-blue-100: rgb(204, 216, 237);
+  --color-blue-150: rgb(182, 199, 227);
+  --color-blue-200: rgb(160, 182, 218);
+  --color-blue-250: rgb(138, 164, 209);
+  --color-blue-300: rgb(117, 147, 200);
+  --color-blue-350: rgb(95, 130, 191);
+  --color-blue-400: rgb(73, 113, 181);
+  --color-blue-450: rgb(52, 96, 172);
+  --color-blue-500: rgb(30, 79, 163);
+  --color-blue-550: rgb(27, 72, 148);
+  --color-blue-600: rgb(25, 65, 134);
+  --color-blue-650: rgb(22, 58, 119);
+  --color-blue-700: rgb(19, 51, 104);
+  --color-blue-750: rgb(16, 43, 90);
+  --color-blue-800: rgb(14, 36, 75);
+  --color-blue-850: rgb(11, 29, 60);
+  --color-blue-900: rgb(8, 22, 46);
+  --color-blue-950: rgb(6, 15, 31);
+
+  --mzinga-red: var(--color-error-500);
+  --mzinga-blue: var(--color-blue-500);
+  --mzinga-yellow: var(--color-warning-500);
+  --mzinga-accent: var(--color-blue-500);
+  --mzinga-accent-hover: var(--color-blue-650);
+  --mzinga-accent-active: var(--color-blue-750);
+  --mzinga-on-accent: rgb(255, 255, 255);
+  --mzinga-red-text: var(--color-error-500);
+  --accessibility-outline: 2px solid var(--color-blue-500);
+}
+
+html[data-theme="dark"] {
+  --mzinga-accent: var(--color-blue-300);
+  --mzinga-accent-hover: var(--color-blue-250);
+  --mzinga-accent-active: var(--color-blue-200);
+  --mzinga-red-text: var(--color-error-350);
+  --mzinga-on-accent: var(--color-base-1000);
+  --accessibility-outline: 2px solid var(--color-warning-500);
+}
+
+// Primary actions: the armour blue (white text, contrast above 4.5:1 in both themes).
+.btn--style-primary {
+  background-color: var(--mzinga-accent);
+  color: var(--mzinga-on-accent);
+
+  .icon .stroke {
+    stroke: var(--mzinga-on-accent);
+    fill: none;
+  }
+
+  .icon .fill {
+    fill: var(--mzinga-on-accent);
+  }
+
+  &:not(.btn--disabled) {
+    &:hover,
+    &:focus-visible {
+      background: var(--mzinga-accent-hover);
+    }
+
+    &:active {
+      background: var(--mzinga-accent-active);
+    }
+  }
+}
+
+.btn--style-secondary:not(.btn--disabled) {
+  color: var(--mzinga-accent);
+  box-shadow: inset 0 0 0 1px var(--mzinga-accent);
+}
+
+// Checked boxes and radios in the accent.
+.checkbox-input--checked .checkbox-input__input > span,
+.radio-input--is-selected .radio-input__styled-radio {
+  background-color: var(--mzinga-accent);
+  border-color: var(--mzinga-accent);
+}
+
+// The red chest plate: a brand bar across the top of every page (login included), and the
+// current page marked in red in the navigation.
+body {
+  border-top: 4px solid var(--mzinga-red);
+}
+
+// Dashboard cards: an accent edge on hover and keyboard focus.
+.card {
+  box-shadow: inset 3px 0 0 transparent;
+  transition: box-shadow 100ms linear;
+
+  &:hover,
+  &:focus-within {
+    box-shadow: inset 3px 0 0 var(--mzinga-accent);
+  }
+}
+
+.nav__link.active,
+.nav a.active {
+  color: var(--mzinga-red-text);
+
+  .nav__link-icon .stroke {
+    stroke: var(--mzinga-red-text);
+  }
+}
+
+// Mzinga logo (login pages) and mark (start of the breadcrumbs), drawn inline:
+// near-black on the light theme, near-white on the dark one.
+.mzinga-logo {
+  display: block;
+  max-width: 100%;
+  height: auto;
+
+  .mzinga-logo__text {
+    fill: var(--theme-elevation-1000);
+  }
+
+  .mzinga-logo__muted {
+    fill: var(--theme-elevation-800);
+  }
+}
+
+.mzinga-icon {
+  display: block;
+  flex-shrink: 0;
+
+  path {
+    fill: none;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+
+  .mzinga-icon__arcs {
+    stroke: var(--theme-elevation-800);
+    stroke-width: 4;
+  }
+
+  .mzinga-icon__code {
+    stroke: var(--theme-elevation-1000);
+    stroke-width: 5;
+  }
+}

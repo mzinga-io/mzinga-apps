@@ -1,5 +1,6 @@
 import { config } from "dotenv";
 import crypto from "node:crypto";
+import { OwnerId } from "../../../test-helpers/owner";
 config();
 const { PAYLOAD_PUBLIC_SERVER_URL, API_KEY } = process.env;
 describe("collections", () => {
@@ -31,9 +32,9 @@ describe("collections", () => {
             method: "POST",
             headers: {
               "Content-Type": "application/json",
-              Authorization: `users API-Key ${API_KEY}`,
+              Authorization: `api-clients API-Key ${API_KEY}`,
             },
-            body: JSON.stringify(organization),
+            body: JSON.stringify({ ...organization, by: await OwnerId() }),
           }
         );
         if (organizationResponse.status >= 299) {
@@ -49,9 +50,9 @@ describe("collections", () => {
             method: "POST",
             headers: {
               "Content-Type": "application/json",
-              Authorization: `users API-Key ${API_KEY}`,
+              Authorization: `api-clients API-Key ${API_KEY}`,
             },
-            body: JSON.stringify(project),
+            body: JSON.stringify({ ...project, by: await OwnerId() }),
           }
         );
         if (projectResponse.status >= 299) {
@@ -67,9 +68,9 @@ describe("collections", () => {
             method: "POST",
             headers: {
               "Content-Type": "application/json",
-              Authorization: `users API-Key ${API_KEY}`,
+              Authorization: `api-clients API-Key ${API_KEY}`,
             },
-            body: JSON.stringify(environment),
+            body: JSON.stringify({ ...environment, by: await OwnerId() }),
           }
         );
         if (envResponse.status >= 299) {
@@ -85,7 +86,7 @@ describe("collections", () => {
           {
             method: "DELETE",
             headers: {
-              Authorization: `users API-Key ${API_KEY}`,
+              Authorization: `api-clients API-Key ${API_KEY}`,
             },
           }
         );
@@ -99,7 +100,7 @@ describe("collections", () => {
           {
             method: "DELETE",
             headers: {
-              Authorization: `users API-Key ${API_KEY}`,
+              Authorization: `api-clients API-Key ${API_KEY}`,
             },
           }
         );
@@ -113,7 +114,7 @@ describe("collections", () => {
           {
             method: "DELETE",
             headers: {
-              Authorization: `users API-Key ${API_KEY}`,
+              Authorization: `api-clients API-Key ${API_KEY}`,
             },
           }
         );
@@ -129,7 +130,7 @@ describe("collections", () => {
           {
             method: "DELETE",
             headers: {
-              Authorization: `users API-Key ${API_KEY}`,
+              Authorization: `api-clients API-Key ${API_KEY}`,
             },
           }
         );
@@ -139,7 +140,7 @@ describe("collections", () => {
           {
             method: "GET",
             headers: {
-              Authorization: `users API-Key ${API_KEY}`,
+              Authorization: `api-clients API-Key ${API_KEY}`,
             },
           }
         );
@@ -149,7 +150,7 @@ describe("collections", () => {
           {
             method: "GET",
             headers: {
-              Authorization: `users API-Key ${API_KEY}`,
+              Authorization: `api-clients API-Key ${API_KEY}`,
             },
           }
         );

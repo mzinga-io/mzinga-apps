@@ -63,7 +63,7 @@ export type EventSubscriptionResource = {
   key: string;
   description: string | null;
   enabled: boolean;
-  source: "api" | "env" | "admin-webhooks";
+  source: "api" | "env";
   collection: string;
   field: string | null;
   events: string[];
@@ -156,7 +156,7 @@ export const FromResource = (
     data.url = target.type === "http" ? target.url : null;
   }
   if ("envelopeVersion" in input) {
-    data.envelopeVersion = String(input.envelopeVersion ?? "1");
+    data.envelopeVersion = String(input.envelopeVersion ?? "2");
   }
   if ("signing" in input && input.signing) {
     data.signingEnabled = Boolean(

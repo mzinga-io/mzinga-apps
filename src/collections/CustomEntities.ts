@@ -5,11 +5,17 @@ import {
   CustomEntitiesJsonEditorCell,
   CustomEntitiesJsonEditorField,
 } from "../components/fields/CustomEntitiesJsonEditor";
+import { DefinitionReferences } from "../customizations/LiveCustomEntities";
+import {
+  AnnotateDefinition,
+  RemovalNeedsRestart,
+  RestartIfRequested,
+} from "../customizations/RestartStatus";
+import RestartPending from "../components/RestartPending";
 import { bySlugEndpoints } from "../endpoints";
 import { SlugField } from "../fields";
 import { AccessUtils, ConfigUtils, SlugUtils } from "../utils";
 import { CollectionCatalog } from "../utils/CollectionCatalog";
-import { FSUtils } from "../utils/FSUtils";
 import { RolesRegistry } from "../utils/RolesRegistry";
 import { Slugs } from "./Slugs";
 
@@ -23,11 +29,22 @@ const CustomEntities: CollectionConfig = {
     useAsTitle: "name",
     defaultColumns: ["name", SlugField.Name, "status", "jsonDefinition"],
     group: "Configuration",
+    components: {
+      // LR3: definitions that wait for a restart, with the restart button.
+      BeforeList: [RestartPending],
+    },
   },
   hooks: {
     beforeValidate: [
       async ({ data, req }) => {
         const { payload } = req;
+        const json = data?.jsonDefinition?.json;
+        if (!json || typeof json !== "object" || Array.isArray(json)) {
+          throw new APIError(
+            'The definition is missing: send it as "jsonDefinition": { "json": { "fields": [...] } }.',
+            400,
+          );
+        }
         const utils = new ConfigUtils(payload.config.collections);
         data.jsonDefinition.json.slug =
           data.slug || SlugUtils.Slugify(data.name);
@@ -69,30 +86,57 @@ const CustomEntities: CollectionConfig = {
           },
         );
         if (warning) {
-          throw warning.message;
+          throw new APIError(warning.message, 400);
         }
         return data;
       },
     ],
+    // LR3: `applyStatus` and `restartRequired` on every definition read.
+    afterRead: [({ req, doc }) => AnnotateDefinition(req.payload, doc)],
+    // LR3: `restart=true` on the write starts the restart when it's needed.
     afterChange: [
-      ({ doc }) => {
-        const fsUtils = new FSUtils();
-        fsUtils.SaveToFolder(
-          "drops",
-          `${doc.slug}.js`,
-          `module.exports = ${JSON.stringify(
-            doc.jsonDefinition.json,
-            null,
-            2,
-          )};`,
-        );
-      },
+      ({ req, doc }) => RestartIfRequested(req, doc, doc?.restartRequired === true),
     ],
     afterDelete: [
-      ({ doc }) => {
-        const fsUtils = new FSUtils();
-        fsUtils.DeleteFromFolder("drops", `${doc.slug}.js`);
-        fsUtils.DeleteFromFolder("definitions", `${doc.slug}.js`);
+      async ({ req, doc }) => {
+        doc.restartRequired = await RemovalNeedsRestart(req.payload, doc);
+        return RestartIfRequested(req, doc, doc.restartRequired);
+      },
+    ],
+    // A collection can't be removed while others point to it: the definition
+    // would be gone but the collection would stay until a restart.
+    beforeDelete: [
+      async ({ req, id }) => {
+        const { payload } = req;
+        const doc: any = await payload.findByID({
+          collection: Slugs.CustomEntities,
+          id,
+          depth: 0,
+          overrideAccess: true,
+          req,
+        });
+        const slug = doc?.jsonDefinition?.json?.slug || doc?.slug;
+        if (!slug || doc?.jsonDefinition?.json?.extends) {
+          return;
+        }
+        const others = await payload.find({
+          collection: Slugs.CustomEntities,
+          depth: 0,
+          pagination: false,
+          overrideAccess: true,
+          where: { id: { not_equals: id } },
+          req,
+        });
+        const referencedBy = others.docs
+          .map((other: any) => other?.jsonDefinition?.json)
+          .filter((json) => json && DefinitionReferences(json).has(slug))
+          .map((json) => json.slug || "(extension)");
+        if (referencedBy.length) {
+          throw new APIError(
+            `"${slug}" is referenced by ${referencedBy.join(", ")}: remove those relationships first.`,
+            400,
+          );
+        }
       },
     ],
   },

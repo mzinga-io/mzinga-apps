@@ -101,12 +101,18 @@ describe("subscription model", () => {
     });
   });
 
-  it("defaults to v1 and enabled (ES8)", () => {
+  it("reads stored documents without a version as v1, and enabled (ES8)", () => {
     expect(
       ToResource(doc({ envelopeVersion: undefined, enabled: undefined })),
     ).toMatchObject({
       envelopeVersion: 1,
       enabled: true,
+    });
+  });
+
+  it("writes v2 when the resource sends a null version", () => {
+    expect(FromResource({ envelopeVersion: null } as never)).toEqual({
+      envelopeVersion: "2",
     });
   });
 
@@ -200,7 +206,7 @@ describe("registry with event-subscriptions", () => {
     expect(registry.GetSubscriptionDocument("missing")).toBeUndefined();
   });
 
-  it("never merges a subscription with an env or admin-webhooks one", () => {
+  it("never merges a subscription with an env one", () => {
     const registry = new WebHookRegistry();
     registry.LoadFromEnv({
       HOOKSURL_ORDERS_AFTERCHANGE: "https://erp.example.com/hook",
@@ -211,22 +217,6 @@ describe("registry with event-subscriptions", () => {
       registry.Get("HOOKSURL_ORDERS_AFTERCHANGE").map((s) => s.source),
     ).toEqual(["env", "subscription", "subscription"]);
     expect(registry.GetEnv()).toHaveLength(1);
-  });
-
-  it("skips admin-webhooks rows disabled by the migration", () => {
-    const registry = new WebHookRegistry();
-    registry.SetDbDocuments([
-      {
-        id: "w1",
-        collectionReference: "orders",
-        webhooks: [
-          { event: "afterChange", type: "rabbitmq", disabled: true },
-          { event: "afterDelete", type: "rabbitmq" },
-        ],
-      },
-    ]);
-    expect(registry.Get("HOOKSURL_ORDERS_AFTERCHANGE")).toEqual([]);
-    expect(registry.Get("HOOKSURL_ORDERS_AFTERDELETE")).toHaveLength(1);
   });
 
   it("the sync loads event-subscriptions into the registry", async () => {
@@ -267,12 +257,12 @@ describe("event-subscriptions collection", () => {
     },
   };
 
-  it("is admin-only and defaults to v1, enabled", () => {
+  it("is admin-only and defaults to v2, enabled", () => {
     expect(EventSubscriptions.slug).toBe("event-subscriptions");
     expect(Object.keys(EventSubscriptions.access)).toEqual(
       expect.arrayContaining(["create", "read", "update", "delete"]),
     );
-    expect(field("envelopeVersion").defaultValue).toBe("1");
+    expect(field("envelopeVersion").defaultValue).toBe("2");
     expect(field("enabled").defaultValue).toBe(true);
   });
 

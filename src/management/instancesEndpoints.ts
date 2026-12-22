@@ -9,6 +9,9 @@ import {
   RestartResult,
   RollingRestart,
 } from "../operations/RollingRestart";
+// Circular with RestartStatus (RequestRestart): only used inside functions.
+import { LoadPendingRestarts } from "../customizations/RestartStatus";
+import { LoadAliveInstances } from "../operations/InstanceHeartbeat";
 import { MZingaLogger } from "../utils/MZingaLogger";
 import { Fail, MANAGEMENT_PREFIX, RequireAdmin } from "./ManagementApi";
 
@@ -116,7 +119,43 @@ export const restartInstances = async (req: PayloadRequest, res: Response) => {
   }
 };
 
+/**
+ * Running instances and the custom entity definitions that wait for a
+ * restart (LR3). The admin UI shows the restart message from it.
+ */
+export const listInstances = async (req: PayloadRequest, res: Response) => {
+  if (!RequireAdmin(req, res)) return;
+  try {
+    const [instances, pendingRestart] = await Promise.all([
+      LoadAliveInstances(req.payload),
+      LoadPendingRestarts(req.payload),
+    ]);
+    res.status(200).json({
+      instances: instances.map((i) => ({
+        id: i._id,
+        version: i.version,
+        startedAt: i.startedAt,
+        heartbeatAt: i.heartbeatAt,
+      })),
+      pendingRestart,
+      restartSupported: Boolean(
+        ResolveRestartTarget(RestartDeps.env(), RestartDeps.files),
+      ),
+    });
+  } catch (error) {
+    MZingaLogger.Instance?.error(
+      `[INSTANCES] ${(error as Error)?.stack || error}`,
+    );
+    Fail(res, 500, "internal", "Unexpected error");
+  }
+};
+
 export const instancesEndpoints: Endpoint[] = [
+  {
+    path: `${MANAGEMENT_PREFIX}/instances`,
+    method: "get",
+    handler: listInstances,
+  },
   {
     path: `${MANAGEMENT_PREFIX}/instances/restart`,
     method: "post",

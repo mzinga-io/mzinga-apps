@@ -2,9 +2,17 @@ name: APP Backend and API Mzinga
 
 on:
   pull_request:
+  # Prereleases of apps 2.0 (betas, release candidates): run on release/2.0
+  # with the version to publish, e.g. 2.0.0-beta.3.
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Prerelease version, 2.0.0-beta.N or 2.0.0-rc.N (release/2.0 only)"
+        required: true
   push:
     branches:
       - main
+      - release/2.0
     paths-ignore:
       - docker-compose.yml
 
@@ -19,20 +27,31 @@ env:
   TEST_NAMESPACE: mzinga-e2e-tests
   PAYLOAD_PUBLIC_SERVER_URL: https://admin-mzinga-e2e.mzinga.io
   ACR_NAME: newesissrl
+  # Official public images from Mzinga 2.0 (apps 2.0) onward (IMG1). Every
+  # build is also pushed to the ACR above, kept for compatibility.
+  GHCR_PREFIX: ghcr.io/mzinga-io
+  # Mzinga 2.0 work (apps 2.0): pushes to release/2.0 and PRs into it.
+  # They test inside the job instead of the shared e2e namespace (R-2.0d).
+  RELEASE_2_0: ${{ github.ref == 'refs/heads/release/2.0' || github.base_ref == 'release/2.0' }}
 
 jobs:
   set-version:
     name: Set Version and Image Names
     runs-on: [self-hosted]
     outputs:
-      version: ${{ steps.gitversion.outputs.fullSemVer }}
+      version: ${{ steps.version20.outputs.version || steps.gitversion.outputs.fullSemVer }}
       api_image: mzinga/payload/gh/api${{ steps.setImageSuffix.outputs.image_suffix }}
       bo_image: mzinga/payload/gh/backoffice${{ steps.setImageSuffix.outputs.image_suffix }}
     steps:
+      - name: Prereleases only from release/2.0
+        if: ${{ github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/release/2.0' }}
+        run: |
+          echo "::error::Run the prerelease workflow on release/2.0, not ${{ github.ref }}"
+          exit 1
       - name: set image suffix
         id: setImageSuffix
         run: |
-          if [[ "${{ github.event_name }}" == "pull_request" ]]; then
+          if [[ "${{ github.event_name }}" == "pull_request" || "$RELEASE_2_0" == "true" ]]; then
             echo "image_suffix=/unstable" >> $GITHUB_OUTPUT
           else
             echo "image_suffix=" >> $GITHUB_OUTPUT
@@ -41,19 +60,39 @@ jobs:
         with:
           fetch-depth: 0
 
+      # GitVersion would read 2.0 from the branch name; apps' next major is 1.0.
+      - name: Version for release/2.0
+        id: version20
+        if: ${{ env.RELEASE_2_0 == 'true' }}
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+            if [[ ! "$INPUT_VERSION" =~ ^2\.0\.0-(beta|rc)\.[0-9]+$ ]]; then
+              echo "::error::Version must be 2.0.0-beta.N or 2.0.0-rc.N, got '$INPUT_VERSION'"
+              exit 1
+            fi
+            echo "version=$INPUT_VERSION" >> $GITHUB_OUTPUT
+          elif [[ "${{ github.event_name }}" == "pull_request" ]]; then
+            echo "version=2.0.0-pr.${{ github.event.pull_request.number }}.${{ github.run_number }}" >> $GITHUB_OUTPUT
+          else
+            echo "version=2.0.0-alpha.${{ github.run_number }}" >> $GITHUB_OUTPUT
+          fi
+
       - name: Setup .NET
+        if: ${{ env.RELEASE_2_0 != 'true' }}
         uses: actions/setup-dotnet@v6
         with:
           dotnet-version: '11.0.x'
       
       - uses: gittools/actions/gitversion/setup@v5.0.0
+        if: ${{ env.RELEASE_2_0 != 'true' }}
         with:
           versionSpec: '7.0.x'
           
       - id: gitversion
+        if: ${{ env.RELEASE_2_0 != 'true' }}
         uses: gittools/actions/gitversion/execute@v5.0.0
-
-      - run: echo "${{ steps.gitversion.outputs.fullSemVer }}" > version.txt
 
   build-api:
     needs: set-version
@@ -61,6 +100,7 @@ jobs:
     permissions:
       contents: read
       security-events: write
+      packages: write
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -76,8 +116,30 @@ jobs:
 
       - name: Build & Push API Docker image
         run: |
-          docker build --network host -f api.Dockerfile -t $ACR_NAME.azurecr.io/${{ needs.set-version.outputs.api_image }}:${{ needs.set-version.outputs.version }} .
+          docker build --network host -f api.Dockerfile \
+            --label org.opencontainers.image.source=https://github.com/mzinga-io/mzinga-apps \
+            --label org.opencontainers.image.description="Mzinga API" \
+            --label org.opencontainers.image.licenses=MIT \
+            -t $ACR_NAME.azurecr.io/${{ needs.set-version.outputs.api_image }}:${{ needs.set-version.outputs.version }} .
           docker push $ACR_NAME.azurecr.io/${{ needs.set-version.outputs.api_image }}:${{ needs.set-version.outputs.version }}
+
+      # Builds of apps 2.0 and later: branch builds, and pull requests into main
+      # (the e2e job deploys them from here). 0.x builds stay on ACR only.
+      - name: Push API image to the GitHub container registry
+        if: ${{ !startsWith(needs.set-version.outputs.version, '0.') && (github.event_name != 'pull_request' || github.base_ref == 'main') }}
+        env:
+          VERSION: ${{ needs.set-version.outputs.version }}
+          SOURCE: ${{ env.ACR_NAME }}.azurecr.io/${{ needs.set-version.outputs.api_image }}:${{ needs.set-version.outputs.version }}
+          TARGET: ${{ env.GHCR_PREFIX }}/mzinga-api
+        run: |
+          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          docker tag "$SOURCE" "$TARGET:$VERSION"
+          docker push "$TARGET:$VERSION"
+          # `latest` only for stable versions (no pre-release suffix).
+          if [[ "$VERSION" != *-* ]]; then
+            docker tag "$SOURCE" "$TARGET:latest"
+            docker push "$TARGET:latest"
+          fi
 
       # Release images only: results go to code scanning (maintainers only),
       # the log shows no findings. Report-only: never fails the build.
@@ -108,6 +170,7 @@ jobs:
     permissions:
       contents: read
       security-events: write
+      packages: write
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -123,8 +186,30 @@ jobs:
 
       - name: Build & Push Backoffice Docker image
         run: |
-          docker build --network host -f backoffice.Dockerfile -t $ACR_NAME.azurecr.io/${{ needs.set-version.outputs.bo_image }}:${{ needs.set-version.outputs.version }} .
+          docker build --network host -f backoffice.Dockerfile \
+            --label org.opencontainers.image.source=https://github.com/mzinga-io/mzinga-apps \
+            --label org.opencontainers.image.description="Mzinga admin panel (backoffice)" \
+            --label org.opencontainers.image.licenses=MIT \
+            -t $ACR_NAME.azurecr.io/${{ needs.set-version.outputs.bo_image }}:${{ needs.set-version.outputs.version }} .
           docker push $ACR_NAME.azurecr.io/${{ needs.set-version.outputs.bo_image }}:${{ needs.set-version.outputs.version }}
+
+      # Builds of apps 2.0 and later: branch builds, and pull requests into main
+      # (the e2e job deploys them from here). 0.x builds stay on ACR only.
+      - name: Push Backoffice image to the GitHub container registry
+        if: ${{ !startsWith(needs.set-version.outputs.version, '0.') && (github.event_name != 'pull_request' || github.base_ref == 'main') }}
+        env:
+          VERSION: ${{ needs.set-version.outputs.version }}
+          SOURCE: ${{ env.ACR_NAME }}.azurecr.io/${{ needs.set-version.outputs.bo_image }}:${{ needs.set-version.outputs.version }}
+          TARGET: ${{ env.GHCR_PREFIX }}/mzinga-backoffice
+        run: |
+          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          docker tag "$SOURCE" "$TARGET:$VERSION"
+          docker push "$TARGET:$VERSION"
+          # `latest` only for stable versions (no pre-release suffix).
+          if [[ "$VERSION" != *-* ]]; then
+            docker tag "$SOURCE" "$TARGET:latest"
+            docker push "$TARGET:latest"
+          fi
 
       # Release images only: results go to code scanning (maintainers only),
       # the log shows no findings. Report-only: never fails the build.
@@ -158,17 +243,19 @@ jobs:
     name: E2E (deploy, test, decide)
     needs: [build-api, build-backoffice, set-version]
     runs-on: [self-hosted]
+    if: ${{ github.ref != 'refs/heads/release/2.0' && github.base_ref != 'release/2.0' }}
     concurrency:
       group: ${{ github.workflow }}-e2e-environment
       queue: max
     env:
       VERSION: ${{ needs.set-version.outputs.version }}
-      # Repositories this run pushed to (`/unstable` for pull requests)
+      # ACR copies of this build (`/unstable` for pull requests), removed after the run
       API_IMAGE: ${{ needs.set-version.outputs.api_image }}
       BO_IMAGE: ${{ needs.set-version.outputs.bo_image }}
-      # Releases, the rollback target
-      API_RELEASE_IMAGE: mzinga/payload/gh/api
-      BO_RELEASE_IMAGE: mzinga/payload/gh/backoffice
+      # The e2e environment runs the public images (IMG1): this build, and the
+      # newest release as the rollback target.
+      API_GHCR: ghcr.io/mzinga-io/mzinga-api
+      BO_GHCR: ghcr.io/mzinga-io/mzinga-backoffice
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-aks
@@ -202,10 +289,10 @@ jobs:
       - name: Deploy API and Backoffice
         id: deploy
         run: |
-          kubectl set image deployment/mzinga-api api=$ACR_NAME.azurecr.io/$API_IMAGE:$VERSION -n $TEST_NAMESPACE --request-timeout "3m"
+          kubectl set image deployment/mzinga-api api=$API_GHCR:$VERSION -n $TEST_NAMESPACE --request-timeout "3m"
           kubectl rollout status deployment/mzinga-api -n $TEST_NAMESPACE
 
-          kubectl set image deployment/mzinga-bo backoffice=$ACR_NAME.azurecr.io/$BO_IMAGE:$VERSION -n $TEST_NAMESPACE --request-timeout "3m"
+          kubectl set image deployment/mzinga-bo backoffice=$BO_GHCR:$VERSION -n $TEST_NAMESPACE --request-timeout "3m"
           kubectl rollout status deployment/mzinga-bo -n $TEST_NAMESPACE
 
       - name: Check the tests will run against this build
@@ -214,8 +301,8 @@ jobs:
           # Argo CD self-heal on the e2e application restores the release image within
           # seconds of `kubectl set image`: give it time to show, then check.
           sleep 30
-          .github/scripts/e2e-check-image.sh mzinga-api api $ACR_NAME.azurecr.io/$API_IMAGE:$VERSION
-          .github/scripts/e2e-check-image.sh mzinga-bo backoffice $ACR_NAME.azurecr.io/$BO_IMAGE:$VERSION
+          .github/scripts/e2e-check-image.sh mzinga-api api $API_GHCR:$VERSION
+          .github/scripts/e2e-check-image.sh mzinga-bo backoffice $BO_GHCR:$VERSION
 
       - uses: actions/setup-node@v7
         with:
@@ -255,8 +342,8 @@ jobs:
         run: |
           if [[ "$DEPLOY_RESULT" == "success" && "$TESTS_RESULT" == "success" ]]; then
             # Nothing may have replaced this build while the tests ran.
-            .github/scripts/e2e-check-image.sh mzinga-api api "$ACR_NAME.azurecr.io/$API_IMAGE:$VERSION"
-            .github/scripts/e2e-check-image.sh mzinga-bo backoffice "$ACR_NAME.azurecr.io/$BO_IMAGE:$VERSION"
+            .github/scripts/e2e-check-image.sh mzinga-api api "$API_GHCR:$VERSION"
+            .github/scripts/e2e-check-image.sh mzinga-bo backoffice "$BO_GHCR:$VERSION"
             echo "Tests passed against this build. No rollback needed."
             exit 0
           fi
@@ -271,11 +358,11 @@ jobs:
           # anything else there belongs to someone else (another run, Argo CD).
           # Called with `||`, so `set -e` doesn't apply inside: every step returns on error.
           rollback_image() {
-            local repository=$1
-            local release_repository=$2
+            local acr_repository=$1
+            local ghcr_image=$2
             local deployment=$3
             local container=$4
-            local this_build="$ACR_NAME.azurecr.io/$repository:$VERSION"
+            local this_build="$ghcr_image:$VERSION"
 
             local current
             current=$(kubectl get deployment "$deployment" -n "$TEST_NAMESPACE" \
@@ -285,32 +372,146 @@ jobs:
             else
               # Newest release tag that isn't this run's version (a failed main build)
               local release_tag
-              release_tag=$(az acr repository show-tags --name "$ACR_NAME" --repository "$release_repository" \
-                --orderby time_desc --top 50 -o json \
-                | jq -r --arg v "$VERSION" '[.[] | select(test("^[0-9]+\\.[0-9]+\\.[0-9]+$")) | select(. != $v)][0] // empty')
+              release_tag=$(.github/scripts/ghcr-latest-release.sh "${ghcr_image#ghcr.io/}" "$VERSION") || return 1
               if [[ -z "$release_tag" ]]; then
-                echo "::error::No release tag in $release_repository to roll $deployment back to"
+                echo "::error::No release tag in $ghcr_image to roll $deployment back to"
                 return 1
               fi
 
-              echo "Rolling $deployment back to $release_repository:$release_tag"
-              kubectl set image "deployment/$deployment" "$container=$ACR_NAME.azurecr.io/$release_repository:$release_tag" \
+              echo "Rolling $deployment back to $ghcr_image:$release_tag"
+              kubectl set image "deployment/$deployment" "$container=$ghcr_image:$release_tag" \
                 -n "$TEST_NAMESPACE" --request-timeout "3m" || return 1
               kubectl rollout status "deployment/$deployment" -n "$TEST_NAMESPACE" || return 1
             fi
 
-            az acr repository delete --name "$ACR_NAME" --image "$repository:$VERSION" --yes \
-              || echo "::warning::Could not delete $repository:$VERSION"
+            # The ACR copy of this build is no longer needed. The ghcr.io tag stays:
+            # tags of public packages are not deleted by CI.
+            az acr repository delete --name "$ACR_NAME" --image "$acr_repository:$VERSION" --yes \
+              || echo "::warning::Could not delete $acr_repository:$VERSION"
           }
 
           az acr login --name $ACR_NAME
 
-          rollback_image "$API_IMAGE" "$API_RELEASE_IMAGE" "mzinga-api" "api" \
+          rollback_image "$API_IMAGE" "$API_GHCR" "mzinga-api" "api" \
             || echo "::error::Rollback of mzinga-api failed"
-          rollback_image "$BO_IMAGE" "$BO_RELEASE_IMAGE" "mzinga-bo" "backoffice" \
+          rollback_image "$BO_IMAGE" "$BO_GHCR" "mzinga-bo" "backoffice" \
             || echo "::error::Rollback of mzinga-bo failed"
 
           exit 1
+
+  integration:
+    # release/2.0 only (R-2.0d): the API image this run built, with its own
+    # MongoDB and RabbitMQ, all inside the job. Nothing is deployed.
+    name: Integration (API image in CI)
+    needs: [build-api, set-version]
+    runs-on: [self-hosted]
+    if: ${{ github.ref == 'refs/heads/release/2.0' || github.base_ref == 'release/2.0' }}
+    env:
+      API_IMAGE_REF: ${{ needs.set-version.outputs.api_image }}:${{ needs.set-version.outputs.version }}
+      # Uncommon host ports: the runners are shared with other jobs.
+      API_HOST_PORT: "33000"
+      API_MODE_HOST_PORT: "33002"
+      REALTIME_HOST_PORT: "33001"
+      RABBITMQ_HOST_PORT: "35672"
+      SERVER_URL: http://127.0.0.1:33000
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '26'
+
+      - name: Docker login
+        run: echo "${{ secrets.ACR_PASSWORD }}" | docker login $ACR_NAME.azurecr.io -u ${{ secrets.ACR_USERNAME }} --password-stdin
+
+      - name: Start MongoDB and RabbitMQ
+        run: .github/scripts/ci-services.sh
+
+      - name: Start the API image
+        run: |
+          docker rm -f mzinga-ci-api mzinga-ci-api-mode mzinga-ci-realtime >/dev/null 2>&1 || true
+          hooks=()
+          for collection in ORGANIZATIONS PROJECTS ENVIRONMENTS; do
+            for event in AFTERCHANGE AFTERDELETE; do
+              hooks+=(-e "HOOKSURL_${collection}_${event}=rabbitmq")
+            done
+          done
+          # Throwaway values for a database that lives only for this job. The
+          # three processes share the secret, so a login on one works on the others.
+          secret=$(openssl rand -hex 32)
+          echo "::add-mask::$secret"
+          common=(--network mzinga-ci --add-host "mongo:$MONGO_IP" --add-host "rabbitmq:$RABBITMQ_IP"
+            -e PAYLOAD_SECRET="$secret" -e TENANT=ci -e PAYLOAD_PUBLIC_SERVER_URL="$SERVER_URL"
+            -e MONGODB_URI="mongodb://mongo:27017/mzinga?replicaSet=rs0")
+          # Same port inside and outside, so PAYLOAD_PUBLIC_SERVER_URL works from both.
+          # The default mode (backoffice) without the admin UI: writes and management API.
+          docker run -d --name mzinga-ci-api -p "$API_HOST_PORT:$API_HOST_PORT" "${common[@]}" \
+            -e PORT="$API_HOST_PORT" \
+            -e PAYLOAD_DISABLE_ADMIN=true \
+            -e RABBITMQ_URL="amqp://mzinga-ci:mzinga-ci@rabbitmq:5672" \
+            "${hooks[@]}" \
+            "$ACR_NAME.azurecr.io/$API_IMAGE_REF"
+          # For the next step: the other two processes start once this one has set up the database.
+          printf '%s\n' "${common[@]}" > "$RUNNER_TEMP/mzinga-ci-common-args"
+
+      - name: Create the test user and API key
+        run: |
+          key=$(.github/scripts/ci-api-key.sh)
+          echo "::add-mask::$key"
+          echo "API_KEY=$key" >> "$GITHUB_ENV"
+
+      - name: Start the api and realtime processes
+        # The public API and WebSocket deployments (RT2): same image, same database.
+        run: |
+          mapfile -t common < "$RUNNER_TEMP/mzinga-ci-common-args"
+          rm -f "$RUNNER_TEMP/mzinga-ci-common-args"
+          docker run -d --name mzinga-ci-api-mode -p "$API_MODE_HOST_PORT:$API_MODE_HOST_PORT" "${common[@]}" \
+            -e PORT="$API_MODE_HOST_PORT" -e MZINGA_MODE=api -e OUTBOX_RELAY_ENABLED=false -e SCHEDULER_ENABLED=false \
+            "$ACR_NAME.azurecr.io/$API_IMAGE_REF"
+          docker run -d --name mzinga-ci-realtime -p "$REALTIME_HOST_PORT:$REALTIME_HOST_PORT" "${common[@]}" \
+            -e PORT="$REALTIME_HOST_PORT" -e MZINGA_MODE=realtime \
+            "$ACR_NAME.azurecr.io/$API_IMAGE_REF"
+          for port in "$API_MODE_HOST_PORT" "$REALTIME_HOST_PORT"; do
+            for _ in $(seq 1 90); do
+              curl -fsS "http://127.0.0.1:$port/probes/ready" >/dev/null 2>&1 && continue 2
+              sleep 2
+            done
+            echo "Port $port did not become ready" >&2
+            exit 1
+          done
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Run unit and integration tests
+        id: tests
+        env:
+          PAYLOAD_PUBLIC_SERVER_URL: ${{ env.SERVER_URL }}
+          API_MODE_URL: http://127.0.0.1:${{ env.API_MODE_HOST_PORT }}
+          REALTIME_URL: http://127.0.0.1:${{ env.REALTIME_HOST_PORT }}
+          RABBITMQ_URL: amqp://mzinga-ci:mzinga-ci@127.0.0.1:35672
+        run: npm run coverage
+
+      - name: Upload test results
+        if: ${{ !cancelled() && steps.tests.outcome != 'skipped' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: junit-results
+          path: junit.xml
+
+      - name: API log
+        if: ${{ failure() }}
+        run: |
+          for name in mzinga-ci-api mzinga-ci-api-mode mzinga-ci-realtime; do
+            echo "::group::$name"
+            docker logs --tail 300 "$name" || true
+            echo "::endgroup::"
+          done
+
+      - name: Stop containers
+        if: ${{ always() }}
+        run: |
+          docker rm -f mzinga-ci-api mzinga-ci-api-mode mzinga-ci-realtime mzinga-ci-mongo mzinga-ci-rabbitmq >/dev/null 2>&1 || true
+          docker network rm mzinga-ci >/dev/null 2>&1 || true
 
   tag:
     name: Push Git Tag

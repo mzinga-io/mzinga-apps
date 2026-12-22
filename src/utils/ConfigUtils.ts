@@ -1,9 +1,12 @@
 import { cachePlugin } from "@aengz/payload-redis-cache";
 import formBuilder from "@mzinga/plugin-form-builder";
 import seo from "@mzinga/plugin-seo";
-import { exportCollectionsPlugin } from "@newesissrl/payload-exportcollections-plugin";
-import LoginButton from "@newesissrl/payload-zitadel-plugin/dist/components/LoginButton";
-import { ZitadelStrategyPlugin } from "@newesissrl/payload-zitadel-plugin/dist/plugins/ZitadelStrategyPlugin";
+import { exportCollectionsPlugin } from "@mzinga/plugin-export-collections";
+import {
+  OIDCLoginButtonPlugin,
+  OIDCStrategyPlugin,
+  readSettings,
+} from "@mzinga/plugin-oidc";
 import payload from "mzinga";
 import type { Config, SanitizedConfig } from "mzinga/config";
 import sanitizeCollection from "mzinga/dist/collections/config/sanitize";
@@ -44,15 +47,20 @@ import type {
   InstanceConfig,
   SafeAccess,
 } from "../types";
-import { PROTECTED_COLLECTIONS } from "./AccessRules";
 import { AccessUtils } from "./AccessUtils";
 import { EnvUtils } from "./EnvUtils";
 import { MZingaLogger } from "./MZingaLogger";
+import {
+  API_CLIENT_OIDC_STRATEGY,
+  API_CLIENTS_SLUG,
+  ApiClientKeys,
+} from "./ApiClientKeys";
 import { RolesRegistry } from "./RolesRegistry";
 import { RolesUtils } from "./RolesUtils";
 import { SlugUtils } from "./SlugUtils";
 import { CloudStoragePlugin } from "../storage/CloudStoragePlugin";
 import { TextUtils } from "./TextUtils";
+import { MoveLegacyFieldOptions } from "./LegacyFieldOptions";
 
 declare type CollectionGraph = {
   [key: string]: CollectionConfigWithExtends[];
@@ -64,7 +72,7 @@ const CollectionGraphKeys = {
 };
 const noOp = function () {}.toString();
 // Collection operations that get a staff-only default when
-// CUSTOM_ENTITIES_DEFAULT_ACCESS=closed and the definition doesn't set them.
+// the definition doesn't set them (unless CUSTOM_ENTITIES_DEFAULT_ACCESS=open).
 const CUSTOM_ENTITY_OPERATIONS = [
   "create",
   "read",
@@ -200,12 +208,12 @@ export class ConfigUtils {
       delete (field as FieldWithSafeAccess).readValueFromField;
     }
 
-    if (Object.prototype.hasOwnProperty.call(field, "fields")) {
+    if (Array.isArray((field as any).fields)) {
       (field as any).fields = (field as any).fields.map((subField) =>
         this.TransformToField(subField, true),
       );
     }
-    if (Object.prototype.hasOwnProperty.call(field, "tabs")) {
+    if (Array.isArray((field as any).tabs)) {
       (field as any).tabs = (field as any).tabs.map((tab) => {
         const result = {
           ...tab,
@@ -271,9 +279,14 @@ export class ConfigUtils {
       ...sourceAccess,
       ...fallbackAccess,
     })) {
-      const access =
-        sourceAccess[key] || (fallbackAccess[key] || noOp).toString();
-      result[key] = evaluateSafeFn(access);
+      const fallback = fallbackAccess[key];
+      // A fallback function (from a collection's own config) is kept as it
+      // is: compiled for ES2015 or later, its source can be a method
+      // (`read({ req }) {...}`), which doesn't evaluate as an expression.
+      result[key] =
+        !sourceAccess[key] && typeof fallback === "function"
+          ? fallback
+          : evaluateSafeFn(sourceAccess[key] || (fallback || noOp).toString());
     }
     return result;
   }
@@ -316,16 +329,17 @@ export class ConfigUtils {
     return collections;
   }
   /**
-   * `CUSTOM_ENTITIES_DEFAULT_ACCESS=closed` gives operations that a custom
-   * entity definition doesn't set to staff only. `open` (the default for now)
-   * keeps the previous behaviour: core's default (any logged-in user) when
-   * the definition has no `accessByRoles`, nobody when it has.
+   * Operations that a custom entity definition doesn't set are staff only
+   * (closed, the default since Mzinga apps 2.0). `CUSTOM_ENTITIES_DEFAULT_ACCESS=open`
+   * keeps the 1.x behaviour for one more major: core's default (any
+   * logged-in user) when the definition has no `accessByRoles`, nobody when
+   * it has.
    */
   IsCustomEntitiesDefaultAccessClosed(): boolean {
     const value =
       this.config?.Env?.CUSTOM_ENTITIES_DEFAULT_ACCESS ??
       process.env.CUSTOM_ENTITIES_DEFAULT_ACCESS;
-    return (value || "").trim().toLowerCase() === "closed";
+    return (value || "").trim().toLowerCase() !== "open";
   }
   /** Operations a definition sets through `safeAccess` or `accessByRoles`. */
   static GetExplicitAccessOperations(
@@ -345,9 +359,8 @@ export class ConfigUtils {
    * nobody.
    */
   GetUnknownRoles(collection: CollectionConfigWithExtends): string[] {
-    const env = this.config?.Env || {};
     return RolesUtils.GetUsedRoles(collection).filter(
-      (r) => !RolesRegistry.IsKnown(r, env),
+      (r) => !RolesRegistry.IsKnown(r),
     );
   }
   TransformCollection(
@@ -355,6 +368,16 @@ export class ConfigUtils {
     collection: CollectionConfigWithExtends,
   ) {
     const result = Object.assign({}, collection);
+    // Definitions written for 0.x: options core 2.0 accepts only under `admin`.
+    if (Array.isArray(result.fields)) {
+      result.fields = MoveLegacyFieldOptions(result.fields);
+    }
+    if (result.extends && Array.isArray(result.extends.fields)) {
+      result.extends = {
+        ...result.extends,
+        fields: MoveLegacyFieldOptions(result.extends.fields),
+      };
+    }
     const { extends: _extends } = result;
     if (_extends) {
       const extendFromCollectionKey = _extends.collection;
@@ -449,11 +472,18 @@ export class ConfigUtils {
     for (const collection of sortedCollections) {
       const { extends: _extends } = collection;
       let collectionConfig;
-      if (_extends) {
+      try {
         collectionConfig = this.TransformCollection(config, collection);
+      } catch (error) {
+        // One broken definition must not take the others down with it.
+        MZingaLogger.Instance?.error(
+          `Custom entity '${collection.slug}' isn't loaded: ${(error as Error)?.message}`,
+        );
         continue;
       }
-      collectionConfig = this.TransformCollection(config, collection);
+      if (_extends) {
+        continue;
+      }
       if (config.collections.some((c) => c.slug === collectionConfig.slug)) {
         // A duplicate slug would stop the whole instance at startup.
         MZingaLogger.Instance?.error(
@@ -638,69 +668,6 @@ export class ConfigUtils {
     }
     return collections;
   }
-  /** Lists every configured collection, custom entities included, as a webhook target. */
-  AddWebHooksCollectionOptions(config: Config | SanitizedConfig) {
-    this.AddCollectionOptions(
-      config,
-      Slugs.AdminWebHooks,
-      "collectionReference",
-    );
-    this.AddCollectionOptions(
-      config,
-      Slugs.EventSubscriptions,
-      "collectionSlug",
-    );
-  }
-  private AddCollectionOptions(
-    config: Config | SanitizedConfig,
-    slug: string,
-    fieldName: string,
-  ) {
-    const webHooksCollection = config.collections?.find((c) => c.slug === slug);
-    const collectionReference = webHooksCollection?.fields.find(
-      (f) => (f as FieldBase).name === fieldName,
-    ) as { options?: { label: string; value: string }[] } | undefined;
-    if (!collectionReference?.options) {
-      return;
-    }
-    const known = new Set(collectionReference.options.map((o) => o.value));
-    for (const collection of config.collections) {
-      if (known.has(collection.slug)) {
-        continue;
-      }
-      const plural = collection.labels?.plural;
-      collectionReference.options.push({
-        label: typeof plural === "string" ? plural : collection.slug,
-        value: collection.slug,
-      });
-      known.add(collection.slug);
-    }
-  }
-  /** Lists the custom entities as targets of access rules (protected collections excluded). */
-  AddAccessRulesCollectionOptions(config: Config | SanitizedConfig) {
-    const rules = config.collections?.find((c) => c.slug === Slugs.AccessRules);
-    const target = rules?.fields.find(
-      (f) => (f as FieldBase).name === "collectionSlug",
-    ) as { options?: { label: string; value: string }[] } | undefined;
-    if (!target?.options) {
-      return;
-    }
-    const known = new Set(target.options.map((o) => o.value));
-    for (const collection of config.collections) {
-      if (
-        known.has(collection.slug) ||
-        PROTECTED_COLLECTIONS.includes(collection.slug)
-      ) {
-        continue;
-      }
-      const plural = collection.labels?.plural;
-      target.options.push({
-        label: typeof plural === "string" ? plural : collection.slug,
-        value: collection.slug,
-      });
-      known.add(collection.slug);
-    }
-  }
   FilterFields(collectionSlug: string, fields: Field[]): Field[] {
     const disableFieldsByCollection = (
       this.config.Env[
@@ -810,17 +777,9 @@ export class ConfigUtils {
       ...this.GetDefaultFormSubmissionsAccess(),
       ...this.GetAccessForPlugins(extendsFormSubmissions),
     };
-    const zitadelPlugin = ZitadelStrategyPlugin({
-      ui: {
-        LoginButton: LoginButton,
-      },
-      auth: {
-        authorizeEndpoint:
-          this.config.Env?.PAYLOAD_PUBLIC_ZITADEL_AUTHORIZE_ENDPOINT,
-        clientID: this.config.Env?.PAYLOAD_PUBLIC_ZITADEL_CLIENT_ID,
-        redirectUri: this.config.Env?.PAYLOAD_PUBLIC_ZITADEL_REDIRECT_URI,
-        organizationId: this.config.Env?.PAYLOAD_PUBLIC_ZITADEL_ORGANIZATION_ID,
-      },
+    // The plugin reads its settings itself: `*_OIDC_*` variables first, the
+    // `PAYLOAD_PUBLIC_ZITADEL_*` names as fallback with a warning (P2, P7).
+    const oidcPlugin = OIDCStrategyPlugin({
       fieldsMappings: [
         {
           from: "given_name",
@@ -831,6 +790,24 @@ export class ConfigUtils {
           to: "lastName",
         },
       ],
+      // Bearer tokens of OIDC service accounts act as the API client linked
+      // to their issuer and subject (AK5), with the client's roles.
+      serviceAccounts: {
+        resolve: async ({ claims, payload }) => {
+          const client = await ApiClientKeys.ResolveServiceAccount(
+            payload,
+            claims.iss,
+            claims.sub,
+          );
+          return client
+            ? {
+                ...client,
+                collection: API_CLIENTS_SLUG,
+                _strategy: API_CLIENT_OIDC_STRATEGY,
+              }
+            : null;
+        },
+      },
     });
     const plugins = [] as any[];
     //TODO: migrate payload-swagger to 'mzinga'
@@ -930,11 +907,7 @@ export class ConfigUtils {
         },
       }),
     );
-    plugins.push(
-      exportCollectionsPlugin({
-        rootDir: this.config.Env?.TENANT,
-      }),
-    );
+    plugins.push(exportCollectionsPlugin());
     const collectionsSlugs = [
       Slugs.Stories,
       Slugs.Videos,
@@ -977,14 +950,14 @@ export class ConfigUtils {
         );
       }
     }
-    if (
-      this.config.Env?.PAYLOAD_PUBLIC_ZITADEL_CLIENT_ID &&
-      EnvUtils.GetAsBoolean(
-        this.config.Env?.PAYLOAD_PUBLIC_ENABLE_ZITADEL_PLUGIN,
-      )
-    ) {
-      plugins.push(zitadelPlugin);
+    const oidc = readSettings(this.config.Env || process.env);
+    if (oidc.enabled && oidc.clientID) {
+      plugins.push(oidcPlugin);
     }
+    // Always: the backoffice image builds the admin panel without the tenant's
+    // settings. The button reads them in the browser (window._env_) and shows
+    // only where single sign-on is enabled; with oidcPlugin, it isn't added twice.
+    plugins.push(OIDCLoginButtonPlugin());
     plugins.push(CloudStoragePlugin.Get(this.config.Env));
     return plugins;
   }

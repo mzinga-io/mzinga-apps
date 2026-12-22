@@ -16,7 +16,6 @@ export const AuditedCollections = (): Record<string, { only?: string[] }> => ({
   [Slugs.Roles]: {},
   [Slugs.ApiClients]: {},
   [Slugs.AccessRules]: {},
-  [Slugs.AdminWebHooks]: {},
   [Slugs.EventSubscriptions]: {},
   [Slugs.AdminDBIndexes]: {},
   [Slugs.GetCollections()]: {},

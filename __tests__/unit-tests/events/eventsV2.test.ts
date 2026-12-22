@@ -21,9 +21,11 @@ import {
   EventSubject,
 } from "../../../src/events/envelope";
 import type { EventEnvelope } from "../../../src/events/envelope";
+import type { EventSubscriptionDoc } from "../../../src/events/subscriptions/SubscriptionModel";
 import { Ulid } from "../../../src/events/ulid";
 import {
   DISPATCHER_MARKER,
+  ParseEnvEnvelopeVersion,
   ParseEnvelopeVersion,
   WebHookRegistry,
   WebHooks,
@@ -65,6 +67,18 @@ const BASE_ENV = {
   TENANT: "acme",
   ENV: "test",
 };
+
+// A stored event-subscriptions document; RabbitMQ unless overridden.
+const rabbitSubscription = (
+  overrides: Partial<EventSubscriptionDoc> = {},
+): EventSubscriptionDoc => ({
+  id: "sub",
+  key: "stories-rabbit",
+  collectionSlug: "stories",
+  events: ["afterChange"],
+  targetType: "rabbitmq",
+  ...overrides,
+});
 
 const args = (extra: object = {}) => ({
   doc: { id: "doc-1", title: "Hello" },
@@ -226,19 +240,26 @@ describe("events v2 (EV1)", () => {
   });
 
   describe("envelope version of subscriptions", () => {
-    it("defaults to v1 for anything but 2", () => {
+    it("reads stored subscriptions as v1 for anything but 2", () => {
       expect(
         [undefined, null, "", "1", 1, "3", "v2"].map(ParseEnvelopeVersion),
       ).toEqual([1, 1, 1, 1, 1, 1, 1]);
       expect([2, "2", " 2 "].map(ParseEnvelopeVersion)).toEqual([2, 2, 2]);
     });
 
-    it("keeps env subscriptions on v1 unless HOOKS_ENVELOPE_VERSION=2", () => {
+    it("reads HOOKS_ENVELOPE_VERSION as v2 for anything but 1", () => {
+      expect(
+        [undefined, null, "", "2", 2, "3", "v1"].map(ParseEnvEnvelopeVersion),
+      ).toEqual([2, 2, 2, 2, 2, 2, 2]);
+      expect([1, "1", " 1 "].map(ParseEnvEnvelopeVersion)).toEqual([1, 1, 1]);
+    });
+
+    it("puts env subscriptions on v2 unless HOOKS_ENVELOPE_VERSION=1", () => {
       const registry = new WebHookRegistry();
       registry.LoadFromEnv({ HOOKSURL_STORIES_AFTERCHANGE: "rabbitmq" });
       expect(
         registry.Get("HOOKSURL_STORIES_AFTERCHANGE")[0].envelopeVersion,
-      ).toBe(1);
+      ).toBe(2);
       registry.LoadFromEnv({
         HOOKSURL_STORIES_AFTERCHANGE: "rabbitmq",
         HOOKS_ENVELOPE_VERSION: "2",
@@ -246,23 +267,24 @@ describe("events v2 (EV1)", () => {
       expect(
         registry.Get("HOOKSURL_STORIES_AFTERCHANGE")[0].envelopeVersion,
       ).toBe(2);
+      registry.LoadFromEnv({
+        HOOKSURL_STORIES_AFTERCHANGE: "rabbitmq",
+        HOOKS_ENVELOPE_VERSION: "1",
+      });
+      expect(
+        registry.Get("HOOKSURL_STORIES_AFTERCHANGE")[0].envelopeVersion,
+      ).toBe(1);
     });
 
-    it("reads backoffice documents without the field as v1", () => {
+    it("reads stored subscriptions without the field as v1", () => {
       const registry = new WebHookRegistry();
-      registry.SetDbDocuments([
-        {
-          id: "old",
-          collectionReference: "stories",
-          webhooks: [{ event: "afterChange", type: "rabbitmq" }],
-        },
-        {
+      registry.SetSubscriptionDocuments([
+        rabbitSubscription({ id: "old", envelopeVersion: undefined }),
+        rabbitSubscription({
           id: "new",
-          collectionReference: "stories",
-          webhooks: [
-            { event: "afterDelete", type: "rabbitmq", envelopeVersion: "2" },
-          ],
-        },
+          events: ["afterDelete"],
+          envelopeVersion: "2",
+        }),
       ]);
       expect(
         registry.Get("HOOKSURL_STORIES_AFTERCHANGE")[0].envelopeVersion,
@@ -272,19 +294,14 @@ describe("events v2 (EV1)", () => {
       ).toBe(2);
     });
 
-    it("delivers v1 and v2 to the same target separately, and each once", () => {
+    it("delivers v1 and v2 to the same target separately, and each once (env on v1 with HOOKS_ENVELOPE_VERSION=1)", () => {
       const registry = new WebHookRegistry();
-      registry.LoadFromEnv({ HOOKSURL_STORIES_AFTERCHANGE: "rabbitmq" });
-      registry.SetDbDocuments([
-        {
-          id: "a",
-          collectionReference: "stories",
-          webhooks: [
-            { event: "afterChange", type: "rabbitmq" },
-            { event: "afterChange", type: "rabbitmq", envelopeVersion: "2" },
-            { event: "afterChange", type: "rabbitmq", envelopeVersion: "2" },
-          ],
-        },
+      registry.LoadFromEnv({
+        HOOKSURL_STORIES_AFTERCHANGE: "rabbitmq,RABBITMQ",
+        HOOKS_ENVELOPE_VERSION: "1",
+      });
+      registry.SetSubscriptionDocuments([
+        rabbitSubscription({ id: "a", envelopeVersion: "2" }),
       ]);
       expect(
         registry
@@ -292,7 +309,7 @@ describe("events v2 (EV1)", () => {
           .map((s) => [s.source, s.envelopeVersion]),
       ).toEqual([
         ["env", 1],
-        ["db", 2],
+        ["subscription", 2],
       ]);
     });
   });
@@ -325,27 +342,43 @@ describe("events v2 (EV1)", () => {
 
     const webHooksWith = (
       env: Record<string, unknown>,
-      docs: Parameters<WebHookRegistry["SetDbDocuments"]>[0] = [],
+      docs: EventSubscriptionDoc[] = [],
     ) => {
       const registry = new WebHookRegistry();
       const webHooks = new WebHooks({ ...BASE_ENV, ...env }, registry);
-      registry.SetDbDocuments(docs);
+      registry.SetSubscriptionDocuments(docs);
       return webHooks;
     };
 
-    const v2Rabbit = [
-      {
-        id: "sub",
-        collectionReference: "stories",
-        webhooks: [
-          { event: "afterChange", type: "rabbitmq", envelopeVersion: "2" },
-        ],
-      },
-    ];
+    const v2Rabbit = [rabbitSubscription({ envelopeVersion: "2" })];
 
-    it("publishes v1 to mzinga_events and v2 to mzinga_events_v2 for the same key", async () => {
+    it("publishes env subscriptions to mzinga_events_v2 without HOOKS_ENVELOPE_VERSION", async () => {
+      const hooks = webHooksWith({
+        HOOKSURL_STORIES_AFTERCHANGE: "rabbitmq",
+      }).AttachToCollection(collection()).hooks;
+      await dispatcherOf(hooks.afterChange)(args());
+      expect(send).toHaveBeenCalledTimes(1);
+      const [options, body] = send.mock.calls[0] as [
+        Record<string, unknown>,
+        Buffer,
+      ];
+      expect(options).toMatchObject({
+        exchange: "mzinga_events_v2",
+        routingKey: "HOOKSURL_STORIES_AFTERCHANGE",
+      });
+      expect(JSON.parse(body.toString())).toMatchObject({
+        specversion: "1.0",
+        type: "HOOKSURL_STORIES_AFTERCHANGE",
+        subject: "stories/doc-1",
+      });
+    });
+
+    it("publishes v1 to mzinga_events and v2 to mzinga_events_v2 for the same key (env on v1 with HOOKS_ENVELOPE_VERSION=1)", async () => {
       const hooks = webHooksWith(
-        { HOOKSURL_STORIES_AFTERCHANGE: "rabbitmq" },
+        {
+          HOOKSURL_STORIES_AFTERCHANGE: "rabbitmq",
+          HOOKS_ENVELOPE_VERSION: "1",
+        },
         v2Rabbit,
       ).AttachToCollection(collection()).hooks;
       await dispatcherOf(hooks.afterChange)(
@@ -401,12 +434,15 @@ describe("events v2 (EV1)", () => {
       expect(send).toHaveBeenCalledTimes(2);
     });
 
-    it("keeps publishing v1 when the v2 exchange can't be declared", async () => {
+    it("keeps publishing v1 when the v2 exchange can't be declared (env on v1 with HOOKS_ENVELOPE_VERSION=1)", async () => {
       const failing = jest
         .spyOn(messageBusService, "publishEnvelope")
         .mockImplementation(() => Promise.reject(new Error("ACCESS_REFUSED")));
       const hooks = webHooksWith(
-        { HOOKSURL_STORIES_AFTERCHANGE: "rabbitmq" },
+        {
+          HOOKSURL_STORIES_AFTERCHANGE: "rabbitmq",
+          HOOKS_ENVELOPE_VERSION: "1",
+        },
         v2Rabbit,
       ).AttachToCollection(collection()).hooks;
       await expect(
@@ -421,18 +457,11 @@ describe("events v2 (EV1)", () => {
 
     it("POSTs v2 to HTTP targets as a structured CloudEvent", async () => {
       const hooks = webHooksWith({}, [
-        {
-          id: "sub",
-          collectionReference: "stories",
-          webhooks: [
-            {
-              event: "afterChange",
-              type: "http",
-              url: "https://receiver.example/hook?token=secret",
-              envelopeVersion: "2",
-            },
-          ],
-        },
+        rabbitSubscription({
+          targetType: "http",
+          url: "https://receiver.example/hook?token=secret",
+          envelopeVersion: "2",
+        }),
       ]).AttachToCollection(collection()).hooks;
       await dispatcherOf(hooks.afterChange)(args());
       expect(fetchMock).toHaveBeenCalledTimes(1);
@@ -450,9 +479,13 @@ describe("events v2 (EV1)", () => {
       });
     });
 
-    it("skips only v2 deliveries when the hop limit is reached", async () => {
+    it("skips only v2 deliveries when the hop limit is reached (env on v1 with HOOKS_ENVELOPE_VERSION=1)", async () => {
       const hooks = webHooksWith(
-        { HOOKSURL_STORIES_AFTERCHANGE: "rabbitmq", HOOKS_MAX_HOPS: "3" },
+        {
+          HOOKSURL_STORIES_AFTERCHANGE: "rabbitmq",
+          HOOKS_ENVELOPE_VERSION: "1",
+          HOOKS_MAX_HOPS: "3",
+        },
         v2Rabbit,
       ).AttachToCollection(collection()).hooks;
       await dispatcherOf(hooks.afterChange)(
@@ -469,19 +502,14 @@ describe("events v2 (EV1)", () => {
 
     it("uses one envelope id for all v2 deliveries of an event", async () => {
       const hooks = webHooksWith({}, [
-        {
-          id: "sub",
-          collectionReference: "stories",
-          webhooks: [
-            { event: "afterChange", type: "rabbitmq", envelopeVersion: "2" },
-            {
-              event: "afterChange",
-              type: "http",
-              url: "https://receiver.example/hook",
-              envelopeVersion: "2",
-            },
-          ],
-        },
+        rabbitSubscription({ envelopeVersion: "2" }),
+        rabbitSubscription({
+          id: "sub-http",
+          key: "stories-http",
+          targetType: "http",
+          url: "https://receiver.example/hook",
+          envelopeVersion: "2",
+        }),
       ]).AttachToCollection(collection()).hooks;
       await dispatcherOf(hooks.afterChange)(args());
       const rabbitId = JSON.parse(

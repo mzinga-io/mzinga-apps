@@ -222,10 +222,7 @@ export class PermissionsMatrix {
    * roles that custom entity definitions use but nobody created. Each with
    * the number of users and API clients that hold it.
    */
-  static async Roles(
-    payload: any,
-    env: { [key: string]: string } = {},
-  ): Promise<MatrixRole[]> {
+  static async Roles(payload: any): Promise<MatrixRole[]> {
     const find = async (collection: string): Promise<any[]> => {
       if (!payload?.collections?.[collection]) {
         return [];
@@ -243,7 +240,7 @@ export class PermissionsMatrix {
     const known = new Set<string>([
       ...Object.keys(BUILT_IN_ROLES),
       ...Array.from(byId.keys()),
-      ...RolesRegistry.Known(env),
+      ...RolesRegistry.Known(),
     ]);
     const unknown = new Set<string>();
     for (const doc of await find("customEntities")) {
@@ -288,10 +285,9 @@ export class PermissionsMatrix {
   static async Compute(
     req: PayloadRequest,
     options: MatrixOptions = {},
-    env: { [key: string]: string } = {},
   ): Promise<PermissionsMatrixResult> {
     const { payload } = req;
-    const roles = (await PermissionsMatrix.Roles(payload, env)).filter(
+    const roles = (await PermissionsMatrix.Roles(payload)).filter(
       (role) => !options.role || role.id === options.role,
     );
     if (options.role && !roles.length) {

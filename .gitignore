@@ -180,6 +180,8 @@ local-tenant/
 custom-entities/
 !src/statics/custom-entities/
 src/env-config.js
+# Generated per tenant by `npm run generate:types`
+src/payload-types.ts
 junit.xml
 
 __tests__/**/*.test.js

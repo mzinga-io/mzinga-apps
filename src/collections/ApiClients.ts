@@ -189,6 +189,54 @@ const ApiClients: CollectionConfig = {
       },
     },
     {
+      type: "collapsible",
+      label: "OIDC service account",
+      admin: {
+        initCollapsed: true,
+        description:
+          "Optional. Lets a service account of the OIDC provider act as this client with `Authorization: Bearer <access token>` (Zitadel machine user, Keycloak client with service accounts enabled). The client's roles apply, not the token's.",
+      },
+      fields: [
+        {
+          type: "row",
+          fields: [
+            {
+              name: "oidcIssuer",
+              label: "Issuer",
+              type: "text",
+              index: true,
+              admin: {
+                width: "50%",
+                description: "The provider's issuer URL, as in the token's `iss`.",
+              },
+              hooks: {
+                beforeValidate: [
+                  ({ value }) =>
+                    typeof value === "string"
+                      ? ApiClientKeys.NormalizeIssuer(value) || null
+                      : value,
+                ],
+              },
+            },
+            {
+              name: "oidcSubject",
+              label: "Subject",
+              type: "text",
+              index: true,
+              admin: {
+                width: "50%",
+                description:
+                  "The service account's `sub`: the Zitadel machine user ID or the Keycloak service-account user ID.",
+              },
+              validate: (value, { siblingData }: any) =>
+                Boolean(value) === Boolean(siblingData?.oidcIssuer) ||
+                "Set both the issuer and the subject, or neither.",
+            },
+          ],
+        },
+      ],
+    },
+    {
       name: "enabled",
       type: "checkbox",
       defaultValue: true,

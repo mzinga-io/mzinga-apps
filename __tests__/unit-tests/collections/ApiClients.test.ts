@@ -160,6 +160,51 @@ describe("utils", () => {
       });
     });
 
+    describe("ResolveServiceAccount", () => {
+      const payloadWith = (docs: any[]) => ({
+        secret: SECRET,
+        find: jest.fn(async () => ({ docs })),
+        db: { updateOne: jest.fn(async () => undefined) },
+      });
+      const ISS = "https://idp.example.com/realms/mzinga";
+      it("matches issuer (without trailing slash) and subject", async () => {
+        const payload = payloadWith([{ id: "c1", roles: ["integration"] }]);
+        const doc = await ApiClientKeys.ResolveServiceAccount(payload, `${ISS}/`, "sa-1");
+        expect(doc).toEqual({ id: "c1", roles: ["integration"] });
+        expect(payload.find).toHaveBeenCalledWith(
+          expect.objectContaining({
+            collection: "api-clients",
+            overrideAccess: true,
+            where: {
+              and: [
+                { oidcIssuer: { equals: ISS } },
+                { oidcSubject: { equals: "sa-1" } },
+              ],
+            },
+          }),
+        );
+      });
+      it("needs both claims, without a query otherwise", async () => {
+        const payload = payloadWith([{ id: "c1" }]);
+        expect(await ApiClientKeys.ResolveServiceAccount(payload, ISS, undefined)).toBeUndefined();
+        expect(await ApiClientKeys.ResolveServiceAccount(payload, "", "sa-1")).toBeUndefined();
+        expect(payload.find).not.toHaveBeenCalled();
+      });
+      it("refuses unknown, ambiguous, disabled and expired clients", async () => {
+        const now = new Date("2026-12-08T10:00:00Z");
+        for (const docs of [
+          [],
+          [{ id: "c1" }, { id: "c2" }],
+          [{ id: "c1", enabled: false }],
+          [{ id: "c1", expiresAt: "2026-12-08T09:00:00Z" }],
+        ]) {
+          expect(
+            await ApiClientKeys.ResolveServiceAccount(payloadWith(docs), ISS, "sa-1", now),
+          ).toBeUndefined();
+        }
+      });
+    });
+
     describe("ApiClientKeyStrategy", () => {
       const run = (payload: any, authorization?: string) =>
         new Promise<{ result: string; user?: any }>((resolve) => {
@@ -214,6 +259,23 @@ describe("collections", () => {
     });
     it("never opens the backoffice", () => {
       expect(ApiClients.access.admin({ req: { user: admin } } as any)).toBe(false);
+    });
+    it("links an OIDC service account by issuer and subject, both or neither", () => {
+      const flat = (fields: any[]): any[] =>
+        fields.flatMap((f) => (f.fields ? flat(f.fields) : [f]));
+      const all = flat(ApiClients.fields);
+      const issuer = all.find((f) => f.name === "oidcIssuer");
+      const subject = all.find((f) => f.name === "oidcSubject");
+      expect(issuer.hooks.beforeValidate[0]({ value: " https://idp.example.com/ " })).toBe(
+        "https://idp.example.com",
+      );
+      expect(issuer.hooks.beforeValidate[0]({ value: " " })).toBeNull();
+      expect(subject.validate("sa-1", { siblingData: { oidcIssuer: "https://idp" } })).toBe(true);
+      expect(subject.validate(null, { siblingData: {} })).toBe(true);
+      expect(subject.validate(null, { siblingData: { oidcIssuer: "https://idp" } })).toMatch(
+        /both/,
+      );
+      expect(subject.validate("sa-1", { siblingData: {} })).toMatch(/both/);
     });
     it("admins manage clients; a client reads only itself", () => {
       for (const op of ["create", "update", "delete"]) {

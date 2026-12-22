@@ -1,4 +1,4 @@
-FROM docker.io/node:26.13-alpine AS base
+FROM docker.io/node:26.15-alpine AS base
 WORKDIR /app
 
 RUN apk update && \
@@ -19,7 +19,7 @@ COPY ./src/ /deps/src/
 RUN npm ci && \
     npm dedupe && \
     npm prune && \
-    npx --yes modclean --run
+    npx --yes modclean --run --ignore "**/refractor/lang/makefile.js"
 
 FROM base AS build
 WORKDIR /build
@@ -44,7 +44,7 @@ RUN chmod +x /docker-entrypoint/docker-entrypoint.sh
 
 ENTRYPOINT ["/docker-entrypoint/docker-entrypoint.sh"]
 
-ENV PAYLOAD_CONFIG_PATH=dist/mzinga.config.js \
+ENV MZINGA_CONFIG_PATH=dist/mzinga.config.js \
     NODE_ENV=production 
 
 CMD ["node", "--require", "./dist/tracing.js", "dist/server.js"]

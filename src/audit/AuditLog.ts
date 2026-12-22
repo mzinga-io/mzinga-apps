@@ -1,6 +1,7 @@
 import type { Payload } from "mzinga";
 import { ResolveEventContext } from "../events/EventContext";
 import { MZingaLogger } from "../utils/MZingaLogger";
+import { TransactionSession } from "../utils/TransactionUtils";
 
 /**
  * Append-only audit log (decision AO1). Entries are written only by Mzinga's
@@ -206,9 +207,13 @@ export const BuildEntry = (entry: AuditEntry, options: RecordOptions) => {
 };
 
 /**
- * Writes an entry. Never throws: a failed audit write is logged and doesn't
- * fail the change it describes. With `req`, the entry is part of the change's
- * transaction, so a rolled-back change leaves no entry.
+ * Writes an entry. With `req`, the entry is part of the change's transaction,
+ * so a rolled-back change leaves no entry.
+ *
+ * Outside a transaction a failed write is logged and doesn't fail the change.
+ * Inside one it is logged and thrown: the failed insert has already rolled
+ * back the shared transaction, so the change can't be saved either, and
+ * swallowing the error would report as saved a change that was not.
  */
 export const RecordAudit = async (
   payload: Payload | undefined,
@@ -218,6 +223,7 @@ export const RecordAudit = async (
   if (!payload?.collections?.[AUDIT_LOG_SLUG]) {
     return;
   }
+  const inTransaction = Boolean(await TransactionSession(options.req));
   try {
     await payload.create({
       collection: AUDIT_LOG_SLUG,
@@ -233,5 +239,8 @@ export const RecordAudit = async (
     MZingaLogger.Instance?.error(
       `[AUDIT] Could not record ${entry.action} on ${entry.collection || "-"}/${entry.documentId || "-"}: ${(error as Error)?.message}`,
     );
+    if (inTransaction) {
+      throw error;
+    }
   }
 };

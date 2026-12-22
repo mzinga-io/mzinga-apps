@@ -1,4 +1,5 @@
 import { ConfigLoader } from "../configs/ConfigLoader";
+import { SCHEDULED_TASKS_SLUG } from "../scheduler/SchedulerConstants";
 const Env = ConfigLoader?.LoadEnv() || {};
 
 const Slugs = {
@@ -30,12 +31,10 @@ const Slugs = {
     Forms: "forms",
     FormSubmissions: "form-submissions",
   },
-  AdminOperations: "admin-operations",
   AuditLog: "audit-log",
   AdminDBIndexes: "admin-dbindexes",
-  AdminWebHooks: "admin-webhooks",
   EventSubscriptions: "event-subscriptions",
-  ScheduledTasks: "scheduled-tasks",
+  ScheduledTasks: SCHEDULED_TASKS_SLUG,
   GetCollections() {
     return Env.PAYLOAD_PUBLIC_SLUGS_COLLECTIONS || "collections";
   },
