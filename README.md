@@ -70,7 +70,7 @@ Mzinga is built on [Mzinga Core](https://github.com/mzinga-io/mzinga-core), the 
 
 Before you begin, ensure you have the following tools installed on your system:
 
-1. **Node.js:** Version 18.x or later. [Download Node.js.](https://nodejs.org)
+1. **Node.js:** Version 22.12 or later. [Download Node.js.](https://nodejs.org)
 2. **npm:** Node.js package manager. Comes bundled with Node.js.
 3. **Docker:** Required for containerizing the application. [Download Docker.](https://docs.docker.com/desktop/install/)
 4. **Git:** Version control system. [Download Git.](https://git-scm.com/downloads)
@@ -107,6 +107,20 @@ The 0.x names (`PAYLOAD_SECRET`, `PAYLOAD_PUBLIC_*` and the other `PAYLOAD_*` va
 
 ---
 
+## Versions and support
+
+| Line | Status | Updates |
+|---|---|---|
+| **2.x** (current) | Supported | New features, bug fixes and security fixes. |
+| **1.x** | Maintenance | Security fixes only. Upgrade to 2.x. |
+| **0.x** | End of life | No updates. Upgrade to 1.0.0, then to 2.x. |
+
+**0.x to 1.0.0 is a transparent upgrade.** Apps 1.0.0 is apps **0.31.1**, the last 0.x release, promoted to 1.0.0 without code changes (only the version number differs), so that core, apps and the Helm chart share the major version. Likewise, the `mzinga` chart 1.0.0 is chart **0.13.6** (application version 0.31.1) renumbered. From any 0.x release, upgrading to 1.0.0 is the same as upgrading to 0.31.1: no configuration or data changes.
+
+**1.x (or 0.x) to 2.x** is a major upgrade: read [Upgrading from 0.x](#upgrading-from-0x) below (it covers 1.x too, since 1.0.0 is 0.31.1) and the [migration guide on docs.mzinga.io](https://docs.mzinga.io).
+
+---
+
 ## Container images
 
 Every release is published as two public images, free to pull without credentials:
@@ -116,9 +130,9 @@ Every release is published as two public images, free to pull without credential
 | `ghcr.io/mzinga-io/mzinga-api` | The API (REST, GraphQL, management API, event delivery) |
 | `ghcr.io/mzinga-io/mzinga-backoffice` | The admin panel |
 
-Tags are the release versions (for example `2.0.0`); `latest` points to the newest stable release. Pre-releases of 2.0 (`2.0.0-alpha.N`, `2.0.0-beta.N`, `2.0.0-rc.N`) are published from the `release/2.0` branch and never tagged `latest`. Mzinga 2.0 ships core, apps and the Helm chart together as 2.0.0. Apps 1.0.0 is the last 0.x release renumbered, without changes, so that the three share the major version. The `1.0.0-alpha.N` and `1.0.0-beta.N` images were early 2.0 prereleases: use `2.0.0-*` instead.
+Tags are the release versions (for example `2.0.0`); `latest` points to the newest stable release. Pre-releases (`-alpha.N`, `-beta.N`, `-rc.N`) are never tagged `latest`. Mzinga 2.0 ships core, apps and the Helm chart together as 2.0.0. The `1.0.0-alpha.N` and `1.0.0-beta.N` images were early 2.0 prereleases: use `2.0.0` instead.
 
-These are the official images from Mzinga 2.0 (apps 2.0) onward. Earlier versions were published only to `newesissrl.azurecr.io/mzinga/payload/gh/api` and `newesissrl.azurecr.io/mzinga/payload/gh/backoffice`. Every build is still pushed there too, for compatibility, until that registry is retired. To run Mzinga on Kubernetes, use the Helm chart in [mzinga-io/helm-charts](https://github.com/mzinga-io/helm-charts).
+These are the official images from Mzinga 2.0 (apps 2.0) onward. Earlier versions (0.x and 1.0.0) were published only to `newesissrl.azurecr.io/mzinga/payload/gh/api` and `newesissrl.azurecr.io/mzinga/payload/gh/backoffice`. Every build is still pushed there too, for compatibility, until that registry is retired. To run Mzinga on Kubernetes, use the Helm chart in [mzinga-io/helm-charts](https://github.com/mzinga-io/helm-charts).
 
 ## Running with Docker Compose
 
@@ -549,6 +563,9 @@ When the alert is deleted, or the client can no longer read it, `realtime` also 
 Moving a client: connect to the `realtime` host, call `emitWithAck("subscribe", ["alerts"])` (or set `REALTIME_DEFAULT_COLLECTIONS=alerts` for clients that can't be changed yet), read `id` instead of `_id`, read localized fields as plain values, and handle `alerts:delete`.
 
 ## Upgrading from 0.x
+
+This section applies to 1.x too: apps 1.0.0 is 0.31.1 renumbered (see [Versions and support](#versions-and-support)).
+
 
 At its first start, Mzinga apps 2.0 runs the migrations that 0.x left to scripts (M2-1), so a tenant can upgrade from any 0.x release. Each runs once, on one instance, is logged (`[MIGRATIONS]`) and recorded in the `apps-migrations` collection; a migration that fails is retried at the next start.
 

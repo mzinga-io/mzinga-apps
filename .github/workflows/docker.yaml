@@ -123,10 +123,10 @@ jobs:
             -t $ACR_NAME.azurecr.io/${{ needs.set-version.outputs.api_image }}:${{ needs.set-version.outputs.version }} .
           docker push $ACR_NAME.azurecr.io/${{ needs.set-version.outputs.api_image }}:${{ needs.set-version.outputs.version }}
 
-      # Branch builds of apps 2.0 and later: release/2.0 now, main after the
-      # 2.0 GA merge. 0.x (1.x line) builds and PR builds stay on ACR only.
+      # Builds of apps 2.0 and later: branch builds, and pull requests into main
+      # (the e2e job deploys them from here). 0.x builds stay on ACR only.
       - name: Push API image to the GitHub container registry
-        if: ${{ github.event_name != 'pull_request' && !startsWith(needs.set-version.outputs.version, '0.') }}
+        if: ${{ !startsWith(needs.set-version.outputs.version, '0.') && (github.event_name != 'pull_request' || github.base_ref == 'main') }}
         env:
           VERSION: ${{ needs.set-version.outputs.version }}
           SOURCE: ${{ env.ACR_NAME }}.azurecr.io/${{ needs.set-version.outputs.api_image }}:${{ needs.set-version.outputs.version }}
@@ -193,10 +193,10 @@ jobs:
             -t $ACR_NAME.azurecr.io/${{ needs.set-version.outputs.bo_image }}:${{ needs.set-version.outputs.version }} .
           docker push $ACR_NAME.azurecr.io/${{ needs.set-version.outputs.bo_image }}:${{ needs.set-version.outputs.version }}
 
-      # Branch builds of apps 2.0 and later: release/2.0 now, main after the
-      # 2.0 GA merge. 0.x (1.x line) builds and PR builds stay on ACR only.
+      # Builds of apps 2.0 and later: branch builds, and pull requests into main
+      # (the e2e job deploys them from here). 0.x builds stay on ACR only.
       - name: Push Backoffice image to the GitHub container registry
-        if: ${{ github.event_name != 'pull_request' && !startsWith(needs.set-version.outputs.version, '0.') }}
+        if: ${{ !startsWith(needs.set-version.outputs.version, '0.') && (github.event_name != 'pull_request' || github.base_ref == 'main') }}
         env:
           VERSION: ${{ needs.set-version.outputs.version }}
           SOURCE: ${{ env.ACR_NAME }}.azurecr.io/${{ needs.set-version.outputs.bo_image }}:${{ needs.set-version.outputs.version }}
@@ -249,12 +249,13 @@ jobs:
       queue: max
     env:
       VERSION: ${{ needs.set-version.outputs.version }}
-      # Repositories this run pushed to (`/unstable` for pull requests)
+      # ACR copies of this build (`/unstable` for pull requests), removed after the run
       API_IMAGE: ${{ needs.set-version.outputs.api_image }}
       BO_IMAGE: ${{ needs.set-version.outputs.bo_image }}
-      # Releases, the rollback target
-      API_RELEASE_IMAGE: mzinga/payload/gh/api
-      BO_RELEASE_IMAGE: mzinga/payload/gh/backoffice
+      # The e2e environment runs the public images (IMG1): this build, and the
+      # newest release as the rollback target.
+      API_GHCR: ghcr.io/mzinga-io/mzinga-api
+      BO_GHCR: ghcr.io/mzinga-io/mzinga-backoffice
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-aks
@@ -288,10 +289,10 @@ jobs:
       - name: Deploy API and Backoffice
         id: deploy
         run: |
-          kubectl set image deployment/mzinga-api api=$ACR_NAME.azurecr.io/$API_IMAGE:$VERSION -n $TEST_NAMESPACE --request-timeout "3m"
+          kubectl set image deployment/mzinga-api api=$API_GHCR:$VERSION -n $TEST_NAMESPACE --request-timeout "3m"
           kubectl rollout status deployment/mzinga-api -n $TEST_NAMESPACE
 
-          kubectl set image deployment/mzinga-bo backoffice=$ACR_NAME.azurecr.io/$BO_IMAGE:$VERSION -n $TEST_NAMESPACE --request-timeout "3m"
+          kubectl set image deployment/mzinga-bo backoffice=$BO_GHCR:$VERSION -n $TEST_NAMESPACE --request-timeout "3m"
           kubectl rollout status deployment/mzinga-bo -n $TEST_NAMESPACE
 
       - name: Check the tests will run against this build
@@ -300,8 +301,8 @@ jobs:
           # Argo CD self-heal on the e2e application restores the release image within
           # seconds of `kubectl set image`: give it time to show, then check.
           sleep 30
-          .github/scripts/e2e-check-image.sh mzinga-api api $ACR_NAME.azurecr.io/$API_IMAGE:$VERSION
-          .github/scripts/e2e-check-image.sh mzinga-bo backoffice $ACR_NAME.azurecr.io/$BO_IMAGE:$VERSION
+          .github/scripts/e2e-check-image.sh mzinga-api api $API_GHCR:$VERSION
+          .github/scripts/e2e-check-image.sh mzinga-bo backoffice $BO_GHCR:$VERSION
 
       - uses: actions/setup-node@v7
         with:
@@ -341,8 +342,8 @@ jobs:
         run: |
           if [[ "$DEPLOY_RESULT" == "success" && "$TESTS_RESULT" == "success" ]]; then
             # Nothing may have replaced this build while the tests ran.
-            .github/scripts/e2e-check-image.sh mzinga-api api "$ACR_NAME.azurecr.io/$API_IMAGE:$VERSION"
-            .github/scripts/e2e-check-image.sh mzinga-bo backoffice "$ACR_NAME.azurecr.io/$BO_IMAGE:$VERSION"
+            .github/scripts/e2e-check-image.sh mzinga-api api "$API_GHCR:$VERSION"
+            .github/scripts/e2e-check-image.sh mzinga-bo backoffice "$BO_GHCR:$VERSION"
             echo "Tests passed against this build. No rollback needed."
             exit 0
           fi
@@ -357,11 +358,11 @@ jobs:
           # anything else there belongs to someone else (another run, Argo CD).
           # Called with `||`, so `set -e` doesn't apply inside: every step returns on error.
           rollback_image() {
-            local repository=$1
-            local release_repository=$2
+            local acr_repository=$1
+            local ghcr_image=$2
             local deployment=$3
             local container=$4
-            local this_build="$ACR_NAME.azurecr.io/$repository:$VERSION"
+            local this_build="$ghcr_image:$VERSION"
 
             local current
             current=$(kubectl get deployment "$deployment" -n "$TEST_NAMESPACE" \
@@ -371,29 +372,29 @@ jobs:
             else
               # Newest release tag that isn't this run's version (a failed main build)
               local release_tag
-              release_tag=$(az acr repository show-tags --name "$ACR_NAME" --repository "$release_repository" \
-                --orderby time_desc --top 50 -o json \
-                | jq -r --arg v "$VERSION" '[.[] | select(test("^[0-9]+\\.[0-9]+\\.[0-9]+$")) | select(. != $v)][0] // empty')
+              release_tag=$(.github/scripts/ghcr-latest-release.sh "${ghcr_image#ghcr.io/}" "$VERSION") || return 1
               if [[ -z "$release_tag" ]]; then
-                echo "::error::No release tag in $release_repository to roll $deployment back to"
+                echo "::error::No release tag in $ghcr_image to roll $deployment back to"
                 return 1
               fi
 
-              echo "Rolling $deployment back to $release_repository:$release_tag"
-              kubectl set image "deployment/$deployment" "$container=$ACR_NAME.azurecr.io/$release_repository:$release_tag" \
+              echo "Rolling $deployment back to $ghcr_image:$release_tag"
+              kubectl set image "deployment/$deployment" "$container=$ghcr_image:$release_tag" \
                 -n "$TEST_NAMESPACE" --request-timeout "3m" || return 1
               kubectl rollout status "deployment/$deployment" -n "$TEST_NAMESPACE" || return 1
             fi
 
-            az acr repository delete --name "$ACR_NAME" --image "$repository:$VERSION" --yes \
-              || echo "::warning::Could not delete $repository:$VERSION"
+            # The ACR copy of this build is no longer needed. The ghcr.io tag stays:
+            # tags of public packages are not deleted by CI.
+            az acr repository delete --name "$ACR_NAME" --image "$acr_repository:$VERSION" --yes \
+              || echo "::warning::Could not delete $acr_repository:$VERSION"
           }
 
           az acr login --name $ACR_NAME
 
-          rollback_image "$API_IMAGE" "$API_RELEASE_IMAGE" "mzinga-api" "api" \
+          rollback_image "$API_IMAGE" "$API_GHCR" "mzinga-api" "api" \
             || echo "::error::Rollback of mzinga-api failed"
-          rollback_image "$BO_IMAGE" "$BO_RELEASE_IMAGE" "mzinga-bo" "backoffice" \
+          rollback_image "$BO_IMAGE" "$BO_GHCR" "mzinga-bo" "backoffice" \
             || echo "::error::Rollback of mzinga-bo failed"
 
           exit 1
