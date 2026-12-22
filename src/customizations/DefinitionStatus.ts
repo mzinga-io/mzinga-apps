@@ -23,6 +23,25 @@ export type InstanceDefinitions = {
 export type PendingRestart = {
   slug: string;
   change: "added" | "changed" | "removed";
+  /** The collection it adds fields or settings to, for an extension. */
+  extends?: string;
+};
+
+/** The change in words, for the restart message in the backoffice. */
+export const DescribePendingRestart = (pending: PendingRestart): string => {
+  const what = pending.extends
+    ? `extension of ${pending.extends}`
+    : "collection";
+  switch (pending.change) {
+    case "added":
+      return `new ${what}, not active yet`;
+    case "changed":
+      return `${what} changed, the previous version is still active`;
+    default:
+      return pending.extends
+        ? `${what}, its definition was deleted, still active until the restart`
+        : `${what}, its definition was deleted, still served until the restart (its records stay in the database)`;
+  }
 };
 
 /** A published definition as the status needs it. */
@@ -30,6 +49,8 @@ export type DefinitionVersion = {
   slug: string;
   hash: string;
   needsRestart: boolean;
+  /** Collection an extension applies to. */
+  extends?: string;
 };
 
 export const ToDefinitionVersion = (doc: any): DefinitionVersion | null => {
@@ -42,6 +63,7 @@ export const ToDefinitionVersion = (doc: any): DefinitionVersion | null => {
     slug,
     hash: StoredDefinitionHash(json, slug),
     needsRestart: NeedsRestart(json),
+    ...(json.extends?.collection ? { extends: json.extends.collection } : {}),
   };
 };
 
@@ -86,16 +108,23 @@ export const PendingRestarts = (
     result.push({
       slug: version.slug,
       change: servedSomewhere ? "changed" : "added",
+      ...(version.extends ? { extends: version.extends } : {}),
     });
   }
-  const removed = new Set<string>();
+  const removed = new Map<string, string | undefined>();
   for (const instance of instances) {
     for (const [slug, served] of Object.entries(instance.definitions || {})) {
       if (!served.live && !current.has(slug)) {
-        removed.add(slug);
+        removed.set(slug, served.extends || removed.get(slug));
       }
     }
   }
-  removed.forEach((slug) => result.push({ slug, change: "removed" }));
+  removed.forEach((target, slug) =>
+    result.push({
+      slug,
+      change: "removed",
+      ...(target ? { extends: target } : {}),
+    }),
+  );
   return result.sort((a, b) => a.slug.localeCompare(b.slug));
 };

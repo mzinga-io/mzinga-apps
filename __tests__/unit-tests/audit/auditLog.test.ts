@@ -334,6 +334,90 @@ describe("audit log: hooks on administration collections", () => {
   });
 });
 
+describe("audit of custom entity definitions", () => {
+  const setup = () => {
+    const [collection] = AttachAuditHooks([
+      { slug: "customEntities", fields: [] },
+    ] as any[]) as any[];
+    const payload = fakePayload();
+    const req = { payload, user: { id: "u1", collection: "users" } };
+    return { payload, req, hooks: collection.hooks };
+  };
+  const doc = (fields: any[], extra = {}) => ({
+    id: "d1",
+    name: "Books",
+    slug: "books",
+    _status: "published",
+    jsonDefinition: { kind: "collection", json: { slug: "books", fields } },
+    ...extra,
+  });
+  const long = Array.from({ length: 40 }, (_, i) => ({
+    name: `field${i}`,
+    type: "text",
+  }));
+
+  it("records what changed inside a definition too long to be recorded whole", async () => {
+    const { payload, req, hooks } = setup();
+    await hooks.afterChange[0]({
+      operation: "update",
+      previousDoc: doc(long),
+      // Added when the definition is read, not part of the change.
+      doc: doc(long.slice(1), {
+        applyStatus: "pending",
+        restartRequired: false,
+      }),
+      req,
+    });
+    const entry = payload.created[0].data;
+    expect(entry).toMatchObject({
+      action: "update",
+      collectionSlug: "customEntities",
+      details: {
+        definitionChanges: [
+          { path: "field0", change: "removed", destructive: true },
+        ],
+      },
+    });
+    expect(entry.changes.map((c: any) => c.field)).toEqual(["jsonDefinition"]);
+  });
+
+  it("keeps the whole definition when it is deleted", async () => {
+    const { payload, req, hooks } = setup();
+    await hooks.afterDelete[0]({
+      doc: doc(long, { applyStatus: "applied" }),
+      id: "d1",
+      req,
+    });
+    expect(payload.created[0].data).toMatchObject({
+      action: "delete",
+      documentId: "d1",
+    });
+    expect(payload.created[0].data.details).toEqual({
+      definition: {
+        name: "Books",
+        slug: "books",
+        _status: "published",
+        jsonDefinition: {
+          kind: "collection",
+          json: { slug: "books", fields: long },
+        },
+      },
+    });
+  });
+
+  it("records a creation and skips writes that change nothing", async () => {
+    const { payload, req, hooks } = setup();
+    await hooks.afterChange[0]({ operation: "create", doc: doc([]), req });
+    await hooks.afterChange[0]({
+      operation: "update",
+      previousDoc: doc([]),
+      doc: doc([], { applyStatus: "applied" }),
+      req,
+    });
+    expect(payload.created.map((c) => c.data.action)).toEqual(["create"]);
+  });
+});
+
 describe("audit log collection", () => {
   it("has no create, update or delete path", () => {
     const access = AuditLog.access as any;
