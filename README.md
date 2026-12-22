@@ -561,6 +561,8 @@ At its first start, Mzinga apps 2.0 runs the migrations that 0.x left to scripts
 
 The old collections' documents stay in MongoDB; delete them once the upgrade is confirmed.
 
+**Custom entity definitions written for 0.x:** `allowCreate` at the top level of a relationship or upload field, which 0.x accepted, is read as `admin.allowCreate` (where core 2.0 expects it; an `admin.allowCreate` already set wins). Without this, core 2.0 rejects the definition and the custom entity isn't loaded. The stored definition isn't changed; move the option under `admin` when you next edit it.
+
 ### Several instances starting together
 
 Backoffice, API and real-time pods may start at the same time (a rollout, or several replicas). The migrations stay safe:
