@@ -2,6 +2,10 @@ import { Button } from "mzinga/components/elements";
 import { useConfig } from "mzinga/components/utilities";
 import React, { useCallback, useEffect, useState } from "react";
 import { createUseStyles } from "react-jss";
+import {
+  DescribePendingRestart,
+  type PendingRestart,
+} from "../customizations/DefinitionStatus";
 
 const POLL_MS = 10_000;
 
@@ -18,12 +22,12 @@ const useStyles = createUseStyles({
     justifyContent: "space-between",
     gap: 16,
     "& p": { margin: 0 },
+    "& ul": { margin: "4px 0", paddingLeft: 20 },
     "& button": { margin: 0, flexShrink: 0 },
   },
 });
 
-type Pending = { slug: string; change: "added" | "changed" | "removed" };
-type Status = { pendingRestart: Pending[]; restartSupported: boolean };
+type Status = { pendingRestart: PendingRestart[]; restartSupported: boolean };
 
 /**
  * LR3: lists the custom entity definitions that wait for a restart (auth,
@@ -86,16 +90,21 @@ const RestartPending: React.FC = () => {
   if (!pending.length) {
     return null;
   }
-  const list = pending.map((p) => `${p.slug} (${p.change})`).join(", ");
   return (
     <div className={classes.banner} role="status">
       <div>
         <p>
           {pending.length === 1
-            ? "One custom entity change takes effect after a restart: "
-            : `${pending.length} custom entity changes take effect after a restart: `}
-          <strong>{list}</strong>.
+            ? "One custom entity change takes effect after a restart:"
+            : `${pending.length} custom entity changes take effect after a restart:`}
         </p>
+        <ul>
+          {pending.map((p) => (
+            <li key={p.slug}>
+              <strong>{p.slug}</strong>: {DescribePendingRestart(p)}
+            </li>
+          ))}
+        </ul>
         {message && <p>{message}</p>}
         {!status.restartSupported && !message && (
           <p>Restart the Mzinga Deployments by hand to apply them.</p>

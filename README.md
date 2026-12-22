@@ -277,7 +277,7 @@ A role without capabilities grants nothing on its own: use it in custom entity `
 Mzinga records changes to administration collections and operations in the **Audit log** collection (Admin group, `audit-log`). Nobody can create, change or delete entries through the API, GraphQL or the backoffice, admins included: only Mzinga writes them.
 
 - **Recorded:** creates, updates and deletes of roles, API clients, access rules, event subscriptions, DB indexes and custom entity definitions; role changes on users; instance restarts; signing secret rotations, test events, delivery replays and reads of delivery bodies.
-- **Each entry:** time, action, collection and document ID, outcome, actor (user, API client or system), origin and correlation ID (from `X-Correlation-Id`, or the trace ID), the changed fields with their old and new values, and details. Secrets (keys, passwords, tokens, signing secrets) are always shown as `[redacted]`.
+- **Each entry:** time, action, collection and document ID, outcome, actor (user, API client or system), origin and correlation ID (from `X-Correlation-Id`, or the trace ID), the changed fields with their old and new values, and details. Secrets (keys, passwords, tokens, signing secrets) are always shown as `[redacted]`. Long values are cut at 300 characters; for custom entity definitions, `details.definitionChanges` lists what changed field by field, and a deletion keeps the whole definition in `details.definition`.
 - **Reading:** admins and roles with **Can read the audit log**, in the backoffice or with `GET /api/management/v1/audit-log` (filters `action`, `collection`, `documentId`, `actor`, `outcome`, `correlationId`, `since`, `until`; newest first) and `GET /api/management/v1/audit-log/:id`. To stream entries to a SIEM, subscribe to the `audit-log` collection like any other.
 - **Retention:** `AUDIT_LOG_RETENTION_DAYS` (default 365; `0` keeps entries forever). It applies to entries written after the change.
 - **Admin operations:** the `admin-operations` collection was removed in Mzinga apps 2.0. Its records are copied into the audit log once at startup (see [Upgrading from 0.x](#upgrading-from-0x)).
@@ -403,7 +403,7 @@ curl -X POST -H "Authorization: api-clients API-Key [API_KEY]" -H "Content-Type:
 
 Import matches rules by `key`: new keys are created, changed ones updated. Add `"mode": "replace"` to delete the rules whose key isn't in the file, and `"dryRun": true` to see what would change. Every rule is validated first; if one is invalid, nothing is imported.
 
-**Custom entity slugs:** a custom entity can't use the slug of a built-in or plugin collection (for example `access-rules` or `roles`). An existing one that does is skipped at startup, with an error in the log, instead of stopping the instance.
+**Custom entity slugs:** a custom entity can't use the slug of a built-in or plugin collection (for example `access-rules` or `roles`). An existing one that does is skipped at startup, with an error in the log, instead of stopping the instance. Two definitions can't share a slug either, drafts and extensions included: the second one is refused with `409`. Definitions that already share one still work as before and can be edited; rename one of them.
 
 ### Custom entity changes without a restart
 
@@ -411,11 +411,12 @@ Publishing, changing or deleting a custom entity definition (**Admin > Custom En
 
 - **Restart needed:** auth and upload entities, extension (`extends`) definitions, and the plain entities they reference are read at startup only. A change to them is applied at the next restart:
   - every definition read through the API carries `applyStatus` (`applied`, `pending` for a few seconds, `pendingRestart`, `draft`, or `unknown` without instance reports) and `restartRequired`. Wait for `applied` before creating what depends on a new entity;
-  - the backoffice shows the definitions that wait for a restart (dashboard and Custom Entities list) with a **Restart now** button for admins;
+  - the backoffice shows the definitions that wait for a restart (dashboard and Custom Entities list) with a **Restart now** button for admins. It says what each change is: a new definition isn't active yet, a changed one still runs in its previous version, and a deleted one stays active until the restart;
   - API clients call `POST /api/management/v1/instances/restart` once after their changes, or add `restart=true` to the write (`POST`, `PATCH` or `DELETE` on `/api/customEntities`): the response's `restart` says whether a restart started (`not_needed`, `not_supported` without the chart's restart permission);
   - `GET /api/management/v1/instances` (admins) lists the running instances and the pending definitions. Instances report what they serve every `INSTANCE_HEARTBEAT_INTERVAL_MS` milliseconds (default `15000`) in the `admin-instances` MongoDB collection.
   - Restarts are never automatic.
 - **Relationships:** an entity can only point to collections that exist. A definition can't be deleted while another definition references it: remove the relationship first.
+- **Deleted definitions can be restored.** Deleting a definition removes the collection from the APIs, not its records: they stay in the database and are served again when the definition is back. The audit log keeps the whole deleted definition for `AUDIT_LOG_RETENTION_DAYS`. To bring it back, open **Deleted definitions** above the Custom Entities list and choose **Restore**, or call `POST /api/management/v1/entities/<slug>/restore` (add `?restart=true` if it needs a restart). `GET /api/management/v1/entities/deleted` lists what can be restored. Definitions deleted before Mzinga apps 2.1 weren't recorded and can't be restored this way.
 - **Admin UI:** the backoffice reads the definitions when the page loads; reload the page to see a new entity.
 - **Cache plugin:** entities added this way aren't cached by the Redis cache plugin (they're always read from the database).
 - `CUSTOM_ENTITIES_LIVE_REGISTRATION=false` turns this off: every definition is read at startup, as in 0.x, and changes need a restart.

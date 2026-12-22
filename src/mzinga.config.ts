@@ -19,6 +19,7 @@ import PermissionsView from "./components/views/PermissionsView";
 import { ConfigLoader } from "./configs/ConfigLoader";
 import { permissionsEndpoints } from "./endpoints/permissionsEndpoints";
 import { deliveriesEndpoints } from "./management/deliveriesEndpoints";
+import { entitiesEndpoints } from "./management/entitiesEndpoints";
 import { eventSubscriptionsEndpoints } from "./management/eventSubscriptionsEndpoints";
 import { openApiEndpoints } from "./management/openapi";
 import { EventContextMiddleware } from "./events/EventContext";
@@ -120,6 +121,7 @@ const config = {
           ...auditLogEndpoints,
           ...rolesEndpoints,
           ...instancesEndpoints,
+          ...entitiesEndpoints,
           ...openApiEndpoints,
         ]
       : []),
