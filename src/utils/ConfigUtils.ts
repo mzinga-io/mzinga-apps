@@ -2,7 +2,11 @@ import { cachePlugin } from "@aengz/payload-redis-cache";
 import formBuilder from "@mzinga/plugin-form-builder";
 import seo from "@mzinga/plugin-seo";
 import { exportCollectionsPlugin } from "@mzinga/plugin-export-collections";
-import { OIDCStrategyPlugin, readSettings } from "@mzinga/plugin-oidc";
+import {
+  OIDCLoginButtonPlugin,
+  OIDCStrategyPlugin,
+  readSettings,
+} from "@mzinga/plugin-oidc";
 import payload from "mzinga";
 import type { Config, SanitizedConfig } from "mzinga/config";
 import sanitizeCollection from "mzinga/dist/collections/config/sanitize";
@@ -950,6 +954,10 @@ export class ConfigUtils {
     if (oidc.enabled && oidc.clientID) {
       plugins.push(oidcPlugin);
     }
+    // Always: the backoffice image builds the admin panel without the tenant's
+    // settings. The button reads them in the browser (window._env_) and shows
+    // only where single sign-on is enabled; with oidcPlugin, it isn't added twice.
+    plugins.push(OIDCLoginButtonPlugin());
     plugins.push(CloudStoragePlugin.Get(this.config.Env));
     return plugins;
   }
