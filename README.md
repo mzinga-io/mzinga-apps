@@ -95,8 +95,8 @@ The 0.x names (`PAYLOAD_SECRET`, `PAYLOAD_PUBLIC_*` and the other `PAYLOAD_*` va
 | Line | Status | Updates |
 |---|---|---|
 | **2.x** (current) | Supported | New features, bug fixes and security fixes. |
-| **1.x** | Maintenance | Security fixes only. Upgrade to 2.x. |
-| **0.x** | End of life | No updates. Upgrade to 1.0.0, then to 2.x. |
+| **1.x** | End of support (22 December 2026) | No updates, security fixes included. Upgrade to 2.x. |
+| **0.x** | End of life | No updates. Upgrade to 2.x. |
 
 **0.x to 1.0.0 is a transparent upgrade.** Apps 1.0.0 is apps **0.31.1**, the last 0.x release, promoted to 1.0.0 without code changes (only the version number differs), so that core, apps and the Helm chart share the major version. Likewise, the `mzinga` chart 1.0.0 is chart **0.13.6** (application version 0.31.1) renumbered. From any 0.x release, upgrading to 1.0.0 is the same as upgrading to 0.31.1: no configuration or data changes.
 
