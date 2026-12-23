@@ -286,6 +286,32 @@ describe("CustomEntitiesSync", () => {
     );
   });
 
+  it("knows a new collection as a custom entity while it is being registered", async () => {
+    // Like core: the collection is listed first, "registered" comes after the database setup.
+    const register = registry.register.bind(registry);
+    const seen: boolean[] = [];
+    registry.register = async (collection: any) => {
+      payload.collections[collection.slug] = { config: collection };
+      await new Promise((resolve) => setImmediate(resolve));
+      seen.push(CollectionCatalog.IsCustomEntity(collection.slug));
+      return register(collection);
+    };
+    definitions = [def("reviews")];
+    await sync.Start(payload);
+    expect(seen).toEqual([true]);
+  });
+
+  it("forgets a collection that couldn't be registered", async () => {
+    definitions = [def("ratings")];
+    registry.failNext.ratings = new Error("database down");
+    await sync.Start(payload);
+    // The passes of one reconcile stop when nothing changes: still not registered.
+    expect(payload.collections.ratings).toBeUndefined();
+    expect(CollectionCatalog.IsCustomEntity("ratings")).toBe(false);
+    await sync.Reconcile();
+    expect(CollectionCatalog.IsCustomEntity("ratings")).toBe(true);
+  });
+
   it("retries a definition that failed on the next reconcile", async () => {
     definitions = [def("a")];
     registry.failNext.a = new Error("database down");
