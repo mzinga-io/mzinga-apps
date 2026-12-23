@@ -1074,6 +1074,19 @@ In the backoffice, the pipeline form offers only the credentials that fit each p
 - **Queues and topics:** each enabled pipeline that starts from an AMQP queue or a Kafka topic keeps two of Kestra's worker threads. Above the limit, the pipeline gets an `error` with the reason: raise `kestra.workerThreads` in the chart.
 - **Old runs** are removed after 30 days.
 
+#### Test a pipeline and look at its runs
+
+**Open in Kestra**, next to **Enabled**, opens the pipeline in Kestra's own pages. They come through the backoffice, at `/kestra` on the same host name and with the same login: Kestra has no address of its own.
+
+- **Look:** each run with its steps, their inputs and outputs, the logs and the flow that Mzinga made.
+- **Test:** **Execute** starts a run by hand and shows an example of what to enter: an event, or the message of a queue or topic. **Replay**, **Restart** and **Kill** work too. Such a run is a real one: it calls the targets. Kestra doesn't run a disabled pipeline.
+- **No changes:** pipelines are changed only in Mzinga. Everything else in Kestra is refused, also for admins.
+- **Who:** `admin` and `pipelines-admin`, logged in to the backoffice; API keys don't work here. Only admins open pipelines that use, or used in an earlier version, an administration collection.
+- **Recorded:** runs started, replayed, restarted or killed by hand are in the audit log, with the user.
+- **What the runs contain:** inputs and outputs show the data that went through, personal data included. Keys sent in an address and tokens received in a header are hidden.
+
+#### Settings
+
 | Variable | Default | What |
 |---|---|---|
 | `MZINGA_KESTRA_URL`, `MZINGA_KESTRA_USERNAME`, `MZINGA_KESTRA_PASSWORD` | | Kestra's API |

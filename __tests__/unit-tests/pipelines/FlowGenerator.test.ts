@@ -71,7 +71,13 @@ describe("flow generator", () => {
       namespace: FLOW_NAMESPACE,
       disabled: false,
       triggers: [],
-      inputs: [{ id: "event", type: "JSON" }],
+      inputs: [
+        {
+          id: "event",
+          type: "JSON",
+          description: expect.stringContaining('"subject":"'),
+        },
+      ],
     });
   });
 
@@ -96,7 +102,12 @@ describe("flow generator", () => {
     expect(flow.triggers[0]).toMatchObject(expected);
     // Kestra keeps messages back when a realtime trigger has a condition.
     expect(flow.triggers[0]).not.toHaveProperty("when");
-    expect(flow.inputs).toBeUndefined();
+    // A run by hand has no message: the user can enter one.
+    expect(flow.inputs).toEqual(
+      trigger.type === "schedule"
+        ? undefined
+        : [expect.objectContaining({ id: "message", required: false })],
+    );
   });
 
   it("lets every target finish before the run fails", () => {
