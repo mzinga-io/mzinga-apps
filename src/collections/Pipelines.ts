@@ -4,6 +4,7 @@ import ValidationError from "mzinga/dist/errors/ValidationError";
 import type {
   Block,
   CollectionAfterChangeHook,
+  CollectionAfterReadHook,
   CollectionBeforeChangeHook,
   CollectionBeforeValidateHook,
   CollectionConfig,
@@ -16,6 +17,8 @@ import {
 } from "../fields/CollectionSlugField";
 import { GetIngestionSettings } from "../ingestion/IngestionSettings";
 import { PIPELINE_CREDENTIALS_SLUG } from "../pipelines/CredentialModel";
+import { ActivationOf, PipelineState } from "../pipelines/PipelineState";
+import { MZingaLogger } from "../utils/MZingaLogger";
 import { CredentialProblems } from "../pipelines/PipelineCredentialCheck";
 import {
   CleanTrigger,
@@ -85,6 +88,8 @@ export const CheckDefinition: CollectionBeforeValidateHook = ({ data }) => {
   if (!data) {
     return data;
   }
+  // Not part of the definition: the form sends back what it was shown.
+  delete data.activation;
   const problems = FindKestraExpressions(data);
   if (problems.length) {
     throw new ValidationError(problems);
@@ -147,6 +152,22 @@ export const CheckCredentials: CollectionBeforeChangeHook = async ({
     throw new ValidationError(problems);
   }
   return data;
+};
+
+/** Read from the sync's own state: saving it here would make versions and events. */
+export const AddActivation: CollectionAfterReadHook = async ({ doc, req }) => {
+  if (!req?.payload || !doc?.id) {
+    return doc;
+  }
+  let states = new Map<string, any>();
+  try {
+    states = await PipelineState.Cached(req.payload);
+  } catch (error) {
+    MZingaLogger.Instance?.warn(
+      `[PIPELINES] Could not read the state of the flows: ${error}`,
+    );
+  }
+  return { ...doc, activation: ActivationOf(doc, states) };
 };
 
 type ValidateArgs = {
@@ -515,6 +536,7 @@ const Pipelines: CollectionConfig = {
     beforeValidate: [CheckDefinition],
     beforeChange: [SetOwner, CheckCredentials],
     afterChange: [KeepStateOnRestore],
+    afterRead: [AddActivation],
   },
   fields: [
     { name: "name", type: "text", required: true, maxLength: 120 },
@@ -543,6 +565,13 @@ const Pipelines: CollectionConfig = {
         description:
           "Users with a custom role see and change only the pipelines they own.",
       },
+    },
+    {
+      name: "activation",
+      label: "State in Kestra",
+      type: "json",
+      access: { create: () => false, update: () => false },
+      admin: { position: "sidebar", readOnly: true },
     },
     {
       name: "trigger",

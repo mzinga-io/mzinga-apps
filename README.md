@@ -1009,9 +1009,9 @@ The Helm chart's `time-based-executions` CronJob, which touched every task every
 
 ## Pipelines (in development)
 
-> Part of Mzinga 2.3. **Pipelines can be defined, but they don't run yet.** Off by default: with `KESTRA_ENABLED=true` on api and backoffice, Mzinga adds the **Pipelines** collection (`/api/pipelines`). Without it, nothing changes.
+> Part of Mzinga 2.3, in preview. Off by default: `kestra.enabled` in the Helm chart installs Kestra and sets `KESTRA_ENABLED=true` and the [other settings](#how-pipelines-run) on api and backoffice. Mzinga then adds the **Pipelines** collection (`/api/pipelines`). Without it, nothing changes.
 
-A pipeline says what starts a run, how the data is transformed and where the result goes. [Kestra](https://kestra.io) will run it; users only work in Mzinga.
+A pipeline says what starts a run, how the data is transformed and where the result goes. [Kestra](https://kestra.io) runs it; users only work in Mzinga.
 
 | Part | Choices |
 |---|---|
@@ -1043,7 +1043,7 @@ A pipeline says what starts a run, how the data is transformed and where the res
 }
 ```
 
-- **Variable requests:** `request` is JSONata that returns any of `path` (added to `url`), `query`, `headers` and `body`. Without it, the body is the result of the step before. The server is always the one in `url`. In the same way, `message` sets `routingKey` and `body` (AMQP), `key` and `body` (Kafka) or `subject` and `body` (email).
+- **Variable requests:** `request` is JSONata that returns any of `path` (added to `url`), `query`, `headers` and `body`. Without it, the body is the result of the step before. The server is always the one in `url`. Characters that a URL can't have stop the run: use `$encodeUrlComponent(code)` in the path. In the same way, `message` sets `routingKey` and `body` (AMQP), `key` and `body` (Kafka) or `subject` and `body` (email).
 - **API call in a step:** the next step gets `{ "input": …, "response": { "status": …, "headers": …, "body": … } }`, so it can combine the answer with the data from before. Header names are in lower case. Statuses in `acceptStatuses` (400 to 499) don't stop the run.
 - **Token from one API for the next:** a step can send what the step before received, also as `Authorization`: `{ "headers": { "Authorization": "Bearer " & response.body.token } }`, or `response.headers."x-auth-token"` when the token is in a header. A token used this way can be read in the data of the run.
 - **Who:** `admin` and `pipelines-admin` work with every pipeline. A custom role with **Can define pipelines** sees, changes and deletes only the ones its users own. The owner is who created the pipeline; only `admin` and `pipelines-admin` can change it.
@@ -1051,6 +1051,36 @@ A pipeline says what starts a run, how the data is transformed and where the res
 - **Credentials** are referenced by name, see [below](#pipeline-credentials). Passwords and keys don't belong in a pipeline: URLs with a password and fixed headers such as `Authorization` are refused.
 - **No Kestra expressions:** `{{`, `{%` and `{#` are refused in every text.
 - **Versions:** the last 50 are kept. Restoring one brings back the definition; the owner and `enabled` stay as they are.
+
+### How pipelines run
+
+Mzinga turns each pipeline into a Kestra flow, about a second after you save it. Kestra's flows always follow Mzinga: changes made in Kestra are overwritten, and an empty Kestra gets all of them again.
+
+`activation` in each pipeline says whether Kestra has it as it is defined now:
+
+| `activation.status` | Meaning |
+|---|---|
+| `active` | It runs |
+| `disabled` | It is off, in Kestra too |
+| `pending` | Not in Kestra yet, or Kestra doesn't answer; `message` says which |
+| `error` | It can't run until you correct what `message` says. The other pipelines aren't affected |
+
+- **Events are kept.** Mzinga records the event in the same transaction as the change ([outbox](#guaranteed-delivery-outbox)) and starts the run after it. While Kestra is down, or the pipeline has an error, its events wait. Disabling or deleting the pipeline drops the ones that wait.
+- **At least once:** a run can happen twice, for example when Kestra stops at the wrong moment. Mzinga collections get each event once; HTTP targets get an `Idempotency-Key` header, the same for both.
+- **Targets don't depend on each other.** Network errors and the answers 408, 409, 425, 429 and 5xx are repeated up to 25 times, over about ten minutes. When a target refuses the data, the others still get it, and the run fails at the end.
+- **What a pipeline may write:** the first start creates the API client **Kestra pipelines**, with the `integration` role. Pipelines write to Mzinga collections as this client: an admin gives it the roles that the target collections ask for. Revoking its key or disabling it stops those writes.
+- **Queues and topics:** each enabled pipeline that starts from an AMQP queue or a Kafka topic keeps two of Kestra's worker threads. Above the limit, the pipeline gets an `error` with the reason: raise `kestra.workerThreads` in the chart.
+- **Old runs** are removed after 30 days.
+
+| Variable | Default | What |
+|---|---|---|
+| `MZINGA_KESTRA_URL`, `MZINGA_KESTRA_USERNAME`, `MZINGA_KESTRA_PASSWORD` | | Kestra's API |
+| `MZINGA_KESTRA_API_KEY` | | Key of the API client; Kestra has the same one |
+| `MZINGA_KESTRA_CALLBACK_URL` | | Address of the api for Kestra, inside the cluster |
+| `MZINGA_KESTRA_WORKER_THREADS` | | Kestra's worker threads. Without it, there is no limit for queues and topics |
+| `MZINGA_KESTRA_RETENTION_DAYS` | `30` | Days that runs are kept |
+
+The chart sets all of them.
 
 ### Pipeline credentials
 
