@@ -410,7 +410,16 @@ export class CustomEntitiesSync {
               );
               continue;
             }
-            await this.registry.register(prepared.collection);
+            // Before registering: core lists the collection first and reports it
+            // only after the database setup. In between, ValidateDefinition
+            // would take it for a plugin collection.
+            CollectionCatalog.AddCustomEntity(slug);
+            try {
+              await this.registry.register(prepared.collection);
+            } catch (error) {
+              CollectionCatalog.RemoveCustomEntity(slug);
+              throw error;
+            }
           } else {
             await this.registry.update(prepared.collection);
           }

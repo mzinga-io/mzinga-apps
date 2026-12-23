@@ -74,6 +74,22 @@ describe("definition validation", () => {
     ).rejects.toMatchObject({ status: 409 });
   });
 
+  it("tells a served custom entity from a plugin collection", async () => {
+    const { req } = reqWith([{ id: "1", name: "Books", slug: "books" }]);
+    req.payload.collections = { books: {}, forms: {} };
+    CollectionCatalog.AddCustomEntity("books");
+    await expect(ValidateDefinition(req, data("books"))).rejects.toMatchObject({
+      status: 409,
+    });
+    await expect(
+      ValidateDefinition(req, data("books"), { id: "1", slug: "books" }),
+    ).resolves.toBeDefined();
+    await expect(ValidateDefinition(req, data("forms"))).rejects.toMatchObject({
+      status: 400,
+    });
+    CollectionCatalog.RemoveCustomEntity("books");
+  });
+
   it("refuses built-in slugs and missing definitions", async () => {
     const { req } = reqWith([]);
     await expect(
