@@ -1,0 +1,446 @@
+import {
+  FindKestraExpressions,
+  Problem,
+  ValidateHeaderNameSyntax,
+} from "./PipelineModel";
+
+/**
+ * Credentials that pipelines refer to by name (K7, K27). The secret values
+ * are only in the Kubernetes Secret that Kestra reads, never in the database.
+ * No Mzinga imports: also used by the admin bundle and the flow generator.
+ */
+export const PIPELINE_CREDENTIALS_SLUG = "pipeline-credentials";
+
+export const HTTP_CREDENTIAL_TYPES = [
+  "basic",
+  "bearer",
+  "api-key",
+  "headers",
+  "oauth2",
+  "login",
+] as const;
+export const CREDENTIAL_TYPES = [
+  ...HTTP_CREDENTIAL_TYPES,
+  "amqp",
+  "kafka",
+  "smtp",
+] as const;
+export type CredentialType = (typeof CREDENTIAL_TYPES)[number];
+
+export const IsHttpCredential = (type: unknown): boolean =>
+  (HTTP_CREDENTIAL_TYPES as readonly unknown[]).includes(type);
+
+/** The secret of each type; `optional` ones may be left out. */
+const SECRET_FIELDS: Record<
+  CredentialType,
+  { name: string; optional?: boolean }[]
+> = {
+  basic: [{ name: "password" }],
+  bearer: [{ name: "token" }],
+  "api-key": [{ name: "apiKey" }],
+  headers: [],
+  oauth2: [{ name: "clientSecret" }],
+  login: [],
+  amqp: [{ name: "password" }],
+  kafka: [{ name: "password", optional: true }],
+  smtp: [{ name: "password", optional: true }],
+};
+
+/** Types whose secrets are a list of names with a value each. */
+const SECRET_LISTS: Partial<Record<CredentialType, string>> = {
+  headers: "secretHeaders",
+  login: "loginFields",
+};
+
+export const ALL_SECRET_FIELDS = [
+  "password",
+  "token",
+  "apiKey",
+  "clientSecret",
+];
+export const ALL_SECRET_LISTS = ["secretHeaders", "loginFields"];
+
+/** The other fields of each type; the rest is emptied on save. */
+const PLAIN_FIELDS: Record<CredentialType, string[]> = {
+  basic: ["hosts", "username"],
+  bearer: ["hosts"],
+  "api-key": ["hosts", "sendIn", "sendName", "sendPrefix"],
+  headers: ["hosts"],
+  oauth2: [
+    "hosts",
+    "tokenUrl",
+    "clientId",
+    "scope",
+    "audience",
+    "clientAuthentication",
+  ],
+  login: [
+    "hosts",
+    "loginUrl",
+    "loginFormat",
+    "tokenIn",
+    "tokenPath",
+    "sendIn",
+    "sendName",
+    "sendPrefix",
+  ],
+  amqp: ["host", "port", "virtualHost", "username", "tls"],
+  kafka: ["bootstrapServers", "securityProtocol", "saslMechanism", "username"],
+  smtp: ["host", "port", "transportStrategy", "username", "from"],
+};
+
+export const UsesField = (type: unknown, field: string): boolean =>
+  Boolean(PLAIN_FIELDS[type as CredentialType]?.includes(field));
+
+/** Leaves nothing behind that the type doesn't use. */
+export const CleanCredential = (
+  data: Record<string, any>,
+  type: CredentialType,
+): Record<string, any> => {
+  const cleaned = { ...data };
+  for (const field of new Set(Object.values(PLAIN_FIELDS).flat())) {
+    if (!UsesField(type, field)) {
+      cleaned[field] = ["hosts", "bootstrapServers"].includes(field)
+        ? []
+        : null;
+    }
+  }
+  return cleaned;
+};
+
+/** Where the secrets go, and how protected they are on the way. */
+const DESTINATION_FIELDS = [
+  "tokenUrl",
+  "loginUrl",
+  "host",
+  "port",
+  "tls",
+  "securityProtocol",
+  "saslMechanism",
+  "transportStrategy",
+];
+const DESTINATION_LISTS = ["hosts", "bootstrapServers"];
+
+/** Fields that would send the stored secrets somewhere new. */
+export const ChangedDestinations = (
+  data: Record<string, any>,
+  existing: CredentialDoc,
+): string[] => [
+  ...DESTINATION_FIELDS.filter(
+    (field) =>
+      UsesField(existing.type, field) &&
+      data[field] !== undefined &&
+      (data[field] ?? null) !== (existing[field] ?? null),
+  ),
+  // Removing a server is fine.
+  ...DESTINATION_LISTS.filter(
+    (field) =>
+      UsesField(existing.type, field) &&
+      Array.isArray(data[field]) &&
+      data[field].some(
+        (server: string) =>
+          !((existing[field] as string[]) || []).includes(server),
+      ),
+  ),
+];
+
+const MAX_SECRET_LENGTH = 8192;
+const SEND_AGAIN =
+  "Enter it again: the credential would now be sent somewhere else.";
+
+type ListRow = { id?: string; name?: string; value?: string | null };
+
+export type CredentialDoc = {
+  id?: string;
+  name: string;
+  type: CredentialType;
+  owner?: unknown;
+  hosts?: string[] | null;
+  secretHeaders?: ListRow[] | null;
+  loginFields?: ListRow[] | null;
+  /** Which secrets have a value: `password`, `loginFields.username`. */
+  storedSecrets?: string[] | null;
+  [field: string]: unknown;
+};
+
+/**
+ * The name in the Secret, read by Kestra as `secret('PASSWORD_CRM')`. The kind
+ * comes first and holds no underscore, and names of list entries are in hex,
+ * so two credentials never share a key.
+ */
+export const SecretName = (
+  credential: string,
+  field: string,
+  entry?: string,
+): string => {
+  const parts = [field, credential.replace(/-/g, "_")];
+  if (entry !== undefined) {
+    parts.push(
+      Array.from(new TextEncoder().encode(entry))
+        .map((byte) => byte.toString(16).padStart(2, "0"))
+        .join(""),
+    );
+  }
+  return parts.join("_").toUpperCase();
+};
+
+export const SecretKey = (name: string): string => `SECRET_${name}`;
+
+/** `password`, or `loginFields.username` for an entry of a list. */
+const secretNameOf = (credential: string, stored: string): string => {
+  const dot = stored.indexOf(".");
+  return dot < 0
+    ? SecretName(credential, stored)
+    : SecretName(credential, stored.slice(0, dot), stored.slice(dot + 1));
+};
+
+/** Every key the credential has in the Secret. */
+export const SecretNamesOf = (doc: CredentialDoc): string[] =>
+  (doc.storedSecrets || []).map((stored) => secretNameOf(doc.name, stored));
+
+const checkSecret = (field: string, value: unknown): Problem[] => {
+  if (typeof value !== "string") {
+    return [{ field, message: "The value must be a text." }];
+  }
+  if (value.length > MAX_SECRET_LENGTH) {
+    return [{ field, message: `Use at most ${MAX_SECRET_LENGTH} characters.` }];
+  }
+  if (/[\r\n\0]/.test(value)) {
+    return [{ field, message: "No line breaks." }];
+  }
+  // Kestra would evaluate it.
+  return FindKestraExpressions(value, field);
+};
+
+/** Kafka with a user name and password. */
+export const NeedsSasl = (credential: Record<string, any>): boolean =>
+  credential.type === "kafka" &&
+  String(credential.securityProtocol ?? "SASL_SSL").startsWith("SASL");
+
+export type TakenSecrets = {
+  /** The document without any secret value. */
+  data: Record<string, any>;
+  /** Changes to the Secret: a value, or null to remove the entry. */
+  changes: Record<string, string | null>;
+  problems: Problem[];
+};
+
+/**
+ * Takes the secret values out of what the caller sent. A new credential needs
+ * all of them. Later, the ones left out stay as they are, unless the
+ * credential would be sent somewhere else: whoever may change it could
+ * otherwise read them on a server of their own.
+ */
+export const TakeSecrets = (
+  input: Record<string, any>,
+  existing?: CredentialDoc,
+): TakenSecrets => {
+  const data = { ...input };
+  const changes: TakenSecrets["changes"] = {};
+  const problems: Problem[] = [];
+  const type = (existing?.type ?? data.type) as CredentialType;
+  const name = String(existing?.name ?? data.name ?? "");
+  const before = new Set(existing?.storedSecrets || []);
+  const after = new Set<string>();
+  const sendAgain =
+    existing !== undefined && ChangedDestinations(data, existing).length > 0;
+
+  const take = (
+    key: string,
+    field: string,
+    value: unknown,
+    optional = false,
+  ) => {
+    if (value !== undefined && value !== null && value !== "") {
+      problems.push(...checkSecret(field, value));
+      changes[secretNameOf(name, key)] = value as string;
+      after.add(key);
+    } else if (before.has(key) && !(optional && value === null)) {
+      after.add(key);
+      if (sendAgain) {
+        problems.push({ field, message: SEND_AGAIN });
+      }
+    } else if (!optional) {
+      problems.push({ field, message: "This field is required." });
+    }
+  };
+
+  const wanted = SECRET_FIELDS[type] || [];
+  for (const field of ALL_SECRET_FIELDS) {
+    const value = data[field];
+    delete data[field];
+    const definition = wanted.find((f) => f.name === field);
+    if (definition) {
+      const optional =
+        definition.optional && !NeedsSasl({ ...existing, ...data });
+      take(field, field, value, optional);
+    }
+  }
+  for (const list of ALL_SECRET_LISTS) {
+    if (SECRET_LISTS[type] !== list) {
+      data[list] = [];
+      continue;
+    }
+    // Not sent: the entries stay.
+    const sent =
+      data[list] === undefined && existing ? existing[list] : data[list];
+    const rows = (Array.isArray(sent) ? sent : []) as ListRow[];
+    if (!rows.length) {
+      problems.push({ field: list, message: "Add at least one entry." });
+    }
+    const seen = new Set<string>();
+    data[list] = rows.map((sentRow, index) => {
+      const { value, ...row } = sentRow || {};
+      const field = `${list}.${index}`;
+      const entry = String(row.name ?? "");
+      // Header names don't depend on upper and lower case.
+      const same = list === "secretHeaders" ? entry.toLowerCase() : entry;
+      if (seen.has(same)) {
+        problems.push({
+          field: `${field}.name`,
+          message: `"${entry}" is there twice.`,
+        });
+      }
+      seen.add(same);
+      take(`${list}.${entry}`, `${field}.value`, value);
+      return row;
+    });
+  }
+  before.forEach((key) => {
+    if (!after.has(key)) {
+      changes[secretNameOf(name, key)] = null;
+    }
+  });
+  data.storedSecrets = [...after].sort();
+  return { data, changes, problems };
+};
+
+/** `api.example.com`, or `*.example.com` for every name below it. */
+const HOST_PATTERN =
+  /^(\*\.)?[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*(:\d{1,5})?$/;
+
+export const ValidateHosts = (value: unknown): true | string => {
+  const hosts = Array.isArray(value) ? value : [];
+  if (!hosts.length) {
+    return "Name the servers this credential may be sent to.";
+  }
+  const invalid = hosts.filter(
+    (h) =>
+      typeof h !== "string" ||
+      !HOST_PATTERN.test(h) ||
+      // "*.com" would allow almost everything.
+      (h.startsWith("*.") && h.split(".").length < 3),
+  );
+  return invalid.length
+    ? `Not a server name: ${invalid.join(", ")}. Use api.example.com or *.example.com, in lower case.`
+    : true;
+};
+
+/** Whether a credential may be sent to this URL. */
+export const IsHostAllowed = (
+  url: string,
+  hosts: string[] | null | undefined,
+): boolean => {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return false;
+  }
+  const { hostname, host } = parsed;
+  return (hosts || []).some((pattern) => {
+    // Without a port in the pattern, any port.
+    const actual = /:\d+$/.test(pattern) ? host : hostname;
+    return pattern.startsWith("*.")
+      ? actual.endsWith(pattern.slice(1))
+      : actual === pattern;
+  });
+};
+
+/** `broker.example.com`, without scheme or port. */
+export const ValidateServer = (value: unknown): true | string =>
+  typeof value === "string" &&
+  /^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$/.test(value)
+    ? true
+    : "Use the name of the server, without https:// and without the port.";
+
+export const ValidateBootstrapServers = (value: unknown): true | string => {
+  const servers = Array.isArray(value) ? value : [];
+  return servers.length &&
+    servers.every(
+      (s) =>
+        typeof s === "string" &&
+        /^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?:\d{1,5}$/.test(s),
+    )
+    ? true
+    : "Name at least one server with its port, e.g. kafka.example.com:9093.";
+};
+
+/** The header or query parameter that carries the key or token. */
+export const ValidateSendName = (
+  value: unknown,
+  sendIn: unknown,
+): true | string =>
+  sendIn === "query"
+    ? typeof value === "string" && /^[A-Za-z0-9_.~-]{1,100}$/.test(value)
+      ? true
+      : "Use letters, digits and _ . ~ - for a query parameter."
+    : ValidateHeaderNameSyntax(value);
+
+/** Where the token is in the answer to the login: `token`, `data.accessToken`, or a header. */
+export const ValidateTokenPath = (
+  value: unknown,
+  tokenIn: unknown,
+): true | string =>
+  tokenIn === "header"
+    ? ValidateHeaderNameSyntax(value)
+    : typeof value === "string" &&
+        /^[A-Za-z_][A-Za-z0-9_-]*(\.[A-Za-z_][A-Za-z0-9_-]*){0,9}$/.test(value)
+      ? true
+      : "Use names separated by dots, e.g. token or data.accessToken.";
+
+/** What each part of a pipeline can sign in with. */
+export type CredentialUse = {
+  field: string;
+  name: string;
+  kind: "http" | "amqp" | "kafka" | "smtp";
+  url?: string;
+};
+
+export const CredentialUses = (pipeline: any): CredentialUse[] => {
+  const uses: (Omit<CredentialUse, "name"> & { name?: string | null })[] = [
+    {
+      field: "trigger.credential",
+      name: pipeline?.trigger?.credential,
+      kind: pipeline?.trigger?.type,
+    },
+    ...["steps", "publications"].flatMap((list) =>
+      (pipeline?.[list] || []).map((block: any, index: number) => ({
+        field: `${list}.${index}.credential`,
+        name: block?.credential,
+        kind: block?.blockType === "email" ? "smtp" : block?.blockType,
+        url: block?.url,
+      })),
+    ),
+    {
+      field: "onError.credential",
+      name: pipeline?.onError?.credential,
+      kind: "smtp",
+    },
+  ];
+  return uses.filter((use): use is CredentialUse => Boolean(use.name));
+};
+
+/** Why a credential can't be used there, or null. */
+export const CredentialMismatch = (
+  use: CredentialUse,
+  credential: CredentialDoc,
+): string | null => {
+  const kind = IsHttpCredential(credential.type) ? "http" : credential.type;
+  if (kind !== use.kind) {
+    return `"${use.name}" is a credential of type ${credential.type}: it can't be used here.`;
+  }
+  return use.kind === "http" && !IsHostAllowed(use.url || "", credential.hosts)
+    ? `"${use.name}" may not be sent to this server: it isn't one of the credential's servers.`
+    : null;
+};

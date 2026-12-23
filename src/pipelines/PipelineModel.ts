@@ -265,15 +265,22 @@ const RESERVED_HEADERS = [
   "x-correlation-id",
 ];
 
-export const ValidateHeaderName = (value: unknown): true | string => {
+export const ValidateHeaderNameSyntax = (value: unknown): true | string => {
   if (typeof value !== "string" || !HEADER_NAME.test(value)) {
     return "Not a valid header name.";
   }
-  if (RESERVED_HEADERS.includes(value.toLowerCase())) {
-    return `"${value}" is set by Mzinga.`;
+  return RESERVED_HEADERS.includes(value.toLowerCase())
+    ? `"${value}" is set by Mzinga.`
+    : true;
+};
+
+export const ValidateHeaderName = (value: unknown): true | string => {
+  const valid = ValidateHeaderNameSyntax(value);
+  if (valid !== true) {
+    return valid;
   }
   // Header values are readable by everyone who can read the pipeline.
-  if (SECRET_HEADER.test(value)) {
+  if (SECRET_HEADER.test(value as string)) {
     return `"${value}" looks like a secret: use a credential.`;
   }
   return true;

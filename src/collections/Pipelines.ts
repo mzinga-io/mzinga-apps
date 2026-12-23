@@ -15,6 +15,8 @@ import {
   ValidateCollectionSlug,
 } from "../fields/CollectionSlugField";
 import { GetIngestionSettings } from "../ingestion/IngestionSettings";
+import { PIPELINE_CREDENTIALS_SLUG } from "../pipelines/CredentialModel";
+import { CredentialProblems } from "../pipelines/PipelineCredentialCheck";
 import {
   CleanTrigger,
   EVENT_OPERATIONS,
@@ -68,6 +70,7 @@ export const ADMINISTRATION_COLLECTIONS: string[] = [
   Slugs.Environments,
   Slugs.Assets,
   PIPELINES_SLUG,
+  PIPELINE_CREDENTIALS_SLUG,
 ];
 
 // Collection configs are also bundled in the admin UI, where process may be undefined.
@@ -126,6 +129,26 @@ export const SetOwner: CollectionBeforeChangeHook = ({
   return data;
 };
 
+/**
+ * Every credential exists, fits where it is used, and belongs to the caller
+ * or is already used by this pipeline.
+ */
+export const CheckCredentials: CollectionBeforeChangeHook = async ({
+  data,
+  originalDoc,
+  req,
+}) => {
+  const problems = await CredentialProblems(
+    { ...originalDoc, ...data },
+    originalDoc,
+    req,
+  );
+  if (problems.length) {
+    throw new ValidationError(problems);
+  }
+  return data;
+};
+
 type ValidateArgs = {
   siblingData?: any;
   user?: { roles?: string[] } | null;
@@ -172,6 +195,10 @@ export const KeepStateOnRestore: CollectionAfterChangeHook = async ({
   // A restore skips validation. Throwing here undoes it.
   if (UsesAdministrationCollection(doc) && !canUseAdministration(req.user)) {
     throw new APIError(ADMIN_ONLY, httpStatus.FORBIDDEN);
+  }
+  const problems = await CredentialProblems(doc, previousDoc, req);
+  if (problems.length) {
+    throw new ValidationError(problems);
   }
   const state = {
     owner: idOf(previousDoc.owner) ?? null,
@@ -486,7 +513,7 @@ const Pipelines: CollectionConfig = {
   versions: { maxPerDoc: 50 },
   hooks: {
     beforeValidate: [CheckDefinition],
-    beforeChange: [SetOwner],
+    beforeChange: [SetOwner, CheckCredentials],
     afterChange: [KeepStateOnRestore],
   },
   fields: [

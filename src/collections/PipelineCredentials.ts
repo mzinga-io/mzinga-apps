@@ -1,0 +1,596 @@
+import httpStatus from "http-status";
+import APIError from "mzinga/dist/errors/APIError";
+import ValidationError from "mzinga/dist/errors/ValidationError";
+import type {
+  CollectionAfterChangeHook,
+  CollectionAfterDeleteHook,
+  CollectionBeforeDeleteHook,
+  CollectionBeforeValidateHook,
+  CollectionConfig,
+  Field,
+} from "mzinga/types";
+import { CheckUrlPolicy } from "../events/subscriptions/SubscriptionModel";
+import {
+  CleanCredential,
+  CREDENTIAL_TYPES,
+  CredentialDoc,
+  CredentialType,
+  PIPELINE_CREDENTIALS_SLUG,
+  SecretNamesOf,
+  TakeSecrets,
+  UsesField,
+  ValidateBootstrapServers,
+  ValidateHosts,
+  ValidateSendName,
+  ValidateServer,
+  ValidateTokenPath,
+} from "../pipelines/CredentialModel";
+import { CredentialStore } from "../pipelines/CredentialStore";
+import {
+  FindKestraExpressions,
+  PIPELINES_SLUG,
+  ValidateCredentialName,
+  ValidateHeaderNameSyntax,
+  ValidateRecipients,
+} from "../pipelines/PipelineModel";
+import { AccessUtils } from "../utils/AccessUtils";
+import { MZingaLogger } from "../utils/MZingaLogger";
+import { SetOwner } from "./Pipelines";
+import { Slugs } from "./Slugs";
+
+const access = new AccessUtils();
+
+/** Changes to the Secret, from beforeValidate to afterChange of one document. */
+const CHANGES_CONTEXT = "mzingaCredentialChanges";
+
+const serverEnv = (): Record<string, unknown> =>
+  typeof process !== "undefined" ? process.env || {} : {};
+
+const unavailable = () =>
+  new APIError(
+    "Credentials can only be saved where the Helm chart installed Kestra (kestra.enabled).",
+    httpStatus.NOT_IMPLEMENTED,
+    null,
+    true,
+  );
+
+const store = async (changes: Record<string, string | null>) => {
+  try {
+    await CredentialStore.Apply(changes);
+  } catch (error) {
+    // The message names the resource and the status, never a value.
+    MZingaLogger.Instance?.error(
+      `[PIPELINES] Credentials not saved: ${(error as Error)?.message}`,
+    );
+    throw new APIError(
+      "The secrets could not be saved in Kubernetes. Try again; the log of this instance has the reason.",
+      httpStatus.BAD_GATEWAY,
+      null,
+      true,
+    );
+  }
+};
+
+/**
+ * Takes the secret values out before anything else sees the document: they
+ * are never stored in the database (K7).
+ */
+export const TakeCredentialSecrets: CollectionBeforeValidateHook = ({
+  data,
+  originalDoc,
+  operation,
+  req,
+}) => {
+  if (!data) {
+    return data;
+  }
+  const existing =
+    operation === "update" ? (originalDoc as CredentialDoc) : undefined;
+  const fixed = existing
+    ? ["name", "type"].filter(
+        (field) => data[field] !== undefined && data[field] !== existing[field],
+      )
+    : [];
+  const type = (existing?.type ?? data.type) as CredentialType;
+  const taken = TakeSecrets(data, existing);
+  const problems = [
+    ...fixed.map((field) => ({
+      field,
+      message: "This can't be changed: create a new credential.",
+    })),
+    ...FindKestraExpressions(taken.data),
+    // Without a type the only useful message is that the type is missing.
+    ...(CREDENTIAL_TYPES.includes(type) ? taken.problems : []),
+  ];
+  if (problems.length) {
+    throw new ValidationError(problems);
+  }
+  const changed = Object.keys(taken.changes).length > 0;
+  if (changed && !CredentialStore.IsAvailable()) {
+    throw unavailable();
+  }
+  req.context[CHANGES_CONTEXT] = {
+    ...(req.context[CHANGES_CONTEXT] as object),
+    [existing?.id ?? "new"]: taken.changes,
+  };
+  return {
+    ...CleanCredential(taken.data, type),
+    secretsUpdatedAt: changed
+      ? new Date().toISOString()
+      : ((existing?.secretsUpdatedAt as string) ?? null),
+  };
+};
+
+/** Inside the transaction: when Kubernetes refuses, the document isn't saved either. */
+export const StoreCredentialSecrets: CollectionAfterChangeHook = async ({
+  doc,
+  operation,
+  req,
+}) => {
+  const all = (req.context[CHANGES_CONTEXT] || {}) as Record<
+    string,
+    Record<string, string | null>
+  >;
+  const key = operation === "create" ? "new" : doc.id;
+  const changes = all[key];
+  delete all[key];
+  if (changes) {
+    await store(changes);
+  }
+  return doc;
+};
+
+const pipelinesUsing = async (name: string, req: any): Promise<string[]> => {
+  const { docs } = await req.payload.find({
+    collection: PIPELINES_SLUG,
+    where: {
+      or: [
+        "trigger.credential",
+        "steps.credential",
+        "publications.credential",
+        "onError.credential",
+      ].map((path) => ({ [path]: { equals: name } })),
+    },
+    limit: 5,
+    depth: 0,
+    overrideAccess: true,
+    req,
+  });
+  return docs.map((doc: any) => doc.name);
+};
+
+export const RefuseWhenUsed: CollectionBeforeDeleteHook = async ({
+  id,
+  req,
+}) => {
+  const doc: any = await req.payload.findByID({
+    collection: PIPELINE_CREDENTIALS_SLUG,
+    id,
+    depth: 0,
+    overrideAccess: true,
+    disableErrors: true,
+    req,
+  } as any);
+  if (!doc) {
+    return;
+  }
+  const names = await pipelinesUsing(doc.name, req);
+  if (names.length) {
+    // Only who sees every pipeline gets their names.
+    const which = access.GetIsPipelinesAdmin({ req } as any)
+      ? `: ${names.join(", ")}`
+      : "";
+    throw new APIError(
+      `A pipeline still uses this credential${which}.`,
+      httpStatus.CONFLICT,
+      null,
+      true,
+    );
+  }
+  if (SecretNamesOf(doc).length && !CredentialStore.IsAvailable()) {
+    throw unavailable();
+  }
+};
+
+export const RemoveCredentialSecrets: CollectionAfterDeleteHook = async ({
+  doc,
+}) => {
+  await store(
+    Object.fromEntries(SecretNamesOf(doc as any).map((name) => [name, null])),
+  );
+  return doc;
+};
+
+const typeUses =
+  (field: string) =>
+  (_: unknown, siblingData: any): boolean =>
+    UsesField(siblingData?.type, field);
+
+const typeIs =
+  (...types: CredentialType[]) =>
+  (_: unknown, siblingData: any): boolean =>
+    types.includes(siblingData?.type);
+
+/** A field some types use: shown and checked only for those. */
+const plain = (
+  field: Record<string, any> & { name: string },
+  validate?: (value: any, siblingData: any) => true | string,
+): Field =>
+  ({
+    type: "text",
+    ...field,
+    ...(validate
+      ? {
+          validate: (value: unknown, { siblingData }: any) =>
+            UsesField(siblingData?.type, field.name)
+              ? validate(value, siblingData)
+              : true,
+        }
+      : {}),
+    admin: { ...field.admin, condition: typeUses(field.name) },
+  }) as unknown as Field;
+
+const required = (value: unknown): true | string =>
+  typeof value === "string" && value.trim()
+    ? /\p{Cc}/u.test(value)
+      ? "No line breaks or control characters."
+      : true
+    : "This field is required.";
+const optional = (value: unknown): true | string =>
+  value ? required(value) : true;
+const oneOf =
+  (...values: string[]) =>
+  (value: unknown): true | string =>
+    values.includes(value as string)
+      ? true
+      : `Choose one of: ${values.join(", ")}.`;
+const port = (value: unknown): true | string =>
+  Number.isInteger(value) && (value as number) > 0 && (value as number) < 65536
+    ? true
+    : "Use a port from 1 to 65535.";
+
+/** Tokens are requested from here: the same rules as for a pipeline's URL. */
+const signInUrl = (value: unknown): true | string => {
+  if (typeof value !== "string" || !value) {
+    return "This field is required.";
+  }
+  const refused = CheckUrlPolicy(value, serverEnv());
+  if (refused) {
+    return refused;
+  }
+  const { username, password, hash } = new URL(value);
+  return username || password || hash
+    ? "No user name, password or # in the URL."
+    : true;
+};
+
+const SECRET_HELP =
+  "Write only: saved in Kubernetes and never shown again. Empty: unchanged.";
+
+/** Taken out by TakeCredentialSecrets, so the database never has a value. */
+const secret = (
+  name: string,
+  label: string,
+  ...types: CredentialType[]
+): Field => ({
+  name,
+  label,
+  type: "text",
+  admin: {
+    condition: typeIs(...types),
+    autoComplete: "off",
+    description: SECRET_HELP,
+  },
+});
+
+const secretList = (
+  name: string,
+  label: string,
+  type: CredentialType,
+  validateName: (value: unknown) => true | string,
+  description: string,
+): Field => ({
+  name,
+  label,
+  type: "array",
+  maxRows: 20,
+  admin: { condition: typeIs(type), description },
+  fields: [
+    {
+      type: "row",
+      fields: [
+        {
+          name: "name",
+          type: "text",
+          required: true,
+          validate: validateName as any,
+        },
+        {
+          name: "value",
+          type: "text",
+          admin: { autoComplete: "off", description: SECRET_HELP },
+        },
+      ],
+    },
+  ],
+});
+
+const options = (labels: Record<string, string>) =>
+  Object.entries(labels).map(([value, label]) => ({ value, label }));
+
+/**
+ * What pipelines sign in with (K7, K27). Same access as pipelines: `admin`
+ * and `pipelines-admin` all of them, custom roles the ones they own.
+ */
+const PipelineCredentials: CollectionConfig = {
+  slug: PIPELINE_CREDENTIALS_SLUG,
+  labels: { singular: "Pipeline credential", plural: "Pipeline credentials" },
+  admin: {
+    useAsTitle: "name",
+    defaultColumns: ["name", "type", "owner", "secretsUpdatedAt"],
+    group: "Pipelines",
+    description:
+      "How pipelines sign in to other systems. Saving a secret restarts Kestra, which takes about a minute.",
+  },
+  access: {
+    create: access.GetCanUsePipelines,
+    read: access.GetIsPipelinesAdminOrOwnerAccess,
+    update: access.GetIsPipelinesAdminOrOwnerAccess,
+    delete: access.GetIsPipelinesAdminOrOwnerAccess,
+  },
+  hooks: {
+    beforeValidate: [TakeCredentialSecrets],
+    beforeChange: [SetOwner],
+    afterChange: [StoreCredentialSecrets],
+    beforeDelete: [RefuseWhenUsed],
+    afterDelete: [RemoveCredentialSecrets],
+  },
+  fields: [
+    {
+      name: "name",
+      type: "text",
+      required: true,
+      unique: true,
+      validate: ((value: unknown) =>
+        ValidateCredentialName(value, true)) as any,
+      admin: {
+        description:
+          "Pipelines refer to it by this name. It can't be changed later.",
+      },
+    },
+    { name: "description", type: "textarea", maxLength: 2000 },
+    {
+      name: "owner",
+      type: "relationship",
+      relationTo: Slugs.Users,
+      maxDepth: 0,
+      index: true,
+      access: {
+        create: access.GetIsPipelinesAdmin as any,
+        update: access.GetIsPipelinesAdmin as any,
+      },
+      admin: {
+        position: "sidebar",
+        description:
+          "Users with a custom role see and use only the credentials they own.",
+      },
+    },
+    {
+      name: "type",
+      type: "select",
+      required: true,
+      options: options({
+        basic: "User name and password (Basic)",
+        bearer: "Bearer token",
+        "api-key": "API key",
+        headers: "Several headers",
+        oauth2: "OAuth 2.0 client credentials",
+        login: "Login request",
+        amqp: "AMQP connection",
+        kafka: "Kafka connection",
+        smtp: "Mail server",
+      } satisfies Record<CredentialType, string>),
+      admin: { description: "It can't be changed later." },
+    },
+    plain(
+      {
+        name: "hosts",
+        label: "Servers",
+        hasMany: true,
+        admin: {
+          description:
+            "The only servers this credential is sent to: api.example.com, or *.example.com for every name below it.",
+        },
+      },
+      ValidateHosts,
+    ),
+    plain(
+      {
+        name: "loginUrl",
+        label: "Login URL",
+        admin: {
+          description:
+            "Every run sends a POST here first, and uses the token from the answer.",
+        },
+      },
+      signInUrl,
+    ),
+    plain(
+      {
+        name: "loginFormat",
+        type: "select",
+        defaultValue: "json",
+        options: options({ json: "JSON", form: "Form" }),
+      },
+      oneOf("json", "form"),
+    ),
+    secretList(
+      "loginFields",
+      "Fields to send",
+      "login",
+      (value) =>
+        typeof value === "string" && /^[A-Za-z0-9_.-]{1,100}$/.test(value)
+          ? true
+          : "Use letters, digits and _ . -",
+      "What the login expects, e.g. username and password. All values are kept as secrets.",
+    ),
+    plain(
+      {
+        name: "tokenIn",
+        label: "Token is in",
+        type: "select",
+        defaultValue: "body",
+        options: options({ body: "The body (JSON)", header: "A header" }),
+        admin: {
+          description:
+            "From the body it is kept encrypted. From a header Kestra keeps it readable in the data of the run.",
+        },
+      },
+      oneOf("body", "header"),
+    ),
+    plain(
+      {
+        name: "tokenPath",
+        label: "Name of the token",
+        admin: {
+          description:
+            "In the body: token, or data.accessToken when it is inside another object. Otherwise the name of the header.",
+        },
+      },
+      (value, data) => ValidateTokenPath(value, data?.tokenIn),
+    ),
+    plain({ name: "tokenUrl", label: "Token URL" }, signInUrl),
+    plain({ name: "clientId", label: "Client ID" }, required),
+    secret("clientSecret", "Client secret", "oauth2"),
+    plain({ name: "scope", label: "Scope" }, optional),
+    plain({ name: "audience", label: "Audience" }, optional),
+    plain(
+      {
+        name: "clientAuthentication",
+        type: "select",
+        defaultValue: "basic",
+        options: options({
+          basic: "Basic authentication",
+          body: "In the body",
+        }),
+      },
+      oneOf("basic", "body"),
+    ),
+    plain({ name: "host", label: "Server" }, ValidateServer),
+    plain({ name: "port", type: "number" }, port),
+    plain({ name: "virtualHost", defaultValue: "/" }, optional),
+    plain({ name: "tls", label: "TLS", type: "checkbox", defaultValue: true }),
+    plain(
+      { name: "bootstrapServers", hasMany: true },
+      ValidateBootstrapServers,
+    ),
+    plain(
+      {
+        name: "securityProtocol",
+        type: "select",
+        defaultValue: "SASL_SSL",
+        options: ["SASL_SSL", "SSL", "SASL_PLAINTEXT", "PLAINTEXT"],
+      },
+      oneOf("SASL_SSL", "SSL", "SASL_PLAINTEXT", "PLAINTEXT"),
+    ),
+    plain(
+      {
+        name: "saslMechanism",
+        type: "select",
+        defaultValue: "PLAIN",
+        options: ["PLAIN", "SCRAM-SHA-256", "SCRAM-SHA-512"],
+      },
+      (value, data) =>
+        String(data?.securityProtocol).startsWith("SASL")
+          ? oneOf("PLAIN", "SCRAM-SHA-256", "SCRAM-SHA-512")(value)
+          : true,
+    ),
+    plain(
+      {
+        name: "transportStrategy",
+        label: "Encryption",
+        type: "select",
+        defaultValue: "SMTP_TLS",
+        options: options({
+          SMTP_TLS: "STARTTLS (usually port 587)",
+          SMTPS: "TLS (usually port 465)",
+          SMTP: "None",
+        }),
+      },
+      oneOf("SMTP_TLS", "SMTPS", "SMTP"),
+    ),
+    plain({ name: "username", label: "User name" }, (value, data) =>
+      data?.type === "smtp" ||
+      (data?.type === "kafka" &&
+        !String(data?.securityProtocol).startsWith("SASL"))
+        ? optional(value)
+        : required(value),
+    ),
+    secret("password", "Password", "basic", "amqp", "kafka", "smtp"),
+    secret("token", "Token", "bearer"),
+    secret("apiKey", "Key", "api-key"),
+    secretList(
+      "secretHeaders",
+      "Headers",
+      "headers",
+      ValidateHeaderNameSyntax,
+      "Every request gets all of them.",
+    ),
+    plain(
+      {
+        name: "sendIn",
+        type: "select",
+        defaultValue: "header",
+        options: options({ header: "Header", query: "Query parameter" }),
+        admin: {
+          description:
+            "A query parameter ends up in logs along the way: use it only when the API has no other choice.",
+        },
+      },
+      oneOf("header", "query"),
+    ),
+    plain(
+      {
+        name: "sendName",
+        label: "Name of the header or parameter",
+        defaultValue: "Authorization",
+      },
+      (value, data) => ValidateSendName(value, data?.sendIn),
+    ),
+    plain(
+      {
+        name: "sendPrefix",
+        label: "Word before the value",
+        admin: {
+          description:
+            "For example Bearer: the value follows after a space. Empty: only the value.",
+        },
+      },
+      (value) =>
+        !value || /^[A-Za-z0-9_-]{1,50}$/.test(value) ? true : "Use one word.",
+    ),
+    plain({ name: "from", label: "From" }, (value) =>
+      ValidateRecipients([value], true) === true
+        ? true
+        : "Use an email address.",
+    ),
+    {
+      name: "storedSecrets",
+      label: "Secrets with a value",
+      type: "text",
+      hasMany: true,
+      admin: { readOnly: true, position: "sidebar" },
+    },
+    {
+      name: "secretsUpdatedAt",
+      type: "date",
+      admin: {
+        readOnly: true,
+        position: "sidebar",
+        date: { pickerAppearance: "dayAndTime" },
+      },
+    },
+  ],
+};
+
+export default PipelineCredentials;

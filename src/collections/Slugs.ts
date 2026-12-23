@@ -1,4 +1,5 @@
 import { ConfigLoader } from "../configs/ConfigLoader";
+import { PIPELINE_CREDENTIALS_SLUG } from "../pipelines/CredentialModel";
 import { PIPELINES_SLUG } from "../pipelines/PipelineModel";
 import { SCHEDULED_TASKS_SLUG } from "../scheduler/SchedulerConstants";
 const Env = ConfigLoader?.LoadEnv() || {};
@@ -37,6 +38,7 @@ const Slugs = {
   EventSubscriptions: "event-subscriptions",
   ScheduledTasks: SCHEDULED_TASKS_SLUG,
   Pipelines: PIPELINES_SLUG,
+  PipelineCredentials: PIPELINE_CREDENTIALS_SLUG,
   GetCollections() {
     return Env.PAYLOAD_PUBLIC_SLUGS_COLLECTIONS || "collections";
   },
