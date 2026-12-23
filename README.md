@@ -1016,7 +1016,7 @@ A pipeline says what starts a run, how the data is transformed and where the res
 | Part | Choices |
 |---|---|
 | `trigger` | `event` (records created, updated or deleted in a collection), `schedule` (cron), `amqp` (queue), `kafka` (topic). Optional `condition`: a JSONata expression that must be true |
-| `steps` | [JSONata](https://docs.jsonata.org) expressions, one after the other (up to 20) |
+| `steps` | Up to 20, one after the other: `jsonata` (a [JSONata](https://docs.jsonata.org) transformation) or `http` (calls an API and passes the answer on) |
 | `publications` | One to ten: `mzinga` (a collection with an [external ID](#bulk-upsert-by-external-id)), `http`, `amqp`, `kafka`, `email` |
 | `onError` | Email addresses to notify |
 
@@ -1031,14 +1031,20 @@ A pipeline says what starts a run, how the data is transformed and where the res
     "condition": "data.doc.active = true"
   },
   "steps": [
-    { "name": "Map", "expression": "{ \"code\": data.doc.id, \"fullName\": data.doc.first & \" \" & data.doc.last }" }
+    { "blockType": "jsonata", "name": "Read the event", "expression": "{ \"code\": data.doc.id, \"vat\": data.doc.vatNumber }" },
+    { "blockType": "http", "name": "Look up the company", "url": "https://registry.example.com/companies", "method": "GET",
+      "credential": "registry", "request": "{ \"path\": \"/\" & vat }", "acceptStatuses": [404] },
+    { "blockType": "jsonata", "name": "Combine", "expression": "{ \"code\": input.code, \"company\": response.status = 404 ? null : response.body.name }" }
   ],
   "publications": [
-    { "blockType": "http", "url": "https://crm.example.com/contacts", "method": "POST", "credential": "crm" }
+    { "blockType": "http", "url": "https://crm.example.com/contacts", "method": "PUT", "credential": "crm",
+      "request": "{ \"path\": \"/\" & code, \"body\": $ }" }
   ]
 }
 ```
 
+- **Variable requests:** `request` is JSONata that returns any of `path` (added to `url`), `query`, `headers` and `body`. Without it, the body is the result of the step before. The server is always the one in `url`. In the same way, `message` sets `routingKey` and `body` (AMQP), `key` and `body` (Kafka) or `subject` and `body` (email).
+- **API call in a step:** the next step gets `{ "input": …, "response": { "status": …, "body": … } }`, so it can combine the answer with the data from before. Statuses in `acceptStatuses` (400 to 499) don't stop the run.
 - **Who:** `admin` and `pipelines-admin` work with every pipeline. A custom role with **Can define pipelines** sees, changes and deletes only the ones its users own. The owner is who created the pipeline; only `admin` and `pipelines-admin` can change it.
 - **Collections:** only `admin` can use administration collections (such as users, roles, API clients, the audit log or communications) in a pipeline, and only `admin` can then change that pipeline or restore a version that uses one. `pipelines-admin` can still delete it. Every other collection is open to anyone who can define pipelines, so give the capability with that in mind.
 - **Credentials** are referenced by name. Passwords and keys don't belong in a pipeline: URLs with a password and headers such as `Authorization` are refused.

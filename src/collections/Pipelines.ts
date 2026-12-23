@@ -22,6 +22,9 @@ import {
   HTTP_METHODS,
   MAX_PUBLICATIONS,
   MAX_STEPS,
+  RESPONSE_FORMATS,
+  STEP_HTTP_METHODS,
+  ValidateAcceptStatuses,
   PIPELINES_SLUG,
   TRIGGER_TYPES,
   ValidateAmqpName,
@@ -232,6 +235,135 @@ const pipelineCollection = (description?: string): any => ({
 
 const triggerCollection = pipelineCollection();
 
+const optionalJsonata = (
+  name: string,
+  label: string,
+  description: string,
+): Field => ({
+  name,
+  label,
+  type: "code",
+  validate: ((value: unknown) =>
+    value ? ValidateJsonata(value) : true) as any,
+  admin: { description },
+});
+
+const messageField = (description: string): Field =>
+  optionalJsonata("message", "Message (JSONata)", description);
+
+/** The same for a step that calls an API and for a publication. */
+const requestFields = (methods: readonly string[]): Field[] => [
+  {
+    name: "url",
+    type: "text",
+    required: true,
+    validate: ValidateHttpUrl as any,
+    admin: { description: "The server and the fixed part of the path." },
+  },
+  {
+    name: "method",
+    type: "select",
+    required: true,
+    defaultValue: methods[0],
+    options: [...methods],
+  },
+  {
+    name: "headers",
+    type: "array",
+    maxRows: 20,
+    admin: { description: "Fixed headers. Secrets go in a credential." },
+    fields: [
+      {
+        type: "row",
+        fields: [
+          {
+            name: "name",
+            type: "text",
+            required: true,
+            validate: ValidateHeaderName as any,
+          },
+          {
+            name: "value",
+            type: "text",
+            required: true,
+            validate: ValidateHeaderValue as any,
+          },
+        ],
+      },
+    ],
+  },
+  credentialField(false, "Optional. How to sign in to the API."),
+  optionalJsonata(
+    "request",
+    "Variable parts (JSONata)",
+    'Optional. Returns any of path (added to the URL), query, headers and body, e.g. { "path": "/" & code, "query": { "notify": true }, "body": $ }.',
+  ),
+];
+
+/** The server is always fixed, so data can't send a credential elsewhere. */
+function ValidateHttpUrl(value: unknown): true | string {
+  if (typeof value !== "string" || !value) {
+    return "This field is required.";
+  }
+  const refused = CheckUrlPolicy(value, serverEnv());
+  if (refused) {
+    return refused;
+  }
+  const { username, password, hash } = new URL(value);
+  if (username || password) {
+    return "No user name or password in the URL: use a credential.";
+  }
+  return hash ? "No # in the URL." : true;
+}
+
+const steps: Block[] = [
+  {
+    slug: "jsonata",
+    interfaceName: "PipelineTransformStep",
+    labels: { singular: "Transformation", plural: "Transformations" },
+    fields: [
+      { name: "name", type: "text", required: true, maxLength: 120 },
+      {
+        name: "expression",
+        label: "JSONata",
+        type: "code",
+        required: true,
+        validate: ValidateJsonata as any,
+      },
+    ],
+  },
+  {
+    slug: "http",
+    interfaceName: "PipelineHttpStep",
+    labels: { singular: "API call", plural: "API calls" },
+    fields: [
+      { name: "name", type: "text", required: true, maxLength: 120 },
+      ...requestFields(STEP_HTTP_METHODS),
+      {
+        name: "responseFormat",
+        type: "select",
+        required: true,
+        defaultValue: "json",
+        options: [...RESPONSE_FORMATS],
+        admin: {
+          description:
+            "The next step gets { input, response: { status, body } }: what this step got, and the answer.",
+        },
+      },
+      {
+        name: "acceptStatuses",
+        type: "number",
+        hasMany: true,
+        validate: ValidateAcceptStatuses as any,
+        admin: {
+          description:
+            "Statuses from 400 to 499 that don't stop the run, e.g. 404 when there may be no match.",
+        },
+      },
+    ],
+  },
+];
+
 const publications: Block[] = [
   {
     slug: "mzinga",
@@ -250,58 +382,7 @@ const publications: Block[] = [
     slug: "http",
     interfaceName: "PipelineToHttp",
     labels: { singular: "HTTP request", plural: "HTTP requests" },
-    fields: [
-      {
-        name: "url",
-        type: "text",
-        required: true,
-        validate: (value: unknown) => {
-          if (typeof value !== "string" || !value) {
-            return "This field is required.";
-          }
-          const refused = CheckUrlPolicy(value, serverEnv());
-          if (refused) {
-            return refused;
-          }
-          const { username, password } = new URL(value);
-          return username || password
-            ? "No user name or password in the URL: use a credential."
-            : true;
-        },
-      },
-      {
-        name: "method",
-        type: "select",
-        required: true,
-        defaultValue: "POST",
-        options: [...HTTP_METHODS],
-      },
-      {
-        name: "headers",
-        type: "array",
-        maxRows: 20,
-        fields: [
-          {
-            type: "row",
-            fields: [
-              {
-                name: "name",
-                type: "text",
-                required: true,
-                validate: ValidateHeaderName as any,
-              },
-              {
-                name: "value",
-                type: "text",
-                required: true,
-                validate: ValidateHeaderValue as any,
-              },
-            ],
-          },
-        ],
-      },
-      credentialField(false, "Optional. Sent with the request."),
-    ],
+    fields: requestFields(HTTP_METHODS),
   },
   {
     slug: "amqp",
@@ -318,11 +399,15 @@ const publications: Block[] = [
         name: "routingKey",
         type: "text",
         validate: ((value: unknown, { siblingData }: any) =>
-          ValidateAmqpName(value, !siblingData?.exchange)) as any,
+          ValidateAmqpName(
+            value,
+            !siblingData?.exchange && !siblingData?.message,
+          )) as any,
         admin: {
           description: "With the default exchange: the name of the queue.",
         },
       },
+      messageField("Optional. Returns routingKey and body."),
       credentialField(true, "Name of the credential with the connection."),
     ],
   },
@@ -337,6 +422,7 @@ const publications: Block[] = [
         required: true,
         validate: ValidateTopic as any,
       },
+      messageField("Optional. Returns key and body."),
       credentialField(true, "Name of the credential with the connection."),
     ],
   },
@@ -352,7 +438,18 @@ const publications: Block[] = [
         required: true,
         validate: ((value: unknown) => ValidateRecipients(value, true)) as any,
       },
-      { name: "subject", type: "text", required: true, maxLength: 200 },
+      {
+        name: "subject",
+        type: "text",
+        maxLength: 200,
+        validate: ((value: unknown, { siblingData }: any) =>
+          value || siblingData?.message
+            ? typeof value === "string" && value.length > 200
+              ? "Use at most 200 characters."
+              : true
+            : "A subject is required.") as any,
+      },
+      messageField("Optional. Returns subject and body."),
       credentialField(true, "Name of the credential with the mail server."),
     ],
   },
@@ -531,22 +628,13 @@ const Pipelines: CollectionConfig = {
     },
     {
       name: "steps",
-      type: "array",
+      type: "blocks",
       maxRows: MAX_STEPS,
+      blocks: steps,
       admin: {
         description:
           "Each step gets the result of the one before; the first gets the event or message.",
       },
-      fields: [
-        { name: "name", type: "text", required: true, maxLength: 120 },
-        {
-          name: "expression",
-          label: "JSONata",
-          type: "code",
-          required: true,
-          validate: ValidateJsonata as any,
-        },
-      ],
     },
     {
       name: "publications",
