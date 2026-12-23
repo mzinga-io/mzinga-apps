@@ -177,7 +177,7 @@ describe("utils", () => {
 
         expect(matrix.anonymousKey).toBe(ANONYMOUS);
         const roleIds = matrix.roles.map((r) => r.id);
-        expect(roleIds.slice(0, 5)).toEqual(["admin", "editor", "mzinga-owner", "public", "integration"]);
+        expect(roleIds.slice(0, 6)).toEqual(["admin", "editor", "mzinga-owner", "pipelines-admin", "public", "integration"]);
         expect(matrix.roles.find((r) => r.id === "order-sync")).toMatchObject({
           label: "Order sync",
           builtIn: false,

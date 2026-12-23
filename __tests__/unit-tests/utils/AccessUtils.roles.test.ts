@@ -119,6 +119,58 @@ describe("utils", () => {
       });
     });
 
+    describe("pipelines", () => {
+      const existing = access.GetIsPipelinesAdminOrOwnerAccess;
+      beforeEach(() =>
+        RolesRegistry.SetCustomRoles([
+          { id: "integrator", pipelines: true },
+          { id: "reviewer", adminPanel: true, contentWrite: true },
+        ]),
+      );
+      it("gives admin and pipelines-admin every pipeline", () => {
+        for (const role of [Roles.Admin, Roles.PipelinesAdmin]) {
+          expect(access.GetIsPipelinesAdmin(withRoles([role]))).toBe(true);
+          expect(access.GetCanUsePipelines(withRoles([role]))).toBe(true);
+          expect(existing(withRoles([role], "u-1"))).toBe(true);
+        }
+      });
+      it("limits custom roles with the capability to what they own", () => {
+        expect(access.GetIsPipelinesAdmin(withRoles(["integrator"]))).toBe(
+          false,
+        );
+        expect(access.GetCanUsePipelines(withRoles(["integrator"]))).toBe(true);
+        expect(existing(withRoles(["integrator"], "u-1"))).toEqual({
+          owner: { equals: "u-1" },
+        });
+      });
+      it("denies everyone else and anonymous users", () => {
+        for (const args of [
+          withRoles([Roles.Editor], "u-1"),
+          withRoles([Roles.MzingaOwner], "u-1"),
+          withRoles([Roles.Public], "u-1"),
+          withRoles([Roles.Integration], "u-1"),
+          withRoles(["reviewer"], "u-1"),
+          withRoles(),
+        ]) {
+          expect(access.GetIsPipelinesAdmin(args)).toBe(false);
+          expect(access.GetCanUsePipelines(args)).toBe(false);
+          expect(existing(args)).toBe(false);
+        }
+      });
+      it("gives pipelines-admin nothing else", () => {
+        const args = withRoles([Roles.PipelinesAdmin], "u-1");
+        expect(access.GetIsAdmin(args)).toBe(false);
+        expect(access.GetIsStaff(args)).toBe(false);
+        expect(access.GetIsAdminOrOwner(args)).toBe(false);
+        expect(AccessUtils.GetAuditReadRoles()).not.toContain(
+          Roles.PipelinesAdmin,
+        );
+        expect(AccessUtils.GetAPIKeySelfServiceRoles()).not.toContain(
+          Roles.PipelinesAdmin,
+        );
+      });
+    });
+
     describe("GetReadPublished", () => {
       const read = access.GetReadPublished([
         access.GetIsPrivateWhere(),

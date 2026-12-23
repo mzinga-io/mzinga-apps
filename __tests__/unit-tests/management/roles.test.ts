@@ -69,6 +69,7 @@ describe("management API: roles", () => {
         "public",
         "integration",
         "mzinga-owner",
+        "pipelines-admin",
       ]),
     );
     const admin = res.body.docs.find((d: any) => d.id === "admin");
@@ -79,6 +80,7 @@ describe("management API: roles", () => {
         contentWrite: true,
         apiKeySelfService: false,
         auditRead: true,
+        pipelines: true,
       },
     });
     const auditor = res.body.docs.find((d: any) => d.id === "auditor");
@@ -92,6 +94,7 @@ describe("management API: roles", () => {
         contentWrite: false,
         apiKeySelfService: false,
         auditRead: true,
+        pipelines: false,
       },
     });
   });

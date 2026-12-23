@@ -44,6 +44,7 @@ describe("utils", () => {
           "admin",
           "editor",
           "mzinga-owner",
+          "pipelines-admin",
           "public",
           "integration",
         ]),
@@ -76,7 +77,7 @@ describe("utils", () => {
           ["admin", "editor"].sort(),
         );
         expect(AccessUtils.GetAdminPanelRoles().sort()).toEqual(
-          ["admin", "editor", "mzinga-owner"].sort(),
+          ["admin", "editor", "mzinga-owner", "pipelines-admin"].sort(),
         );
         expect(AccessUtils.GetAPIKeySelfServiceRoles()).toEqual([]);
       });
@@ -121,6 +122,41 @@ describe("utils", () => {
     });
 
     describe("Seed", () => {
+      it("gives the built-in admin a capability that a new release adds", async () => {
+        const payload = fakePayload();
+        await RolesRegistry.Seed(payload);
+        for (const doc of Array.from(payload.store.values()) as any[]) {
+          delete doc.pipelines;
+        }
+        await RolesRegistry.Seed(payload);
+        expect(payload.store.get("admin").pipelines).toBe(true);
+        expect(payload.store.get("pipelines-admin").pipelines).toBe(true);
+        expect(payload.store.get("editor").pipelines).not.toBe(true);
+      });
+
+      it("takes over a custom role that has the name of a new built-in role, and says so", async () => {
+        const warn = jest.fn();
+        const logger = jest
+          .spyOn(MZingaLogger, "Instance", "get")
+          .mockReturnValue({ warn, info: jest.fn(), error: jest.fn() } as any);
+        const payload = fakePayload();
+        await RolesRegistry.Seed(payload);
+        payload.store.set("pipelines-admin", {
+          id: "pipelines-admin",
+          label: "Ours",
+          contentWrite: true,
+        });
+        await RolesRegistry.Seed(payload);
+        expect(payload.store.get("pipelines-admin")).toMatchObject({
+          builtIn: true,
+          contentWrite: false,
+          pipelines: true,
+        });
+        expect(warn).toHaveBeenCalledTimes(1);
+        expect(warn.mock.calls[0][0]).toContain('"pipelines-admin"');
+        logger.mockRestore();
+      });
+
       it("creates the built-in roles once, and only those", async () => {
         process.env.PAYLOAD_PUBLIC_ADDITIONAL_ROLES = "finance,editor";
         const payload = fakePayload();
@@ -290,6 +326,7 @@ describe("utils", () => {
           contentWrite: false,
           apiKeySelfService: false,
           auditRead: false,
+          pipelines: false,
         };
         expect(payload.store.get("finance")).toEqual({
           id: "finance",
