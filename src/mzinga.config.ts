@@ -14,6 +14,7 @@ import PoweredByMzinga from "./components/PoweredByMzinga";
 import UnauthorizedUploadField from "./components/fields/UnauthorizedUploadField";
 import Icon from "./components/graphics/Icon";
 import Logo from "./components/graphics/Logo";
+import ApiDocsNavLink from "./components/views/ApiDocsNavLink";
 import PermissionsNavLink from "./components/views/PermissionsNavLink";
 import PermissionsView from "./components/views/PermissionsView";
 import { ConfigLoader } from "./configs/ConfigLoader";
@@ -149,7 +150,7 @@ const config = {
       beforeDashboard: [RestartPending, AdministerInstance],
       // Reloads once after login when the config was built without custom entities.
       providers: [ConfigRefresh],
-      afterNavLinks: [PermissionsNavLink],
+      afterNavLinks: [PermissionsNavLink, ApiDocsNavLink],
       views: {
         Permissions: {
           Component: PermissionsView,
