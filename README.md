@@ -1044,10 +1044,11 @@ A pipeline says what starts a run, how the data is transformed and where the res
 ```
 
 - **Variable requests:** `request` is JSONata that returns any of `path` (added to `url`), `query`, `headers` and `body`. Without it, the body is the result of the step before. The server is always the one in `url`. In the same way, `message` sets `routingKey` and `body` (AMQP), `key` and `body` (Kafka) or `subject` and `body` (email).
-- **API call in a step:** the next step gets `{ "input": …, "response": { "status": …, "body": … } }`, so it can combine the answer with the data from before. Statuses in `acceptStatuses` (400 to 499) don't stop the run.
+- **API call in a step:** the next step gets `{ "input": …, "response": { "status": …, "headers": …, "body": … } }`, so it can combine the answer with the data from before. Header names are in lower case. Statuses in `acceptStatuses` (400 to 499) don't stop the run.
+- **Token from one API for the next:** a step can send what the step before received, also as `Authorization`: `{ "headers": { "Authorization": "Bearer " & response.body.token } }`, or `response.headers."x-auth-token"` when the token is in a header. A token used this way can be read in the data of the run.
 - **Who:** `admin` and `pipelines-admin` work with every pipeline. A custom role with **Can define pipelines** sees, changes and deletes only the ones its users own. The owner is who created the pipeline; only `admin` and `pipelines-admin` can change it.
 - **Collections:** only `admin` can use administration collections (such as users, roles, API clients, the audit log or communications) in a pipeline, and only `admin` can then change that pipeline or restore a version that uses one. `pipelines-admin` can still delete it. Every other collection is open to anyone who can define pipelines, so give the capability with that in mind.
-- **Credentials** are referenced by name. Passwords and keys don't belong in a pipeline: URLs with a password and headers such as `Authorization` are refused.
+- **Credentials** are referenced by name. Passwords and keys don't belong in a pipeline: URLs with a password and fixed headers such as `Authorization` are refused.
 - **No Kestra expressions:** `{{`, `{%` and `{#` are refused in every text.
 - **Versions:** the last 50 are kept. Restoring one brings back the definition; the owner and `enabled` stay as they are.
 

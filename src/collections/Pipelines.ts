@@ -347,7 +347,7 @@ const steps: Block[] = [
         options: [...RESPONSE_FORMATS],
         admin: {
           description:
-            "The next step gets { input, response: { status, body } }: what this step got, and the answer.",
+            "The next step gets { input, response: { status, headers, body } }: what this step got, and the answer. Header names are in lower case.",
         },
       },
       {
