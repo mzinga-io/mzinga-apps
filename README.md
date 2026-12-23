@@ -1040,7 +1040,7 @@ A pipeline says what starts a run, how the data is transformed and where the res
 ```
 
 - **Who:** `admin` and `pipelines-admin` work with every pipeline. A custom role with **Can define pipelines** sees, changes and deletes only the ones its users own. The owner is who created the pipeline; only `admin` and `pipelines-admin` can change it.
-- **Collections:** a pipeline can't read from or write to administration collections (such as users, roles, API clients, the audit log or communications). It can use every other collection, so give the capability with that in mind.
+- **Collections:** only `admin` can use administration collections (such as users, roles, API clients, the audit log or communications) in a pipeline, and only `admin` can then change that pipeline or restore a version that uses one. `pipelines-admin` can still delete it. Every other collection is open to anyone who can define pipelines, so give the capability with that in mind.
 - **Credentials** are referenced by name. Passwords and keys don't belong in a pipeline: URLs with a password and headers such as `Authorization` are refused.
 - **No Kestra expressions:** `{{`, `{%` and `{#` are refused in every text.
 - **Versions:** the last 50 are kept. Restoring one brings back the definition; the owner and `enabled` stay as they are.

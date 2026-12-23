@@ -37,7 +37,7 @@ import {
   ValidateSchedule,
   ValidateTimezone,
 } from "../scheduler/CronSchedule";
-import { AccessUtils } from "../utils/AccessUtils";
+import { AccessUtils, Roles } from "../utils/AccessUtils";
 import { Slugs } from "./Slugs";
 
 const access = new AccessUtils();
@@ -46,8 +46,8 @@ const access = new AccessUtils();
 const CHECKED_CONTEXT = "mzingaPipelineChecked";
 
 /**
- * Never read from or written to by a pipeline: whoever can define pipelines
- * would otherwise see or change what only admins may (K12, AC12).
+ * Only admins can use these in a pipeline, or change a pipeline that uses one:
+ * whoever can define pipelines would otherwise see what only admins may.
  */
 export const ADMINISTRATION_COLLECTIONS: string[] = [
   Slugs.Users,
@@ -123,6 +123,32 @@ export const SetOwner: CollectionBeforeChangeHook = ({
   return data;
 };
 
+type ValidateArgs = {
+  siblingData?: any;
+  user?: { roles?: string[] } | null;
+  payload?: { collections?: Record<string, { config: any }> };
+};
+
+const ADMIN_ONLY = "Only admins can use this collection in a pipeline.";
+
+/** No user: Mzinga's own code, through the Local API. */
+const canUseAdministration = (user: ValidateArgs["user"]): boolean =>
+  !user || Boolean(user.roles?.includes(Roles.Admin));
+
+export const UsesAdministrationCollection = (pipeline: any): boolean =>
+  [pipeline?.trigger, ...(pipeline?.publications || [])].some((part) =>
+    ADMINISTRATION_COLLECTIONS.includes(part?.collectionSlug),
+  );
+
+export const ValidatePipelineCollection = (
+  value: unknown,
+  args?: ValidateArgs,
+): string | true =>
+  ADMINISTRATION_COLLECTIONS.includes(value as string) &&
+  !canUseAdministration(args?.user)
+    ? ADMIN_ONLY
+    : ValidateCollectionSlug()(value, args);
+
 /**
  * Restoring a version brings back the definition, not who owned the pipeline
  * then or whether it was running.
@@ -139,6 +165,10 @@ export const KeepStateOnRestore: CollectionAfterChangeHook = async ({
     !previousDoc
   ) {
     return doc;
+  }
+  // A restore skips validation. Throwing here undoes it.
+  if (UsesAdministrationCollection(doc) && !canUseAdministration(req.user)) {
+    throw new APIError(ADMIN_ONLY, httpStatus.FORBIDDEN);
   }
   const state = {
     owner: idOf(previousDoc.owner) ?? null,
@@ -158,17 +188,12 @@ export const KeepStateOnRestore: CollectionAfterChangeHook = async ({
   return { ...doc, ...state };
 };
 
-type ValidateArgs = {
-  siblingData?: any;
-  payload?: { collections?: Record<string, { config: any }> };
-};
-
 /** The collection must accept writes by external ID: that makes retries safe. */
 export const ValidateTargetCollection = (
   value: unknown,
   args?: ValidateArgs,
 ): string | true => {
-  const valid = ValidateCollectionSlug(ADMINISTRATION_COLLECTIONS)(value, args);
+  const valid = ValidatePipelineCollection(value, args);
   if (valid !== true || !args?.payload?.collections) {
     return valid;
   }
@@ -199,9 +224,13 @@ const credentialField = (required: boolean, description: string): Field => ({
   admin: { description },
 });
 
-const triggerCollection = CollectionSlugField({
-  exclude: ADMINISTRATION_COLLECTIONS,
-}) as any;
+const pipelineCollection = (description?: string): any => ({
+  ...CollectionSlugField({ description }),
+  validate: ValidatePipelineCollection,
+  custom: { adminOnly: ADMINISTRATION_COLLECTIONS },
+});
+
+const triggerCollection = pipelineCollection();
 
 const publications: Block[] = [
   {
@@ -210,11 +239,9 @@ const publications: Block[] = [
     labels: { singular: "Mzinga collection", plural: "Mzinga collections" },
     fields: [
       {
-        ...(CollectionSlugField({
-          exclude: ADMINISTRATION_COLLECTIONS,
-          description:
-            "Creates or updates records by external ID. The result is one record or a list; each one needs the collection's external ID field.",
-        }) as any),
+        ...pipelineCollection(
+          "Creates or updates records by external ID. The result is one record or a list; each one needs the collection's external ID field.",
+        ),
         validate: ValidateTargetCollection,
       },
     ],

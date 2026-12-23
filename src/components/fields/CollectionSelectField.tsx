@@ -1,5 +1,5 @@
 import { useField } from "mzinga/components/forms";
-import { useConfig } from "mzinga/components/utilities";
+import { useAuth, useConfig } from "mzinga/components/utilities";
 import SelectInput from "mzinga/dist/admin/components/forms/field-types/Select/Input";
 import React, { useCallback, useMemo } from "react";
 
@@ -9,7 +9,8 @@ type Props = {
   label?: string;
   required?: boolean;
   validate?: (value: unknown, options: unknown) => string | true;
-  custom?: { exclude?: string[] };
+  /** `adminOnly`: collections offered to admins only. */
+  custom?: { exclude?: string[]; adminOnly?: string[] };
   admin?: { description?: string; readOnly?: boolean };
 };
 
@@ -21,6 +22,8 @@ const CollectionSelectField: React.FC<Props> = (props) => {
   const { name, label, required, validate, custom, admin } = props;
   const path = props.path || name;
   const config = useConfig();
+  const { user } = useAuth();
+  const isAdmin = Boolean((user as any)?.roles?.includes("admin"));
   const memoizedValidate = useCallback(
     (value: unknown, options: unknown) =>
       validate ? validate(value, options) : true,
@@ -31,7 +34,10 @@ const CollectionSelectField: React.FC<Props> = (props) => {
     validate: memoizedValidate,
   });
   const options = useMemo(() => {
-    const exclude = new Set(custom?.exclude || []);
+    const exclude = new Set([
+      ...(custom?.exclude || []),
+      ...(isAdmin ? [] : custom?.adminOnly || []),
+    ]);
     const list = config.collections
       .filter((c) => !exclude.has(c.slug) && !c.slug.startsWith("payload-"))
       .map((c) => {
@@ -48,7 +54,7 @@ const CollectionSelectField: React.FC<Props> = (props) => {
       list.unshift({ label: value, value });
     }
     return list;
-  }, [config.collections, custom?.exclude, value]);
+  }, [config.collections, custom?.exclude, custom?.adminOnly, isAdmin, value]);
 
   return (
     <SelectInput
