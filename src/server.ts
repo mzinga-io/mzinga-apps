@@ -22,6 +22,10 @@ import { RegisterConfigRoutes } from "./endpoints/configRoutes";
 import type { OutboxRelay } from "./events/outbox/OutboxRelay";
 import type { TaskScheduler } from "./scheduler/TaskScheduler";
 import { StartScheduler } from "./scheduler/StartScheduler";
+import {
+  StartPipelines,
+  type PipelinesService,
+} from "./pipelines/StartPipelines";
 import { Outbox } from "./events/outbox/OutboxStore";
 import { StartOutbox } from "./events/outbox/StartOutbox";
 import { StartAudit } from "./audit/StartAudit";
@@ -234,6 +238,7 @@ const RegisterProbes = () => {
 RegisterProbes();
 let outboxRelay: OutboxRelay | null = null;
 let taskScheduler: TaskScheduler | null = null;
+let pipelines: PipelinesService | null = null;
 let realtime: RealtimeService | null = null;
 const start = async () => {
   if (process.env.RABBITMQ_URL) {
@@ -330,6 +335,14 @@ const start = async () => {
           `[WEBHOOKS] Could not load webhook subscriptions: ${error}`,
         );
       }
+      // Before the outbox, whose relay starts their runs.
+      try {
+        pipelines = await StartPipelines(payload, process.env, {
+          sync: !realtimeMode,
+        });
+      } catch (error) {
+        MZingaLogger.Instance?.error(`[PIPELINES] Could not start: ${error}`);
+      }
       // Guaranteed delivery for v2 events (and v1 with HOOKS_V1_VIA_OUTBOX).
       // Real-time processes write too (API client last use, OIDC user sync), so
       // they need the outbox store, but the api and backoffice processes deliver.
@@ -389,6 +402,7 @@ process.on("SIGINT", async function () {
   await customEntitiesSync?.Stop();
   await instanceHeartbeat?.Stop();
   await eventSubscriptionsSync.Stop();
+  await pipelines?.Stop();
   await outboxRelay?.Stop();
   await messageBusService.close();
   process.exit();
@@ -401,6 +415,7 @@ process.once("SIGTERM", async function () {
       instanceHeartbeat?.Stop(),
       taskScheduler?.Stop(),
       realtime?.Stop(),
+      pipelines?.Stop(),
     ]),
     new Promise((resolve) => setTimeout(resolve, 2000).unref()),
   ]);

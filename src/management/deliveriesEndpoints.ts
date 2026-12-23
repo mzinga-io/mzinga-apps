@@ -80,7 +80,7 @@ export const DestinationView = (d: OutboxDestination) => ({
   target:
     d.target.type === "http"
       ? { type: "http", url: SafeUrl(d.target.url) }
-      : { type: "rabbitmq" },
+      : { type: d.target.type },
   envelopeVersion: d.envelopeVersion,
   status: d.status,
   attempts: d.attempts,

@@ -253,7 +253,7 @@ export const ValidateRecipients = (
 const HEADER_NAME = /^[A-Za-z0-9!#$%&'*+.^_`|~-]+$/;
 const SECRET_HEADER = /authorization|cookie|api-?key|token|secret|password/i;
 /** Set by the generated flow or by the HTTP client. */
-const RESERVED_HEADERS = [
+export const RESERVED_HEADERS = [
   "host",
   "content-length",
   "content-type",

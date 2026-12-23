@@ -19,6 +19,7 @@ import {
 } from "../events/subscriptions/SubscriptionModel";
 import type { EventSubscriptionDoc } from "../events/subscriptions/SubscriptionModel";
 import { messageBusService } from "../messageBusService";
+import type { Pipeline } from "../pipelines/PipelineModel";
 import { MZingaLogger } from "../utils/MZingaLogger";
 import { TransactionSession } from "../utils/TransactionUtils";
 import { SafeUrl } from "../utils/LogRedaction";
@@ -53,7 +54,10 @@ const RABBITMQ_TARGET = "rabbitmq";
 export const DISPATCHER_MARKER = Symbol.for("mzinga.webhooks.dispatcher");
 
 export type WebHookTarget =
-  { type: "http"; url: string } | { type: "rabbitmq" };
+  | { type: "http"; url: string }
+  | { type: "rabbitmq" }
+  /** Starts a run in Kestra; always through the outbox. */
+  | { type: "pipeline" };
 
 /**
  * 1: the current payload, on `mzinga_events` (frozen in 1.x, decision EV1).
@@ -65,11 +69,13 @@ export type WebHookSubscription = {
   /** Routing key, e.g. HOOKSURL_STORIES_AFTERCHANGE */
   key: string;
   target: WebHookTarget;
-  /** env: HOOKSURL_*; subscription: event-subscriptions (ES1). */
-  source: "env" | "subscription";
+  /** env: HOOKSURL_*; subscription: event-subscriptions (ES1); pipeline: pipelines (KI1). */
+  source: "env" | "subscription" | "pipeline";
   envelopeVersion: EnvelopeVersion;
-  /** Id of the event-subscriptions document */
+  /** Id of the event-subscriptions or pipelines document */
   subscriptionId?: string;
+  /** pipelines only: "create", "update"; afterChange covers both. */
+  operations?: string[];
   /** event-subscriptions only */
   subscriptionKey?: string;
   /** event-subscriptions only: sign v2 HTTP deliveries (ES2). */
@@ -106,6 +112,33 @@ export const BuildHookKey = (
     fieldName ? `_FIELD_${fieldName}` : ""
   }_${hookType}`.toUpperCase();
 
+/**
+ * The events an enabled pipeline starts on, by routing key. afterDelete has no
+ * operation, so it has a key of its own and no filter.
+ */
+export const PipelineEvents = (
+  pipeline: Pipeline,
+): { key: string; operations?: string[] }[] => {
+  const { type, collectionSlug, operations } = pipeline.trigger || {};
+  if (pipeline.enabled !== true || type !== "event" || !collectionSlug) {
+    return [];
+  }
+  const changes = (operations || []).filter((o) => o !== "delete");
+  return [
+    ...(changes.length
+      ? [
+          {
+            key: BuildHookKey(collectionSlug, "afterChange"),
+            operations: changes,
+          },
+        ]
+      : []),
+    ...(operations?.includes("delete")
+      ? [{ key: BuildHookKey(collectionSlug, "afterDelete") }]
+      : []),
+  ];
+};
+
 const ParseTarget = (value: string): WebHookTarget | undefined => {
   const trimmed = (value || "").trim();
   if (!trimmed) {
@@ -135,6 +168,9 @@ export class WebHookRegistry {
   private apiSubscriptions = new Map<string, WebHookSubscription[]>();
   private subscriptionDocs = new Map<string, EventSubscriptionDoc>();
   private subscriptionsLoaded = false;
+  private pipelineSubscriptions = new Map<string, WebHookSubscription[]>();
+  private pipelineDocs = new Map<string, Pipeline>();
+  private pipelinesLoaded = false;
   private revision = 0;
 
   /**
@@ -214,6 +250,41 @@ export class WebHookRegistry {
     this.revision++;
   }
 
+  /** Replaces the pipelines (KI1). Only enabled ones that start on events match. */
+  SetPipelines(docs: Pipeline[] = []): void {
+    const subscriptions = new Map<string, WebHookSubscription[]>();
+    const byId = new Map<string, Pipeline>();
+    for (const doc of docs) {
+      byId.set(String(doc.id), doc);
+      for (const { key, operations } of PipelineEvents(doc)) {
+        const list = subscriptions.get(key) || [];
+        list.push({
+          key,
+          target: { type: "pipeline" },
+          source: "pipeline",
+          envelopeVersion: 2,
+          subscriptionId: String(doc.id),
+          operations,
+        });
+        subscriptions.set(key, list);
+      }
+    }
+    this.pipelineSubscriptions = subscriptions;
+    this.pipelineDocs = byId;
+    this.pipelinesLoaded = true;
+    this.revision++;
+  }
+
+  /** True once SetPipelines has run (the sync loaded them). */
+  HasPipelines(): boolean {
+    return this.pipelinesLoaded;
+  }
+
+  /** The pipeline with this id, enabled or not. */
+  GetPipeline(id: string): Pipeline | undefined {
+    return this.pipelineDocs.get(String(id));
+  }
+
   /** True once SetSubscriptionDocuments has run (the sync loaded them). */
   HasSubscriptionDocuments(): boolean {
     return this.subscriptionsLoaded;
@@ -226,8 +297,8 @@ export class WebHookRegistry {
 
   /**
    * Active subscriptions for a key. Env first, with duplicates of the same
-   * target removed; then every event-subscriptions
-   * entry, never merged with another one (each has its own delivery log).
+   * target removed; then every event-subscriptions and pipelines entry,
+   * never merged with another one (each has its own delivery log).
    */
   Get(key: string): WebHookSubscription[] {
     const normalizedKey = key.toUpperCase();
@@ -244,6 +315,7 @@ export class WebHookRegistry {
       result.push(subscription);
     }
     result.push(...(this.apiSubscriptions.get(normalizedKey) || []));
+    result.push(...(this.pipelineSubscriptions.get(normalizedKey) || []));
     return result;
   }
 
@@ -251,6 +323,7 @@ export class WebHookRegistry {
     const keys = new Set(
       Array.from(this.envSubscriptions.keys()).concat(
         Array.from(this.apiSubscriptions.keys()),
+        Array.from(this.pipelineSubscriptions.keys()),
       ),
     );
     return Array.from(keys).flatMap((key) => this.Get(key));
@@ -395,7 +468,12 @@ export class WebHooks {
       ? `${collectionSlug}.${fieldName}`
       : collectionSlug;
     const dispatch = async (args: HookArgs = {}): Promise<undefined> => {
-      const subscriptions = this.registry.Get(key);
+      const subscriptions = this.registry
+        .Get(key)
+        .filter(
+          ({ operations }) =>
+            !operations || operations.includes(String(args.operation)),
+        );
       if (!subscriptions.length) {
         return undefined;
       }
@@ -515,7 +593,7 @@ export class WebHooks {
         target:
           subscription.target.type === "http"
             ? { type: "http", url: subscription.target.url }
-            : { type: "rabbitmq" },
+            : { type: subscription.target.type },
         envelopeVersion: subscription.envelopeVersion,
         source: subscription.source,
         ...(subscription.subscriptionId
@@ -564,6 +642,12 @@ export class WebHooks {
     envelope: EventEnvelope,
   ): Promise<void> {
     const key = envelope.type;
+    if (subscription.target.type === "pipeline") {
+      MZingaLogger.Instance?.warn(
+        `[WEBHOOKS] ${key}: no outbox. Pipeline ${subscription.subscriptionId} doesn't get event ${envelope.id}.`,
+      );
+      return;
+    }
     if (subscription.target.type === "rabbitmq") {
       if (!this.env.RABBITMQ_URL || this.env.IS_BUILD_PROCESS) {
         MZingaLogger.Instance?.debug(
@@ -643,6 +727,9 @@ export class WebHooks {
           `Failed to publish event to RabbitMQ`,
         );
       }
+      return;
+    }
+    if (subscription.target.type !== "http") {
       return;
     }
     const { url } = subscription.target;
