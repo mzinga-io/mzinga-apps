@@ -8,17 +8,17 @@ import {
   ROLES_SLUG,
   RolesRegistry,
 } from "../utils/RolesRegistry";
+import { RefreshWithChange } from "../utils/TransactionUtils";
 import { Slugs } from "./Slugs";
 
 const access = new AccessUtils();
 
 const isSeeding = (req: any): boolean => req?.context?.rolesSeed === true;
 
-const refreshRegistry = ({ req }) => {
-  RolesRegistry.Refresh(req.payload).catch((error) =>
+const refreshRegistry = ({ req }) =>
+  RefreshWithChange(RolesRegistry, req, (error) =>
     MZingaLogger.Instance?.error(`[ROLES] Refresh failed: ${error}`),
   );
-};
 
 /**
  * Collections whose records refer to roles, checked before a role is deleted.

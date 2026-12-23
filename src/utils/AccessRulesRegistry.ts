@@ -1,8 +1,4 @@
-import {
-  ACCESS_RULES_SLUG,
-  AccessRule,
-  AccessRules,
-} from "./AccessRules";
+import { ACCESS_RULES_SLUG, AccessRule, AccessRules } from "./AccessRules";
 import { FieldPaths } from "./FieldPaths";
 import { MZingaLogger } from "./MZingaLogger";
 
@@ -113,7 +109,9 @@ class Registry {
       if (rule.enabled === false) {
         continue;
       }
-      const collection = collections.find((c) => c.slug === rule.collectionSlug);
+      const collection = collections.find(
+        (c) => c.slug === rule.collectionSlug,
+      );
       const errors = AccessRules.Validate(rule, collection, { graphQLEnabled });
       if (errors.length) {
         this.warnOnce(`Rule "${rule.key}" isn't applied: ${errors.join(" ")}`);
@@ -166,7 +164,12 @@ class Registry {
       had ? AccessRules.Unwrap(current) : undefined,
       target.level,
       (args: any) =>
-        this.Matching(target.collection, operation, target.field, args?.req?.user),
+        this.Matching(
+          target.collection,
+          operation,
+          target.field,
+          args?.req?.user,
+        ),
     );
     this.installed.set(key, {
       ...target,
@@ -204,7 +207,7 @@ class Registry {
   }
 
   /** Reads the enabled rules from the database. */
-  async Load(payload: any): Promise<AccessRule[]> {
+  async Load(payload: any, req?: any): Promise<AccessRule[]> {
     if (!payload?.collections?.[ACCESS_RULES_SLUG]) {
       return [];
     }
@@ -214,12 +217,14 @@ class Registry {
       depth: 0,
       overrideAccess: true,
       pagination: false,
+      ...(req ? { req: Object.create(req) } : {}),
     });
     return (result?.docs || []).map(ToAccessRule);
   }
 
-  async Refresh(payload: any): Promise<void> {
-    const rules = await this.Load(payload);
+  /** With `req`, reads inside the transaction of that request. */
+  async Refresh(payload: any, req?: any): Promise<void> {
+    const rules = await this.Load(payload, req);
     this.loaded = rules;
     this.SetRules(rules, payload?.config);
     this.state = "ready";
@@ -230,7 +235,10 @@ class Registry {
    * loaded at startup, the pod reports not ready until a refresh succeeds;
    * a later failed refresh keeps the last rules.
    */
-  async Start(payload: any, env: { [key: string]: string } = {}): Promise<void> {
+  async Start(
+    payload: any,
+    env: { [key: string]: string } = {},
+  ): Promise<void> {
     this.Stop();
     for (let attempt = 1; attempt <= STARTUP_ATTEMPTS; attempt++) {
       try {
@@ -248,7 +256,8 @@ class Registry {
       }
     }
     const interval =
-      Number(env.ACCESS_RULES_REFRESH_INTERVAL_MS) || DEFAULT_REFRESH_INTERVAL_MS;
+      Number(env.ACCESS_RULES_REFRESH_INTERVAL_MS) ||
+      DEFAULT_REFRESH_INTERVAL_MS;
     this.timer = setInterval(() => {
       this.Refresh(payload).catch((error) =>
         MZingaLogger.Instance?.error(`[ACCESS-RULES] Refresh failed: ${error}`),

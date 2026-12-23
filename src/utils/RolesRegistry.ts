@@ -163,7 +163,8 @@ class Registry {
     );
   }
 
-  async Refresh(payload: any): Promise<void> {
+  /** With `req`, reads inside the transaction of that request. */
+  async Refresh(payload: any, req?: any): Promise<void> {
     if (!payload?.collections?.[ROLES_SLUG]) {
       return;
     }
@@ -172,6 +173,7 @@ class Registry {
       depth: 0,
       overrideAccess: true,
       pagination: false,
+      ...(req ? { req: Object.create(req) } : {}),
     });
     this.SetCustomRoles(result?.docs || []);
   }
