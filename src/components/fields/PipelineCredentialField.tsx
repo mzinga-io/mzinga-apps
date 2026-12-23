@@ -1,0 +1,175 @@
+import {
+  Error as FieldError,
+  FieldDescription,
+  Label,
+  useField,
+  useFormFields,
+} from "mzinga/components/forms";
+import { useConfig } from "mzinga/components/utilities";
+import ReactSelect from "mzinga/dist/admin/components/elements/ReactSelect";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  CredentialDoc,
+  CredentialMismatch,
+  CredentialUse,
+  IsHttpCredential,
+  PIPELINE_CREDENTIALS_SLUG,
+} from "../../pipelines/CredentialModel";
+
+type Props = {
+  path?: string;
+  name: string;
+  label?: string;
+  validate?: (value: unknown, options: unknown) => string | true;
+  /** What it is for; "trigger": the type of the trigger next to it. */
+  custom?: { kind?: string; optional?: boolean };
+  admin?: { description?: string };
+};
+
+/** Shared by the fields of a form, and read again when the tab gets the focus. */
+let shared: Promise<CredentialDoc[]> | null = null;
+
+const load = (url: string): Promise<CredentialDoc[]> => {
+  shared =
+    shared ||
+    fetch(url, { credentials: "include" }).then(async (res) => {
+      if (!res.ok) {
+        throw new Error(`HTTP ${res.status}`);
+      }
+      return (await res.json()).docs;
+    });
+  shared.catch(() => (shared = null));
+  return shared;
+};
+
+const kindOf = (credential: CredentialDoc): string =>
+  IsHttpCredential(credential.type) ? "http" : credential.type;
+
+/**
+ * Chooses a pipeline credential that fits: the right kind and, for a request,
+ * one that may be sent to its server. The stored value is the name.
+ */
+const PipelineCredentialField: React.FC<Props> = (props) => {
+  const { name, label, validate, custom, admin } = props;
+  const path = props.path || name;
+  const config = useConfig();
+  const [credentials, setCredentials] = useState<CredentialDoc[] | null>(null);
+  const [failed, setFailed] = useState(false);
+  const memoizedValidate = useCallback(
+    (value: unknown, options: unknown) =>
+      validate ? validate(value, options) : true,
+    [validate],
+  );
+  const { value, setValue, showError, errorMessage } = useField<string>({
+    path,
+    validate: memoizedValidate,
+  });
+  const sibling = (field: string) => path.replace(/[^.]+$/, "").concat(field);
+  const triggerType = useFormFields(
+    ([fields]) => fields[sibling("type")]?.value as string,
+  );
+  const url = useFormFields(
+    ([fields]) => fields[sibling("url")]?.value as string,
+  );
+  const kind = custom?.kind === "trigger" ? triggerType : custom?.kind;
+  const list = `${config.serverURL}${config.routes.api}/${PIPELINE_CREDENTIALS_SLUG}?limit=0&pagination=false&depth=0&sort=name`;
+
+  useEffect(() => {
+    let isMounted = true;
+    const read = () =>
+      load(list).then(
+        (docs) => {
+          if (isMounted) {
+            setCredentials(docs);
+            setFailed(false);
+          }
+        },
+        () => isMounted && setFailed(true),
+      );
+    // A credential made in another tab is there on return.
+    const readAgain = () => {
+      shared = null;
+      void read();
+    };
+    void read();
+    window.addEventListener("focus", readAgain);
+    return () => {
+      isMounted = false;
+      window.removeEventListener("focus", readAgain);
+    };
+  }, [list]);
+
+  const { options, warning } = useMemo(() => {
+    const problem = (credential: CredentialDoc) =>
+      CredentialMismatch(
+        { name: credential.name, kind, url, field: name } as CredentialUse,
+        credential,
+      );
+    const right = (credentials || []).filter((c) => kindOf(c) === kind);
+    // Before the URL is there, every credential could fit.
+    const fitting = right.filter(
+      (c) => (kind === "http" && !url) || !problem(c),
+    );
+    const chosen = credentials?.find((c) => c.name === value);
+    return {
+      options: fitting.map((c) => ({ label: c.name, value: c.name })),
+      warning:
+        value && credentials
+          ? chosen
+            ? kind === "http" && !url
+              ? null
+              : problem(chosen)
+            : `There is no credential "${value}" that you can use.`
+          : custom?.optional || !credentials
+            ? null
+            : !right.length
+              ? "There is no credential of this kind yet."
+              : !fitting.length
+                ? "No credential may be sent to this server. Add the server to a credential, or make a new one."
+                : null,
+    };
+  }, [credentials, custom?.optional, kind, name, url, value]);
+
+  return (
+    <div
+      className="field-type select"
+      id={`field-${path.replace(/\./g, "__")}`}
+    >
+      <FieldError message={errorMessage} showError={showError} />
+      <Label
+        htmlFor={path}
+        label={label || "Credential"}
+        required={!custom?.optional}
+      />
+      <ReactSelect
+        isClearable
+        isSearchable
+        isLoading={!credentials && !failed}
+        showError={showError}
+        onChange={(option: any) => setValue(option?.value || null)}
+        options={options}
+        value={value ? { label: value, value } : undefined}
+      />
+      {failed && (
+        <p role="alert">
+          The credentials can&apos;t be read. Reload the page to try again.
+        </p>
+      )}
+      {warning && (
+        <p role="status" style={{ color: "var(--theme-warning-600)" }}>
+          {warning}
+        </p>
+      )}
+      <FieldDescription value={value} description={admin?.description} />{" "}
+      <a
+        href={`${config.routes.admin}/collections/${PIPELINE_CREDENTIALS_SLUG}/create`}
+        target="_blank"
+        rel="noreferrer"
+      >
+        New credential (opens in a new tab)
+      </a>
+    </div>
+  );
+};
+
+export default PipelineCredentialField;

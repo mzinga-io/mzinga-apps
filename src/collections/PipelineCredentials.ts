@@ -9,6 +9,7 @@ import type {
   CollectionConfig,
   Field,
 } from "mzinga/types";
+import SecretValueField from "../components/fields/SecretValueField";
 import { CheckUrlPolicy } from "../events/subscriptions/SubscriptionModel";
 import {
   CleanCredential,
@@ -264,9 +265,6 @@ const signInUrl = (value: unknown): true | string => {
     : true;
 };
 
-const SECRET_HELP =
-  "Write only: saved in Kubernetes and never shown again. Empty: unchanged.";
-
 /** Taken out by TakeCredentialSecrets, so the database never has a value. */
 const secret = (
   name: string,
@@ -278,8 +276,7 @@ const secret = (
   type: "text",
   admin: {
     condition: typeIs(...types),
-    autoComplete: "off",
-    description: SECRET_HELP,
+    components: { Field: SecretValueField },
   },
 });
 
@@ -308,7 +305,7 @@ const secretList = (
         {
           name: "value",
           type: "text",
-          admin: { autoComplete: "off", description: SECRET_HELP },
+          admin: { components: { Field: SecretValueField } },
         },
       ],
     },
@@ -579,7 +576,13 @@ const PipelineCredentials: CollectionConfig = {
       label: "Secrets with a value",
       type: "text",
       hasMany: true,
-      admin: { readOnly: true, position: "sidebar" },
+      admin: {
+        readOnly: true,
+        position: "sidebar",
+        description:
+          "Secrets are kept in Kubernetes. Nobody can read them here.",
+        condition: (data) => Boolean(data?.storedSecrets?.length),
+      },
     },
     {
       name: "secretsUpdatedAt",
@@ -587,6 +590,7 @@ const PipelineCredentials: CollectionConfig = {
       admin: {
         readOnly: true,
         position: "sidebar",
+        condition: (data) => Boolean(data?.secretsUpdatedAt),
         date: { pickerAppearance: "dayAndTime" },
       },
     },

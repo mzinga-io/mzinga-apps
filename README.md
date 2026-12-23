@@ -1056,6 +1056,8 @@ A pipeline says what starts a run, how the data is transformed and where the res
 
 Mzinga turns each pipeline into a Kestra flow, about a second after you save it. Kestra's flows always follow Mzinga: changes made in Kestra are overwritten, and an empty Kestra gets all of them again.
 
+In the backoffice, the pipeline form offers only the credentials that fit each place, checks JSONata while you type, and shows the state next to **Enabled**. Users whose only role is `pipelines-admin` see just pipelines and credentials in the menu.
+
 `activation` in each pipeline says whether Kestra has it as it is defined now:
 
 | `activation.status` | Meaning |
