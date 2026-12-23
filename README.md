@@ -254,7 +254,7 @@ Built-in roles are created at startup and can't be changed or deleted:
 | `admin` | Everything, including administration: users, roles, custom entity definitions, event subscriptions, DB indexes, audit log, scheduled tasks, communications. | Yes |
 | `editor` | Create, read, update and delete resources: content (stories, tags, media, files, videos, media galleries, collections), alerts and alert types, forms and form submissions. No administration. | Yes |
 | `mzinga-owner` | On the control-plane instance: create organizations, projects, environments and assets, and manage the ones it owns. Elsewhere, same as `public`. | Yes (Owners only) |
-| `pipelines-admin` | Manage every pipeline and the credentials pipelines use. No other administration. Pipelines are in development: the role has no effect yet. | Yes |
+| `pipelines-admin` | Manage every pipeline and the credentials pipelines use. No other administration. See [Pipelines](#pipelines-in-development). | Yes |
 | `public` | Frontend users, and the default for new users (including users created by SSO). Read, through the API, what isn't available to anonymous users; write nothing. Can't use the backoffice: logging in to the admin panel is refused. | No |
 | `integration` | Applications and service accounts that load data. No global capability: grant access per collection (for example in a custom entity's `accessByRoles`). | No |
 
@@ -266,7 +266,7 @@ Built-in roles are created at startup and can't be changed or deleted:
 | **Can create, edit and delete content** (`contentWrite`) | Writing resources and reading drafts, form submissions and version history (built-in: `admin`, `editor`). |
 | **Can manage their own API key** (`apiKeySelfService`) | Enabling, disabling and changing the user's own API key. Admins can always manage every user's key. |
 | **Can read the audit log** (`auditRead`) | Reading the audit log, in the backoffice and through the management API. Admins can always read it. |
-| **Can define pipelines** (`pipelines`) | Creating pipelines, and changing, running and deleting the ones the user owns (built-in: `admin` and `pipelines-admin`, for every pipeline). No effect yet. |
+| **Can define pipelines** (`pipelines`) | Creating pipelines, and changing, running and deleting the ones the user owns (built-in: `admin` and `pipelines-admin`, for every pipeline). See [Pipelines](#pipelines-in-development). |
 
 The management API lists roles read-only: `GET /api/management/v1/roles` (built-in and custom roles with all their capabilities) and `GET /api/management/v1/roles/:id`, for admins.
 
@@ -278,7 +278,7 @@ A role without capabilities grants nothing on its own: use it in custom entity `
 
 Mzinga records changes to administration collections and operations in the **Audit log** collection (Admin group, `audit-log`). Nobody can create, change or delete entries through the API, GraphQL or the backoffice, admins included: only Mzinga writes them.
 
-- **Recorded:** creates, updates and deletes of roles, API clients, access rules, event subscriptions, DB indexes and custom entity definitions; role changes on users; instance restarts; signing secret rotations, test events, delivery replays and reads of delivery bodies.
+- **Recorded:** creates, updates and deletes of roles, API clients, access rules, event subscriptions, DB indexes, pipelines and custom entity definitions; role changes on users; instance restarts; signing secret rotations, test events, delivery replays and reads of delivery bodies.
 - **Each entry:** time, action, collection and document ID, outcome, actor (user, API client or system), origin and correlation ID (from `X-Correlation-Id`, or the trace ID), the changed fields with their old and new values, and details. Secrets (keys, passwords, tokens, signing secrets) are always shown as `[redacted]`. Long values are cut at 300 characters; for custom entity definitions, `details.definitionChanges` lists what changed field by field, and a deletion keeps the whole definition in `details.definition`.
 - **Reading:** admins and roles with **Can read the audit log**, in the backoffice or with `GET /api/management/v1/audit-log` (filters `action`, `collection`, `documentId`, `actor`, `outcome`, `correlationId`, `since`, `until`; newest first) and `GET /api/management/v1/audit-log/:id`. To stream entries to a SIEM, subscribe to the `audit-log` collection like any other.
 - **Retention:** `AUDIT_LOG_RETENTION_DAYS` (default 365; `0` keeps entries forever). It applies to entries written after the change.
@@ -1006,6 +1006,44 @@ Each entry in **Admin → Scheduled Tasks** has a cron `schedule` (5 fields, min
 | `SCHEDULER_INTERVAL_MS` | `60000` | How often the loop looks for due tasks (at least 1000). |
 
 The Helm chart's `time-based-executions` CronJob, which touched every task every 5 minutes with an API key, isn't needed any more: running both fires each task twice.
+
+## Pipelines (in development)
+
+> Part of Mzinga 2.3. **Pipelines can be defined, but they don't run yet.** Off by default: with `KESTRA_ENABLED=true` on api and backoffice, Mzinga adds the **Pipelines** collection (`/api/pipelines`). Without it, nothing changes.
+
+A pipeline says what starts a run, how the data is transformed and where the result goes. [Kestra](https://kestra.io) will run it; users only work in Mzinga.
+
+| Part | Choices |
+|---|---|
+| `trigger` | `event` (records created, updated or deleted in a collection), `schedule` (cron), `amqp` (queue), `kafka` (topic). Optional `condition`: a JSONata expression that must be true |
+| `steps` | [JSONata](https://docs.jsonata.org) expressions, one after the other (up to 20) |
+| `publications` | One to ten: `mzinga` (a collection with an [external ID](#bulk-upsert-by-external-id)), `http`, `amqp`, `kafka`, `email` |
+| `onError` | Email addresses to notify |
+
+```json
+{
+  "name": "Active contacts to the CRM",
+  "enabled": true,
+  "trigger": {
+    "type": "event",
+    "collectionSlug": "contacts",
+    "operations": ["create", "update"],
+    "condition": "data.doc.active = true"
+  },
+  "steps": [
+    { "name": "Map", "expression": "{ \"code\": data.doc.id, \"fullName\": data.doc.first & \" \" & data.doc.last }" }
+  ],
+  "publications": [
+    { "blockType": "http", "url": "https://crm.example.com/contacts", "method": "POST", "credential": "crm" }
+  ]
+}
+```
+
+- **Who:** `admin` and `pipelines-admin` work with every pipeline. A custom role with **Can define pipelines** sees, changes and deletes only the ones its users own. The owner is who created the pipeline; only `admin` and `pipelines-admin` can change it.
+- **Collections:** a pipeline can't read from or write to administration collections (such as users, roles, API clients, the audit log or communications). It can use every other collection, so give the capability with that in mind.
+- **Credentials** are referenced by name. Passwords and keys don't belong in a pipeline: URLs with a password and headers such as `Authorization` are refused.
+- **No Kestra expressions:** `{{`, `{%` and `{#` are refused in every text.
+- **Versions:** the last 50 are kept. Restoring one brings back the definition; the owner and `enabled` stay as they are.
 
 ## Bulk upsert by external ID
 

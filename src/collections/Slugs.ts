@@ -1,4 +1,5 @@
 import { ConfigLoader } from "../configs/ConfigLoader";
+import { PIPELINES_SLUG } from "../pipelines/PipelineModel";
 import { SCHEDULED_TASKS_SLUG } from "../scheduler/SchedulerConstants";
 const Env = ConfigLoader?.LoadEnv() || {};
 
@@ -35,6 +36,7 @@ const Slugs = {
   AdminDBIndexes: "admin-dbindexes",
   EventSubscriptions: "event-subscriptions",
   ScheduledTasks: SCHEDULED_TASKS_SLUG,
+  Pipelines: PIPELINES_SLUG,
   GetCollections() {
     return Env.PAYLOAD_PUBLIC_SLUGS_COLLECTIONS || "collections";
   },
