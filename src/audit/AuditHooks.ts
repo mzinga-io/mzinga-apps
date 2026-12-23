@@ -50,6 +50,7 @@ export const AuditedCollections = (): Record<string, AuditSettings> => ({
   [Slugs.AccessRules]: {},
   [Slugs.EventSubscriptions]: {},
   [Slugs.AdminDBIndexes]: {},
+  [Slugs.Pipelines]: {},
   [Slugs.GetCollections()]: {},
   [Slugs.CustomEntities]: {
     only: DEFINITION_FIELDS,

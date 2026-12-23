@@ -1,0 +1,248 @@
+import jsonata from "jsonata";
+
+/**
+ * Pipelines (KI1): what starts a run, what happens to the data and where the
+ * result goes. Mzinga turns each one into a Kestra flow. No Mzinga imports, so
+ * this is safe in the admin bundle and for the flow generator.
+ */
+export const PIPELINES_SLUG = "pipelines";
+
+/** Pipelines exist only when `KESTRA_ENABLED` is on (default off). */
+export const ArePipelinesEnabled = (
+  env: Record<string, unknown> | undefined,
+): boolean =>
+  ["true", "1"].includes(
+    String(env?.KESTRA_ENABLED ?? "")
+      .trim()
+      .toLowerCase(),
+  );
+
+export const TRIGGER_TYPES = ["event", "schedule", "amqp", "kafka"] as const;
+export type TriggerType = (typeof TRIGGER_TYPES)[number];
+
+export const EVENT_OPERATIONS = ["create", "update", "delete"] as const;
+export type EventOperation = (typeof EVENT_OPERATIONS)[number];
+
+export const HTTP_METHODS = ["POST", "PUT", "PATCH", "DELETE"] as const;
+
+export const MAX_STEPS = 20;
+export const MAX_PUBLICATIONS = 10;
+export const MAX_RECIPIENTS = 50;
+export const MAX_EXPRESSION_LENGTH = 20_000;
+
+export type PipelineTrigger = {
+  type: TriggerType;
+  collectionSlug?: string | null;
+  operations?: EventOperation[] | null;
+  schedule?: string | null;
+  timezone?: string | null;
+  queue?: string | null;
+  topic?: string | null;
+  credential?: string | null;
+  condition?: string | null;
+};
+
+export type PipelineStep = { id?: string; name: string; expression: string };
+
+export type PipelinePublication = { id?: string } & (
+  | { blockType: "mzinga"; collectionSlug: string }
+  | {
+      blockType: "http";
+      url: string;
+      method: (typeof HTTP_METHODS)[number];
+      headers?: { name: string; value: string }[] | null;
+      credential?: string | null;
+    }
+  | {
+      blockType: "amqp";
+      exchange?: string | null;
+      routingKey?: string | null;
+      credential: string;
+    }
+  | { blockType: "kafka"; topic: string; credential: string }
+  | {
+      blockType: "email";
+      to: string[];
+      subject: string;
+      credential: string;
+    }
+);
+
+export type Pipeline = {
+  id: string;
+  name: string;
+  description?: string | null;
+  enabled?: boolean | null;
+  owner?: unknown;
+  trigger: PipelineTrigger;
+  steps?: PipelineStep[] | null;
+  publications: PipelinePublication[];
+  onError?: { emails?: string[] | null; credential?: string | null } | null;
+};
+
+/** The trigger fields each type uses; the others are emptied on save. */
+const TRIGGER_FIELDS: Record<TriggerType, (keyof PipelineTrigger)[]> = {
+  event: ["collectionSlug", "operations"],
+  schedule: ["schedule", "timezone"],
+  amqp: ["queue", "credential"],
+  kafka: ["topic", "credential"],
+};
+
+/** Leaves nothing behind from a trigger type chosen before. */
+export const CleanTrigger = (
+  trigger: Partial<PipelineTrigger>,
+): Partial<PipelineTrigger> => {
+  const used = TRIGGER_FIELDS[trigger.type as TriggerType];
+  if (!used) {
+    return trigger;
+  }
+  const cleaned: Record<string, unknown> = { ...trigger };
+  for (const field of Object.values(TRIGGER_FIELDS).flat()) {
+    if (!used.includes(field)) {
+      cleaned[field] = field === "operations" ? [] : null;
+    }
+  }
+  return cleaned as Partial<PipelineTrigger>;
+};
+
+export type Problem = { field: string; message: string };
+
+/**
+ * Kestra expressions can read every secret and send requests from inside the
+ * cluster, so users never write them (K17).
+ */
+const KESTRA_EXPRESSION = /\{[{%#]/;
+
+export const EXPRESSION_REFUSED =
+  "{{, {% and {# are not allowed. In JSONata, put a space after the first brace.";
+
+/** Every text in the definition, object keys included, that holds a Kestra expression. */
+export const FindKestraExpressions = (value: unknown, path = ""): Problem[] => {
+  if (typeof value === "string") {
+    return KESTRA_EXPRESSION.test(value)
+      ? [{ field: path, message: EXPRESSION_REFUSED }]
+      : [];
+  }
+  if (!value || typeof value !== "object" || value instanceof Date) {
+    return [];
+  }
+  return Object.entries(value).flatMap(([key, child]) => [
+    ...(KESTRA_EXPRESSION.test(key)
+      ? [{ field: path, message: EXPRESSION_REFUSED }]
+      : []),
+    ...FindKestraExpressions(child, path ? `${path}.${key}` : key),
+  ]);
+};
+
+/** Syntax only: nothing is evaluated here. */
+export const ValidateJsonata = (value: unknown): true | string => {
+  if (typeof value !== "string" || !value.trim()) {
+    return "A JSONata expression is required.";
+  }
+  if (value.length > MAX_EXPRESSION_LENGTH) {
+    return `Use at most ${MAX_EXPRESSION_LENGTH} characters.`;
+  }
+  try {
+    jsonata(value);
+    return true;
+  } catch (error) {
+    const { message, position } = error as {
+      message?: string;
+      position?: number;
+    };
+    return `Not valid JSONata${
+      typeof position === "number" ? ` (at character ${position})` : ""
+    }: ${message}`;
+  }
+};
+
+const CREDENTIAL_NAME = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
+
+/** Credentials are referenced by name; their values are never in a pipeline. */
+export const ValidateCredentialName = (
+  value: unknown,
+  required: boolean,
+): true | string => {
+  if (value === undefined || value === null || value === "") {
+    return required ? "A credential is required." : true;
+  }
+  return typeof value === "string" && CREDENTIAL_NAME.test(value)
+    ? true
+    : "Use the credential's name: 1 to 63 lower-case letters, digits and dashes.";
+};
+
+const CONTROL_CHARACTERS = /\p{Cc}/u;
+
+/** Queues, exchanges and routing keys (AMQP allows 255 bytes). */
+export const ValidateAmqpName = (
+  value: unknown,
+  required: boolean,
+): true | string => {
+  if (value === undefined || value === null || value === "") {
+    return required ? "This field is required." : true;
+  }
+  return typeof value === "string" &&
+    new TextEncoder().encode(value).length <= 255 &&
+    !CONTROL_CHARACTERS.test(value)
+    ? true
+    : "Use at most 255 bytes and no control characters.";
+};
+
+export const ValidateTopic = (value: unknown): true | string =>
+  typeof value === "string" &&
+  /^[A-Za-z0-9._-]{1,249}$/.test(value) &&
+  value !== "." &&
+  value !== ".."
+    ? true
+    : "Use 1 to 249 letters, digits, dots, underscores and dashes.";
+
+const EMAIL = /^[^\s@,;<>"]+@[^\s@,;<>"]+$/;
+
+export const ValidateRecipients = (
+  value: unknown,
+  required: boolean,
+): true | string => {
+  const list = Array.isArray(value) ? value : value ? [value] : [];
+  if (!list.length) {
+    return required ? "At least one email address is required." : true;
+  }
+  if (list.length > MAX_RECIPIENTS) {
+    return `Use at most ${MAX_RECIPIENTS} email addresses.`;
+  }
+  const invalid = list.filter((v) => typeof v !== "string" || !EMAIL.test(v));
+  return invalid.length ? `Not an email address: ${invalid.join(", ")}` : true;
+};
+
+const HEADER_NAME = /^[A-Za-z0-9!#$%&'*+.^_`|~-]+$/;
+const SECRET_HEADER = /authorization|cookie|api-?key|token|secret|password/i;
+/** Set by the generated flow or by the HTTP client. */
+const RESERVED_HEADERS = [
+  "host",
+  "content-length",
+  "content-type",
+  "transfer-encoding",
+  "connection",
+  "idempotency-key",
+  "x-mzinga-hops",
+  "x-mzinga-origin",
+  "x-correlation-id",
+];
+
+export const ValidateHeaderName = (value: unknown): true | string => {
+  if (typeof value !== "string" || !HEADER_NAME.test(value)) {
+    return "Not a valid header name.";
+  }
+  if (RESERVED_HEADERS.includes(value.toLowerCase())) {
+    return `"${value}" is set by Mzinga.`;
+  }
+  // Header values are readable by everyone who can read the pipeline.
+  if (SECRET_HEADER.test(value)) {
+    return `"${value}" looks like a secret: use a credential.`;
+  }
+  return true;
+};
+
+export const ValidateHeaderValue = (value: unknown): true | string =>
+  typeof value === "string" && value && !CONTROL_CHARACTERS.test(value)
+    ? true
+    : "A value without line breaks is required.";

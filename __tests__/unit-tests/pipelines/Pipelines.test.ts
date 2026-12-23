@@ -1,0 +1,326 @@
+import Pipelines, {
+  ADMINISTRATION_COLLECTIONS,
+  CheckDefinition,
+  KeepStateOnRestore,
+  SetOwner,
+  ValidateTargetCollection,
+} from "../../../src/collections/Pipelines";
+import {
+  ArePipelinesEnabled,
+  CleanTrigger,
+  FindKestraExpressions,
+  ValidateAmqpName,
+  ValidateCredentialName,
+  ValidateHeaderName,
+  ValidateHeaderValue,
+  ValidateJsonata,
+  ValidateRecipients,
+  ValidateTopic,
+} from "../../../src/pipelines/PipelineModel";
+import { RolesRegistry } from "../../../src/utils/RolesRegistry";
+
+const user = (role: string, id = "u1", collection = "users") => ({
+  id,
+  roles: [role],
+  collection,
+});
+const args = (u?: unknown) => ({ req: { user: u, context: {} } }) as any;
+
+describe("pipelines", () => {
+  beforeEach(() =>
+    RolesRegistry.SetCustomRoles([
+      { id: "integrator", pipelines: true },
+      { id: "reader" },
+    ]),
+  );
+  afterEach(() => RolesRegistry.SetCustomRoles([]));
+
+  describe("flag", () => {
+    const slugs = (value?: string) => {
+      const before = process.env.KESTRA_ENABLED;
+      if (value === undefined) delete process.env.KESTRA_ENABLED;
+      else process.env.KESTRA_ENABLED = value;
+      let result: string[] = [];
+      jest.isolateModules(() => {
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
+        result = require("../../../src/collections").collections.map(
+          (c: any) => c.slug,
+        );
+      });
+      if (before === undefined) delete process.env.KESTRA_ENABLED;
+      else process.env.KESTRA_ENABLED = before;
+      return result;
+    };
+    it("registers the collection only when it is on", () => {
+      expect(slugs()).not.toContain("pipelines");
+      expect(slugs("false")).not.toContain("pipelines");
+      expect(slugs("true")).toContain("pipelines");
+    });
+    it("accepts true and 1", () => {
+      expect(
+        ["true", " TRUE ", "1"].map((v) =>
+          ArePipelinesEnabled({ KESTRA_ENABLED: v }),
+        ),
+      ).toEqual([true, true, true]);
+      expect(
+        ["", "0", "no", undefined].some((v) =>
+          ArePipelinesEnabled({ KESTRA_ENABLED: v }),
+        ),
+      ).toBe(false);
+      expect(ArePipelinesEnabled(undefined)).toBe(false);
+    });
+  });
+
+  describe("access", () => {
+    const access = Pipelines.access as any;
+    it("gives admin and pipelines-admin every pipeline", () => {
+      for (const role of ["admin", "pipelines-admin"]) {
+        for (const op of [
+          "create",
+          "read",
+          "update",
+          "delete",
+          "readVersions",
+        ]) {
+          expect(access[op](args(user(role)))).toBe(true);
+        }
+      }
+    });
+    it("limits custom roles to the pipelines they own, versions included", () => {
+      const a = args(user("integrator"));
+      expect(access.create(a)).toBe(true);
+      for (const op of ["read", "update", "delete"]) {
+        expect(access[op](a)).toEqual({ owner: { equals: "u1" } });
+      }
+      expect(access.readVersions(a)).toEqual({
+        "parent.owner": { equals: "u1" },
+      });
+    });
+    it("refuses everyone else", () => {
+      for (const u of [
+        undefined,
+        user("editor"),
+        user("public"),
+        user("reader"),
+      ]) {
+        for (const op of [
+          "create",
+          "read",
+          "update",
+          "delete",
+          "readVersions",
+        ]) {
+          expect(access[op](args(u))).toBe(false);
+        }
+      }
+    });
+  });
+
+  describe("owner", () => {
+    const run = (u: any, data: any, operation = "create", originalDoc?: any) =>
+      SetOwner({ ...args(u), data, operation, originalDoc } as any) as any;
+    it("is always the creator for a custom role", () => {
+      expect(run(user("integrator"), { owner: "u2" }).owner).toBe("u1");
+    });
+    it("can be chosen by pipelines-admin, and defaults to the creator", () => {
+      expect(run(user("pipelines-admin"), { owner: "u2" }).owner).toBe("u2");
+      expect(run(user("pipelines-admin"), {}).owner).toBe("u1");
+    });
+    it("can't be changed by a custom role", () => {
+      expect(
+        run(user("integrator"), { owner: "u2" }, "update", {
+          owner: { id: "u1" },
+        }).owner,
+      ).toBe("u1");
+      expect(
+        run(user("pipelines-admin"), { owner: "u2" }, "update", { owner: "u1" })
+          .owner,
+      ).toBe("u2");
+    });
+    it("is a person: API clients get none, and need pipelines-admin", () => {
+      expect(
+        run(user("pipelines-admin", "c1", "api-clients"), {}).owner,
+      ).toBeUndefined();
+      expect(() => run(user("integrator", "c1", "api-clients"), {})).toThrow(
+        /pipelines-admin/,
+      );
+    });
+  });
+
+  describe("restoring a version", () => {
+    const restore = (doc: any, previousDoc: any, context = {}) => {
+      const updateOne = jest.fn();
+      const result = KeepStateOnRestore({
+        doc,
+        previousDoc,
+        operation: "update",
+        req: { context, payload: { db: { updateOne } } },
+      } as any);
+      return { updateOne, result };
+    };
+    it("keeps the owner and enabled", async () => {
+      const { updateOne, result } = restore(
+        { id: "p", name: "old", owner: "u1", enabled: true },
+        { id: "p", name: "new", owner: { id: "u2" }, enabled: false },
+      );
+      expect(await result).toEqual({
+        id: "p",
+        name: "old",
+        owner: "u2",
+        enabled: false,
+      });
+      expect(updateOne).toHaveBeenCalledWith(
+        expect.objectContaining({
+          id: "p",
+          data: { owner: "u2", enabled: false },
+        }),
+      );
+    });
+    it("leaves normal changes alone", async () => {
+      const req = args(user("pipelines-admin")).req;
+      SetOwner({
+        req,
+        data: { owner: "u2" },
+        operation: "update",
+        originalDoc: { owner: "u1" },
+      } as any);
+      const { updateOne, result } = restore(
+        { id: "p", owner: "u2" },
+        { owner: "u1" },
+        req.context,
+      );
+      expect((await result).owner).toBe("u2");
+      expect(updateOne).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("Kestra expressions", () => {
+    it("are found in every text, with the path", () => {
+      const found = FindKestraExpressions({
+        name: "{{ secret('X') }}",
+        steps: [{ expression: "ok" }, { expression: "a{%b" }],
+        publications: [{ headers: [{ value: "{# x" }] }],
+        onError: { emails: ["a@example.com"] },
+        count: 1,
+        when: new Date(),
+        nothing: null,
+      }).map((p) => p.field);
+      expect(found).toEqual([
+        "name",
+        "steps.1.expression",
+        "publications.0.headers.0.value",
+      ]);
+    });
+    it("are found in object keys", () => {
+      expect(FindKestraExpressions({ a: { "{{x}}": 1 } })).toHaveLength(1);
+    });
+    it("leave JSONata objects alone", () => {
+      expect(FindKestraExpressions('{"a":{"b":{"c":1}}}')).toEqual([]);
+    });
+    it("stop the save", () => {
+      expect(() =>
+        CheckDefinition({ data: { description: "{{ x }}" } } as any),
+      ).toThrow();
+    });
+  });
+
+  it("empties the fields of other trigger types", () => {
+    expect(
+      CleanTrigger({
+        type: "schedule",
+        schedule: "0 2 * * *",
+        collectionSlug: "x",
+        operations: ["create"],
+        queue: "q",
+        condition: "true",
+      }),
+    ).toMatchObject({
+      type: "schedule",
+      schedule: "0 2 * * *",
+      collectionSlug: null,
+      operations: [],
+      queue: null,
+      topic: null,
+      condition: "true",
+    });
+  });
+
+  describe("target collection", () => {
+    const collections = {
+      crm: {
+        config: {
+          slug: "crm",
+          fields: [{ name: "code", type: "text" }],
+          custom: { externalIdField: "code" },
+        },
+      },
+      broken: {
+        config: {
+          slug: "broken",
+          fields: [],
+          custom: { externalIdField: "code" },
+        },
+      },
+      plain: { config: { slug: "plain", fields: [] } },
+      users: { config: { slug: "users", fields: [] } },
+    };
+    const check = (slug: unknown) =>
+      ValidateTargetCollection(slug, { payload: { collections } } as any);
+    it("needs an external ID", () => {
+      expect(check("crm")).toBe(true);
+      expect(check("plain")).toMatch(/externalIdField/);
+      expect(check("broken")).toMatch(/externalIdField/);
+      expect(check("missing")).toMatch(/not a collection/);
+    });
+    it("is never an administration collection", () => {
+      expect(check("users")).toMatch(/can't be chosen/);
+      for (const slug of [
+        "users",
+        "roles",
+        "api-clients",
+        "access-rules",
+        "audit-log",
+        "event-subscriptions",
+        "customEntities",
+        "pipelines",
+      ]) {
+        expect(ADMINISTRATION_COLLECTIONS).toContain(slug);
+      }
+    });
+  });
+
+  it("checks JSONata syntax", () => {
+    expect(ValidateJsonata('{"a": data.doc.b & "x"}')).toBe(true);
+    expect(ValidateJsonata("data.")).toMatch(/Not valid JSONata/);
+    expect(ValidateJsonata(" ")).toMatch(/required/);
+    expect(ValidateJsonata("1".repeat(20_001))).toMatch(/at most/);
+  });
+
+  it("checks names, addresses and headers", () => {
+    expect(ValidateCredentialName("crm-prod", true)).toBe(true);
+    expect(ValidateCredentialName("", false)).toBe(true);
+    expect(ValidateCredentialName("", true)).not.toBe(true);
+    expect(ValidateCredentialName("CRM key", true)).not.toBe(true);
+    expect(ValidateAmqpName("orders.#", true)).toBe(true);
+    expect(ValidateAmqpName("a\nb", true)).not.toBe(true);
+    expect(ValidateAmqpName("é".repeat(128), true)).not.toBe(true);
+    expect(ValidateTopic("orders.v1")).toBe(true);
+    expect(ValidateTopic("a b")).not.toBe(true);
+    expect(ValidateRecipients(["a@example.com"], true)).toBe(true);
+    expect(ValidateRecipients(["a@example.com, b@example.com"], true)).not.toBe(
+      true,
+    );
+    expect(ValidateRecipients([], true)).not.toBe(true);
+    expect(ValidateHeaderName("X-Source")).toBe(true);
+    for (const name of [
+      "Authorization",
+      "X-Api-Key",
+      "Host",
+      "bad name",
+      "X-Mzinga-Hops",
+    ]) {
+      expect(ValidateHeaderName(name)).not.toBe(true);
+    }
+    expect(ValidateHeaderValue("a\r\nX: y")).not.toBe(true);
+  });
+});
