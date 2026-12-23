@@ -29,6 +29,17 @@ const hasAnyRole = (user: Partial<User> | undefined, roles: string[]) => {
   return Boolean(user?.roles?.some((r) => roles.includes(r)));
 };
 
+/** Manages pipelines and has no other role. */
+export const IsOnlyPipelinesAdmin = (
+  user: object | null | undefined,
+): boolean => {
+  const { roles: value } = (user || {}) as { roles?: unknown };
+  const roles = Array.isArray(value) ? value : [];
+  return (
+    roles.length > 0 && roles.every((role) => role === Roles.PipelinesAdmin)
+  );
+};
+
 /**
  * Roles with a capability: the built-in roles that have it, plus the custom
  * roles from the `roles` collection that have it.

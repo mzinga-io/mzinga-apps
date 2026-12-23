@@ -522,6 +522,12 @@ describe("activation in the collection", () => {
     expect(CheckDefinition({ data } as any)).toEqual({ name: "a" });
   });
 
+  it("is on the document itself, so that lists have it too", async () => {
+    const doc = pipeline("a");
+    await AddActivation({ doc, req: { payload: { db: {} } } } as any);
+    expect(doc.activation).toBeDefined();
+  });
+
   it("still shows the pipeline when the state can't be read", async () => {
     const req: any = { payload: { db: {} } };
     expect(

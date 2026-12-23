@@ -9,7 +9,14 @@ import type {
   CollectionBeforeValidateHook,
   CollectionConfig,
   Field,
+  TextField,
 } from "mzinga/types";
+import JsonataField from "../components/fields/JsonataField";
+import PipelineActivationField, {
+  PipelineActivationCell,
+} from "../components/fields/PipelineActivationField";
+import PipelineCredentialField from "../components/fields/PipelineCredentialField";
+import PipelineInputHelpField from "../components/fields/PipelineInputHelpField";
 import { CheckUrlPolicy } from "../events/subscriptions/SubscriptionModel";
 import {
   CollectionSlugField,
@@ -167,7 +174,9 @@ export const AddActivation: CollectionAfterReadHook = async ({ doc, req }) => {
       `[PIPELINES] Could not read the state of the flows: ${error}`,
     );
   }
-  return { ...doc, activation: ActivationOf(doc, states) };
+  // Not a copy: in lists, core drops it when a later hook returns nothing.
+  doc.activation = ActivationOf(doc, states);
+  return doc;
 };
 
 type ValidateArgs = {
@@ -267,13 +276,26 @@ const forTrigger =
   (value: unknown, args: any): true | string =>
     types.includes(args?.siblingData?.type) ? validate(value, args) : true;
 
-const credentialField = (required: boolean, description: string): Field => ({
-  name: "credential",
-  type: "text",
-  validate: ((value: unknown) =>
-    ValidateCredentialName(value, required)) as any,
-  admin: { description },
-});
+/** `kind`: the credentials offered; "trigger" follows the trigger's type. */
+const credentialField = (
+  kind: "http" | "amqp" | "kafka" | "smtp" | "trigger",
+  required: boolean,
+  description?: string,
+  field: Partial<TextField> = {},
+): Field =>
+  ({
+    name: "credential",
+    type: "text",
+    validate: ((value: unknown) =>
+      ValidateCredentialName(value, required)) as any,
+    custom: { kind, optional: !required },
+    ...field,
+    admin: {
+      ...field.admin,
+      description,
+      components: { Field: PipelineCredentialField },
+    },
+  }) as Field;
 
 const pipelineCollection = (description?: string): any => ({
   ...CollectionSlugField({ description }),
@@ -293,7 +315,7 @@ const optionalJsonata = (
   type: "code",
   validate: ((value: unknown) =>
     value ? ValidateJsonata(value) : true) as any,
-  admin: { description },
+  admin: { description, components: { Field: JsonataField } },
 });
 
 const messageField = (description: string): Field =>
@@ -303,6 +325,7 @@ const messageField = (description: string): Field =>
 const requestFields = (methods: readonly string[]): Field[] => [
   {
     name: "url",
+    label: "URL",
     type: "text",
     required: true,
     validate: ValidateHttpUrl as any,
@@ -340,7 +363,7 @@ const requestFields = (methods: readonly string[]): Field[] => [
       },
     ],
   },
-  credentialField(false, "Optional. How to sign in to the API."),
+  credentialField("http", false, "Optional. How to sign in to the API."),
   optionalJsonata(
     "request",
     "Variable parts (JSONata)",
@@ -377,6 +400,7 @@ const steps: Block[] = [
         type: "code",
         required: true,
         validate: ValidateJsonata as any,
+        admin: { components: { Field: JsonataField } },
       },
     ],
   },
@@ -456,7 +480,7 @@ const publications: Block[] = [
         },
       },
       messageField("Optional. Returns routingKey and body."),
-      credentialField(true, "Name of the credential with the connection."),
+      credentialField("amqp", true),
     ],
   },
   {
@@ -471,7 +495,7 @@ const publications: Block[] = [
         validate: ValidateTopic as any,
       },
       messageField("Optional. Returns key and body."),
-      credentialField(true, "Name of the credential with the connection."),
+      credentialField("kafka", true),
     ],
   },
   {
@@ -498,7 +522,7 @@ const publications: Block[] = [
             : "A subject is required.") as any,
       },
       messageField("Optional. Returns subject and body."),
-      credentialField(true, "Name of the credential with the mail server."),
+      credentialField("smtp", true, "The mail server."),
     ],
   },
 ];
@@ -513,7 +537,7 @@ const Pipelines: CollectionConfig = {
   labels: { singular: "Pipeline", plural: "Pipelines" },
   admin: {
     useAsTitle: "name",
-    defaultColumns: ["name", "enabled", "trigger.type", "owner", "updatedAt"],
+    defaultColumns: ["name", "activation", "owner", "updatedAt"],
     group: "Pipelines",
     description:
       "What starts a run, how the data is transformed and where the result goes.",
@@ -551,6 +575,20 @@ const Pipelines: CollectionConfig = {
       },
     },
     {
+      name: "activation",
+      label: "State in Kestra",
+      type: "json",
+      access: { create: () => false, update: () => false },
+      admin: {
+        position: "sidebar",
+        readOnly: true,
+        components: {
+          Field: PipelineActivationField,
+          Cell: PipelineActivationCell,
+        },
+      },
+    },
+    {
       name: "owner",
       type: "relationship",
       relationTo: Slugs.Users,
@@ -565,13 +603,6 @@ const Pipelines: CollectionConfig = {
         description:
           "Users with a custom role see and change only the pipelines they own.",
       },
-    },
-    {
-      name: "activation",
-      label: "State in Kestra",
-      type: "json",
-      access: { create: () => false, update: () => false },
-      admin: { position: "sidebar", readOnly: true },
     },
     {
       name: "trigger",
@@ -658,17 +689,12 @@ const Pipelines: CollectionConfig = {
           validate: forTrigger(["kafka"], ValidateTopic) as any,
           admin: { condition: triggerIs("kafka") },
         },
-        {
-          name: "credential",
-          type: "text",
+        credentialField("trigger", true, undefined, {
           validate: forTrigger(["amqp", "kafka"], (value) =>
             ValidateCredentialName(value, true),
           ) as any,
-          admin: {
-            condition: triggerIs("amqp", "kafka"),
-            description: "Name of the credential with the connection.",
-          },
-        },
+          admin: { condition: triggerIs("amqp", "kafka") },
+        }),
         {
           name: "condition",
           label: "Only when (JSONata)",
@@ -676,11 +702,17 @@ const Pipelines: CollectionConfig = {
           validate: ((value: unknown) =>
             value ? ValidateJsonata(value) : true) as any,
           admin: {
+            components: { Field: JsonataField },
             description:
               'Optional. The run continues only when this is true, e.g. data.doc.status = "active".',
           },
         },
       ],
+    },
+    {
+      name: "inputHelp",
+      type: "ui",
+      admin: { components: { Field: PipelineInputHelpField } },
     },
     {
       name: "steps",
@@ -714,18 +746,18 @@ const Pipelines: CollectionConfig = {
           validate: ((value: unknown) =>
             ValidateRecipients(value, false)) as any,
         },
-        {
-          name: "credential",
-          type: "text",
-          validate: ((value: unknown, { siblingData }: any) =>
-            ValidateCredentialName(
-              value,
-              Boolean(siblingData?.emails?.length),
-            )) as any,
-          admin: {
-            description: "Name of the credential with the mail server.",
+        credentialField(
+          "smtp",
+          false,
+          "The mail server. Needed when someone is notified.",
+          {
+            validate: ((value: unknown, { siblingData }: any) =>
+              ValidateCredentialName(
+                value,
+                Boolean(siblingData?.emails?.length),
+              )) as any,
           },
-        },
+        ),
       ],
     },
   ],
