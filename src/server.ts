@@ -15,7 +15,6 @@ import payload from "mzinga";
 import type { Collection } from "mzinga/dist/collections/config/types";
 import payloadPkg from "mzinga/package.json";
 import { PayloadRequest } from "mzinga/types";
-import net from "net";
 import path from "path";
 import vm from "vm";
 import { RegisterApiDocs } from "./apiDocs/ApiDocs";
@@ -51,6 +50,7 @@ import { MonacoLanguageFiles } from "./utils/MonacoLanguageFiles";
 import { RunExclusive } from "./upgrade/LegacyMigrations";
 import { messageBusService } from "./messageBusService";
 import { DBUtils } from "./utils/DBUtils";
+import { DatabaseReady, type PingableDatabase } from "./utils/DatabaseReady";
 import { EnvUtils } from "./utils/EnvUtils";
 import { GraphQLUtils } from "./utils/GraphQLUtils";
 import { MZingaLogger } from "./utils/MZingaLogger";
@@ -81,7 +81,6 @@ const instanceHeartbeat =
         version: payloadPkg.version,
       })
     : null;
-const mongoURLRegex = new RegExp(/mongodb:\/\/([\S]*):(\d*)\//i);
 dotenv.config();
 ProcessUtils.LogUnhandledRejections(MZingaLogger.Instance);
 // The public HTTP server. In realtime mode Mzinga's routes go on `privateApp`, which never
@@ -199,7 +198,7 @@ const RegisterProbes = () => {
     }
     res.sendStatus(200);
   });
-  app.get("/probes/ready", (req: PayloadRequest, res) => {
+  app.get("/probes/ready", async (_, res) => {
     if (!startupComplete) {
       // Migrations and the first loads run before the pod takes traffic.
       res.status(503).send("Starting");
@@ -217,31 +216,11 @@ const RegisterProbes = () => {
       res.status(503).send("Custom entities not loaded");
       return;
     }
-    const { url } = payload.db;
-    if (!url) {
-      res.sendStatus(500);
+    if (!(await DatabaseReady(payload.db as unknown as PingableDatabase))) {
+      res.status(503).send("Database not reachable");
       return;
     }
-    const values = mongoURLRegex.exec(url);
-    if (values.length <= 1) {
-      res
-        .status(500)
-        .send(
-          `mongoURL provided not fitting the regex ${mongoURLRegex.source}`,
-        );
-      return;
-    }
-    values.shift();
-    const [rawHost, port] = values;
-    let host = rawHost;
-    if (host.indexOf("@") > -1) {
-      host = host.split("@")[1];
-    }
-    const tcpClient = new net.Socket();
-    tcpClient.connect(+port, host, () => {
-      res.sendStatus(200);
-      tcpClient.destroy();
-    });
+    res.sendStatus(200);
   });
 
   app.get("/probes/startup", (req: PayloadRequest, res) => {
