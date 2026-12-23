@@ -3,6 +3,7 @@ import Pipelines, {
   CheckDefinition,
   KeepStateOnRestore,
   SetOwner,
+  ValidatePipelineCollection,
   ValidateTargetCollection,
 } from "../../../src/collections/Pipelines";
 import {
@@ -176,6 +177,22 @@ describe("pipelines", () => {
         }),
       );
     });
+    it("of an administration collection is for admins only", async () => {
+      const old = { id: "p", trigger: { collectionSlug: "users" } };
+      const run = (role: string) =>
+        KeepStateOnRestore({
+          doc: old,
+          previousDoc: { id: "p" },
+          operation: "update",
+          req: {
+            context: {},
+            user: user(role),
+            payload: { db: { updateOne: jest.fn() } },
+          },
+        } as any);
+      await expect(run("pipelines-admin")).rejects.toThrow(/admins/);
+      expect((await run("admin")).trigger.collectionSlug).toBe("users");
+    });
     it("leaves normal changes alone", async () => {
       const req = args(user("pipelines-admin")).req;
       SetOwner({
@@ -272,8 +289,20 @@ describe("pipelines", () => {
       expect(check("broken")).toMatch(/externalIdField/);
       expect(check("missing")).toMatch(/not a collection/);
     });
-    it("is never an administration collection", () => {
-      expect(check("users")).toMatch(/can't be chosen/);
+    it("is an administration collection for admins only", () => {
+      const as = (role: string) => ({
+        user: user(role),
+        payload: { collections },
+      });
+      for (const role of ["pipelines-admin", "integrator"]) {
+        expect(ValidatePipelineCollection("users", as(role))).toMatch(/admins/);
+        expect(ValidateTargetCollection("users", as(role))).toMatch(/admins/);
+        expect(ValidatePipelineCollection("plain", as(role))).toBe(true);
+      }
+      expect(ValidatePipelineCollection("users", as("admin"))).toBe(true);
+      expect(ValidateTargetCollection("users", as("admin"))).toMatch(
+        /externalIdField/,
+      );
       for (const slug of [
         "users",
         "roles",
