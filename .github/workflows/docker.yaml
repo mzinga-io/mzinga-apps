@@ -415,13 +415,14 @@ jobs:
     env:
       API_IMAGE_REF: ${{ needs.set-version.outputs.api_image }}:${{ needs.set-version.outputs.version }}
       BO_IMAGE_REF: ${{ needs.set-version.outputs.bo_image }}:${{ needs.set-version.outputs.version }}
-      # Uncommon host ports: the runners are shared with other jobs.
-      API_HOST_PORT: "33000"
-      API_MODE_HOST_PORT: "33002"
-      REALTIME_HOST_PORT: "33001"
-      BO_HOST_PORT: "33003"
-      RABBITMQ_HOST_PORT: "35672"
-      SERVER_URL: http://127.0.0.1:33000
+      # Uncommon host ports: the runners are shared with other jobs. Below 32768: Linux gives
+      # the ports above to outgoing connections, so they can be taken at any time.
+      API_HOST_PORT: "23000"
+      API_MODE_HOST_PORT: "23002"
+      REALTIME_HOST_PORT: "23001"
+      BO_HOST_PORT: "23003"
+      RABBITMQ_HOST_PORT: "25673"
+      SERVER_URL: http://127.0.0.1:23000
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -506,7 +507,7 @@ jobs:
           PAYLOAD_PUBLIC_SERVER_URL: ${{ env.SERVER_URL }}
           API_MODE_URL: http://127.0.0.1:${{ env.API_MODE_HOST_PORT }}
           REALTIME_URL: http://127.0.0.1:${{ env.REALTIME_HOST_PORT }}
-          RABBITMQ_URL: amqp://mzinga-ci:mzinga-ci@127.0.0.1:35672
+          RABBITMQ_URL: amqp://mzinga-ci:mzinga-ci@127.0.0.1:25673
         run: npm run coverage
 
       - name: Upload test results

@@ -12,7 +12,7 @@ RABBITMQ_IMAGE=${RABBITMQ_IMAGE:-rabbitmq:4}
 # Throwaway broker user: `guest` only accepts connections from loopback.
 RABBITMQ_USER=${RABBITMQ_USER:-mzinga-ci}
 RABBITMQ_PASSWORD=${RABBITMQ_PASSWORD:-mzinga-ci}
-RABBITMQ_HOST_PORT=${RABBITMQ_HOST_PORT:-35672}
+RABBITMQ_HOST_PORT=${RABBITMQ_HOST_PORT:-25673}
 
 docker rm -f mzinga-ci-mongo mzinga-ci-rabbitmq >/dev/null 2>&1 || true
 docker network inspect "$NETWORK" >/dev/null 2>&1 || docker network create "$NETWORK" >/dev/null
