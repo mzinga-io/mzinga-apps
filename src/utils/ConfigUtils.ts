@@ -37,6 +37,7 @@ import {
 } from "../fields";
 import { RichTextHooks } from "../hooks/RichTextHooks";
 import { WebHooks } from "../hooks/WebHooks";
+import { PIPELINE_CREDENTIALS_SLUG } from "../pipelines/CredentialModel";
 import { GetIngestionSettings } from "../ingestion/IngestionSettings";
 import { UpsertEndpoint } from "../ingestion/UpsertEndpoint";
 import type {
@@ -635,7 +636,10 @@ export class ConfigUtils {
   /** Attaches the webhook dispatchers to every collection of the built config (built-in, custom entities and plugins). */
   AttachWebHooks(collections: CollectionConfig[]) {
     for (const collection of collections) {
-      this.webHooks.AttachToCollection(collection);
+      // Its beforeOperation and beforeValidate would send out the secrets.
+      if (collection.slug !== PIPELINE_CREDENTIALS_SLUG) {
+        this.webHooks.AttachToCollection(collection);
+      }
     }
     return collections;
   }

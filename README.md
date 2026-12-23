@@ -1048,9 +1048,53 @@ A pipeline says what starts a run, how the data is transformed and where the res
 - **Token from one API for the next:** a step can send what the step before received, also as `Authorization`: `{ "headers": { "Authorization": "Bearer " & response.body.token } }`, or `response.headers."x-auth-token"` when the token is in a header. A token used this way can be read in the data of the run.
 - **Who:** `admin` and `pipelines-admin` work with every pipeline. A custom role with **Can define pipelines** sees, changes and deletes only the ones its users own. The owner is who created the pipeline; only `admin` and `pipelines-admin` can change it.
 - **Collections:** only `admin` can use administration collections (such as users, roles, API clients, the audit log or communications) in a pipeline, and only `admin` can then change that pipeline or restore a version that uses one. `pipelines-admin` can still delete it. Every other collection is open to anyone who can define pipelines, so give the capability with that in mind.
-- **Credentials** are referenced by name. Passwords and keys don't belong in a pipeline: URLs with a password and fixed headers such as `Authorization` are refused.
+- **Credentials** are referenced by name, see [below](#pipeline-credentials). Passwords and keys don't belong in a pipeline: URLs with a password and fixed headers such as `Authorization` are refused.
 - **No Kestra expressions:** `{{`, `{%` and `{#` are refused in every text.
 - **Versions:** the last 50 are kept. Restoring one brings back the definition; the owner and `enabled` stay as they are.
+
+### Pipeline credentials
+
+The **Pipeline credentials** collection (`/api/pipeline-credentials`) holds what pipelines sign in with. It comes with the same setting as pipelines, and with the same access: `admin` and `pipelines-admin` work with all of them, a custom role with **Can define pipelines** with the ones its users own.
+
+| `type` | Signs in with |
+|---|---|
+| `basic` | User name and password |
+| `bearer` | A fixed bearer token |
+| `api-key` | A key in a header or query parameter of your choice |
+| `headers` | Several secret headers |
+| `oauth2` | OAuth 2.0 client credentials: every run asks `tokenUrl` for a token |
+| `login` | A login request: every run sends `loginFields` to `loginUrl` and uses the token from the answer |
+| `amqp`, `kafka`, `smtp` | The connection to a broker or mail server |
+
+For an API that gives a new token for a user name and password:
+
+```json
+{
+  "name": "orders-api",
+  "type": "login",
+  "hosts": ["api.example.com"],
+  "loginUrl": "https://auth.example.com/session",
+  "loginFormat": "json",
+  "loginFields": [
+    { "name": "username", "value": "[USERNAME]" },
+    { "name": "password", "value": "[PASSWORD]" }
+  ],
+  "tokenIn": "body",
+  "tokenPath": "data.accessToken",
+  "sendIn": "header",
+  "sendName": "Authorization",
+  "sendPrefix": "Bearer"
+}
+```
+
+Pipelines then only name it: `"credential": "orders-api"`. With `"tokenIn": "header"`, `tokenPath` is the name of the header that has the token; that token can be read in the data of the run, one from the body is kept encrypted.
+
+- **Secret values are never stored in the database and never returned.** They go to the Kubernetes Secret that Kestra reads. `storedSecrets` says which ones have a value. Leave a secret out of an update to keep it.
+- **Saving a secret restarts Kestra**, which takes about a minute. Other changes don't.
+- **Servers:** a credential is only sent to its `hosts` (`api.example.com`, or `*.example.com` for the names below it); a pipeline that names another server is refused. Adding a server, or changing where a token is requested or which broker is used, needs the secrets again.
+- `name` and `type` can't be changed. A credential that a pipeline uses can't be deleted (`409`).
+- Only where the [Helm chart](https://github.com/mzinga-io/helm-charts) installed Kestra (`kestra.enabled`): elsewhere saving a secret answers `501`. When Kubernetes refuses the change, the answer is `502` and nothing is saved.
+- Changes are in the audit log, without the values. Webhooks don't get this collection.
 
 ## Bulk upsert by external ID
 

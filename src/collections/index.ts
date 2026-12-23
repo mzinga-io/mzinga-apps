@@ -9,6 +9,7 @@ import CustomEntities from "./CustomEntities";
 import Files from "./Files";
 import Media from "./Media";
 import MediaGalleries from "./MediaGalleries";
+import PipelineCredentials from "./PipelineCredentials";
 import Pipelines from "./Pipelines";
 import Roles from "./Roles";
 import Owners from "./Owners";
@@ -45,6 +46,8 @@ const collections = [
   Admin.AuditLog,
   ScheduledTasks.ScheduledTasks,
   // Off: not registered at all, so the slug stays free for custom entities.
-  ...(ArePipelinesEnabled(ConfigLoader.LoadEnv()) ? [Pipelines] : []),
+  ...(ArePipelinesEnabled(ConfigLoader.LoadEnv())
+    ? [Pipelines, PipelineCredentials]
+    : []),
 ];
 export { collections };
