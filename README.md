@@ -254,6 +254,7 @@ Built-in roles are created at startup and can't be changed or deleted:
 | `admin` | Everything, including administration: users, roles, custom entity definitions, event subscriptions, DB indexes, audit log, scheduled tasks, communications. | Yes |
 | `editor` | Create, read, update and delete resources: content (stories, tags, media, files, videos, media galleries, collections), alerts and alert types, forms and form submissions. No administration. | Yes |
 | `mzinga-owner` | On the control-plane instance: create organizations, projects, environments and assets, and manage the ones it owns. Elsewhere, same as `public`. | Yes (Owners only) |
+| `pipelines-admin` | Manage every pipeline and the credentials pipelines use. No other administration. Pipelines are in development: the role has no effect yet. | Yes |
 | `public` | Frontend users, and the default for new users (including users created by SSO). Read, through the API, what isn't available to anonymous users; write nothing. Can't use the backoffice: logging in to the admin panel is refused. | No |
 | `integration` | Applications and service accounts that load data. No global capability: grant access per collection (for example in a custom entity's `accessByRoles`). | No |
 
@@ -265,6 +266,7 @@ Built-in roles are created at startup and can't be changed or deleted:
 | **Can create, edit and delete content** (`contentWrite`) | Writing resources and reading drafts, form submissions and version history (built-in: `admin`, `editor`). |
 | **Can manage their own API key** (`apiKeySelfService`) | Enabling, disabling and changing the user's own API key. Admins can always manage every user's key. |
 | **Can read the audit log** (`auditRead`) | Reading the audit log, in the backoffice and through the management API. Admins can always read it. |
+| **Can define pipelines** (`pipelines`) | Creating pipelines, and changing, running and deleting the ones the user owns (built-in: `admin` and `pipelines-admin`, for every pipeline). No effect yet. |
 
 The management API lists roles read-only: `GET /api/management/v1/roles` (built-in and custom roles with all their capabilities) and `GET /api/management/v1/roles/:id`, for admins.
 

@@ -25,6 +25,7 @@ export const CAPABILITIES: RoleCapability[] = [
   "contentWrite",
   "apiKeySelfService",
   "auditRead",
+  "pipelines",
 ];
 
 type RoleDoc = {

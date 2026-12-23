@@ -3,7 +3,11 @@ import { RetryOptions, RetryStartup } from "./RetryUtils";
 
 /** Global capabilities a role can grant (see the `roles` collection). */
 export type RoleCapability =
-  "adminPanel" | "contentWrite" | "apiKeySelfService" | "auditRead";
+  | "adminPanel"
+  | "contentWrite"
+  | "apiKeySelfService"
+  | "auditRead"
+  | "pipelines";
 
 export type RoleCapabilities = Record<RoleCapability, boolean>;
 
@@ -20,6 +24,7 @@ const none: RoleCapabilities = {
   contentWrite: false,
   apiKeySelfService: false,
   auditRead: false,
+  pipelines: false,
 };
 
 /**
@@ -35,6 +40,7 @@ export const BUILT_IN_ROLES: Record<string, BuiltInRole> = {
       contentWrite: true,
       apiKeySelfService: false,
       auditRead: true,
+      pipelines: true,
     },
   },
   editor: {
@@ -46,6 +52,7 @@ export const BUILT_IN_ROLES: Record<string, BuiltInRole> = {
       contentWrite: true,
       apiKeySelfService: false,
       auditRead: false,
+      pipelines: false,
     },
   },
   "mzinga-owner": {
@@ -57,6 +64,17 @@ export const BUILT_IN_ROLES: Record<string, BuiltInRole> = {
       contentWrite: false,
       apiKeySelfService: false,
       auditRead: false,
+      pipelines: false,
+    },
+  },
+  "pipelines-admin": {
+    label: "Pipelines Admin",
+    description:
+      "Manages every pipeline and the credentials pipelines use. No other administration. Only has an effect where pipelines are turned on.",
+    capabilities: {
+      ...none,
+      adminPanel: true,
+      pipelines: true,
     },
   },
   public: {
@@ -87,6 +105,9 @@ export const LEGACY_ROLE_LISTS: Record<string, RoleCapability | null> = {
   PAYLOAD_PUBLIC_API_KEY_SELF_SERVICE_ROLES: "apiKeySelfService",
 };
 
+/** Built-in roles added after 1.x: the environment lists can't have named them. */
+const ROLES_AFTER_1X = ["pipelines-admin"];
+
 const DEFAULT_REFRESH_INTERVAL_MS = 30_000;
 
 type RoleDoc = {
@@ -99,6 +120,7 @@ const toCapabilities = (doc: Partial<RoleCapabilities>): RoleCapabilities => ({
   contentWrite: doc.contentWrite === true,
   apiKeySelfService: doc.apiKeySelfService === true,
   auditRead: doc.auditRead === true,
+  pipelines: doc.pipelines === true,
 });
 
 const parseList = (value: string | undefined): string[] =>
@@ -214,8 +236,21 @@ class Registry {
         MZingaLogger.Instance?.info(`[ROLES] Created built-in role "${id}"`);
       } else if (
         doc.builtIn !== true ||
-        Object.entries(role.capabilities).some(([k, v]) => doc[k] !== v)
+        // A capability added later is missing in the record, the same as false.
+        Object.entries(role.capabilities).some(
+          ([k, v]) => (doc[k] === true) !== v,
+        )
       ) {
+        if (doc.builtIn !== true) {
+          MZingaLogger.Instance?.warn(
+            `[ROLES] The custom role "${id}" is now a built-in role and has its capabilities: ${Object.entries(
+              role.capabilities,
+            )
+              .filter(([, granted]) => granted)
+              .map(([capability]) => capability)
+              .join(", ")}. Check who has it.`,
+          );
+        }
         await payload.update({
           collection: ROLES_SLUG,
           id,
@@ -312,7 +347,7 @@ export const MigrateRolesFromEnvironment = async (
     }
     if (capability) {
       const left = RolesRegistry.BuiltInWith(capability).filter(
-        (id) => !listed.includes(id),
+        (id) => !listed.includes(id) && !ROLES_AFTER_1X.includes(id),
       );
       if (left.length) {
         warnings.push(

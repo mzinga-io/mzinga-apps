@@ -13,7 +13,8 @@ import { RoleCapability, RolesRegistry } from "./RolesRegistry";
  * resources (content, forms, custom entity records) but not administration.
  * `mzinga-owner` manages its own tenants through the Owners collections on the
  * control-plane instance. `integration` is for applications and service
- * accounts. Custom roles are records in the `roles` collection.
+ * accounts. `pipelines-admin` manages every pipeline and nothing else. Custom
+ * roles are records in the `roles` collection.
  */
 export const Roles = {
   Admin: "admin",
@@ -21,6 +22,7 @@ export const Roles = {
   Public: "public",
   MzingaOwner: "mzinga-owner",
   Integration: "integration",
+  PipelinesAdmin: "pipelines-admin",
 };
 
 const hasAnyRole = (user: Partial<User> | undefined, roles: string[]) => {
@@ -53,7 +55,7 @@ export class AccessUtils {
     return rolesWith("apiKeySelfService");
   }
 
-  /** Roles that can open the admin panel: `adminPanel` roles (built-in: `admin`, `editor`, `mzinga-owner`). */
+  /** Roles that can open the admin panel: `adminPanel` roles (built-in: `admin`, `editor`, `mzinga-owner`, `pipelines-admin`). */
   static GetAdminPanelRoles(): string[] {
     return rolesWith("adminPanel");
   }
@@ -61,6 +63,39 @@ export class AccessUtils {
   /** Roles that can read the audit log besides `admin`: `auditRead` roles. */
   static GetAuditReadRoles(): string[] {
     return rolesWith("auditRead");
+  }
+
+  /**
+   * Roles that can work with pipelines: `pipelines` roles (built-in: `admin`,
+   * `pipelines-admin`). Custom roles only reach the pipelines they own.
+   */
+  static GetPipelineRoles(): string[] {
+    return rolesWith("pipelines");
+  }
+
+  /** Every pipeline: `admin` and `pipelines-admin`, never a custom role (K10, K11). */
+  GetIsPipelinesAdmin: Access<any, User> = ({ req: { user } }) => {
+    return hasAnyRole(user, [Roles.Admin, Roles.PipelinesAdmin]);
+  };
+
+  /** Can create pipelines: any role with the `pipelines` capability. */
+  GetCanUsePipelines: Access<any, User> = ({ req: { user } }) => {
+    return hasAnyRole(user, AccessUtils.GetPipelineRoles());
+  };
+
+  /**
+   * Existing pipelines and pipeline credentials: all of them for `admin` and
+   * `pipelines-admin`, the ones they own for custom roles with the
+   * `pipelines` capability, none for everyone else.
+   */
+  GetIsPipelinesAdminOrOwnerAccess({ req: { user } }) {
+    if (hasAnyRole(user, [Roles.Admin, Roles.PipelinesAdmin])) {
+      return true;
+    }
+    if (!hasAnyRole(user, AccessUtils.GetPipelineRoles())) {
+      return false;
+    }
+    return { owner: { equals: user.id } };
   }
 
   GetIsAdmin: Access<any, User> = ({ req: { user } }) => {
