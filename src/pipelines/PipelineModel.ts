@@ -24,6 +24,8 @@ export const EVENT_OPERATIONS = ["create", "update", "delete"] as const;
 export type EventOperation = (typeof EVENT_OPERATIONS)[number];
 
 export const HTTP_METHODS = ["POST", "PUT", "PATCH", "DELETE"] as const;
+export const STEP_HTTP_METHODS = ["GET", ...HTTP_METHODS] as const;
+export const RESPONSE_FORMATS = ["json", "text"] as const;
 
 export const MAX_STEPS = 20;
 export const MAX_PUBLICATIONS = 10;
@@ -42,28 +44,52 @@ export type PipelineTrigger = {
   condition?: string | null;
 };
 
-export type PipelineStep = { id?: string; name: string; expression: string };
+/** An HTTP request, as a step or as a publication. */
+export type PipelineHttpRequest = {
+  url: string;
+  headers?: { name: string; value: string }[] | null;
+  credential?: string | null;
+  /** JSONata that returns `{ path, query, headers, body }`, all optional. */
+  request?: string | null;
+};
+
+export type PipelineStep = { id?: string; name: string } & (
+  | { blockType: "jsonata"; expression: string }
+  | ({
+      blockType: "http";
+      method: (typeof STEP_HTTP_METHODS)[number];
+      responseFormat: (typeof RESPONSE_FORMATS)[number];
+      acceptStatuses?: number[] | null;
+    } & PipelineHttpRequest)
+);
 
 export type PipelinePublication = { id?: string } & (
   | { blockType: "mzinga"; collectionSlug: string }
-  | {
+  | ({
       blockType: "http";
-      url: string;
       method: (typeof HTTP_METHODS)[number];
-      headers?: { name: string; value: string }[] | null;
-      credential?: string | null;
-    }
+    } & PipelineHttpRequest)
   | {
       blockType: "amqp";
       exchange?: string | null;
       routingKey?: string | null;
+      /** JSONata that returns `{ routingKey, body }`. */
+      message?: string | null;
       credential: string;
     }
-  | { blockType: "kafka"; topic: string; credential: string }
+  | {
+      blockType: "kafka";
+      topic: string;
+      /** JSONata that returns `{ key, body }`. */
+      message?: string | null;
+      credential: string;
+    }
   | {
       blockType: "email";
       to: string[];
-      subject: string;
+      subject?: string | null;
+      /** JSONata that returns `{ subject, body }`. */
+      message?: string | null;
       credential: string;
     }
 );
@@ -154,6 +180,17 @@ export const ValidateJsonata = (value: unknown): true | string => {
       typeof position === "number" ? ` (at character ${position})` : ""
     }: ${message}`;
   }
+};
+
+/**
+ * Statuses a step passes on instead of failing, such as 404 for a lookup.
+ * Only 4xx: 5xx answers are repeated.
+ */
+export const ValidateAcceptStatuses = (value: unknown): true | string => {
+  const list = Array.isArray(value) ? value : value ? [value] : [];
+  return list.every((v) => Number.isInteger(v) && v >= 400 && v <= 499)
+    ? true
+    : "Use statuses from 400 to 499.";
 };
 
 const CREDENTIAL_NAME = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;

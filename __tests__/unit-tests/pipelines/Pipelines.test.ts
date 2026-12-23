@@ -10,6 +10,7 @@ import {
   ArePipelinesEnabled,
   CleanTrigger,
   FindKestraExpressions,
+  ValidateAcceptStatuses,
   ValidateAmqpName,
   ValidateCredentialName,
   ValidateHeaderName,
@@ -315,6 +316,56 @@ describe("pipelines", () => {
       ]) {
         expect(ADMINISTRATION_COLLECTIONS).toContain(slug);
       }
+    });
+  });
+
+  describe("requests and messages", () => {
+    const block = (field: string, slug: string) =>
+      (Pipelines.fields.find((f: any) => f.name === field) as any).blocks.find(
+        (b: any) => b.slug === slug,
+      );
+    const validate = (b: any, name: string) =>
+      b.fields.find((f: any) => f.name === name).validate;
+    it("are the same for an API call and a publication", () => {
+      const step = block("steps", "http");
+      const target = block("publications", "http");
+      for (const name of ["url", "headers", "credential", "request"]) {
+        expect(step.fields.some((f: any) => f.name === name)).toBe(true);
+        expect(target.fields.some((f: any) => f.name === name)).toBe(true);
+      }
+      expect(
+        step.fields.find((f: any) => f.name === "method").options,
+      ).toContain("GET");
+      expect(
+        target.fields.find((f: any) => f.name === "method").options,
+      ).not.toContain("GET");
+    });
+    it("keep the server fixed and free of secrets", () => {
+      const url = validate(block("steps", "http"), "url");
+      expect(url("https://api.example.com/v1")).toBe(true);
+      expect(url("https://a:b@example.com")).toMatch(/credential/);
+      expect(url("https://example.com/#x")).toMatch(/#/);
+      expect(url("ftp://example.com")).not.toBe(true);
+    });
+    it("take optional JSONata for the variable parts", () => {
+      const request = validate(block("publications", "http"), "request");
+      expect(request(undefined)).toBe(true);
+      expect(request('{"path": "/" & code}')).toBe(true);
+      expect(request("{")).toMatch(/JSONata/);
+    });
+    it("need a fixed subject or routing key only without a message", () => {
+      const subject = validate(block("publications", "email"), "subject");
+      expect(subject("", { siblingData: {} })).toMatch(/required/);
+      expect(subject("", { siblingData: { message: "$" } })).toBe(true);
+      const key = validate(block("publications", "amqp"), "routingKey");
+      expect(key("", { siblingData: {} })).toMatch(/required/);
+      expect(key("", { siblingData: { message: "$" } })).toBe(true);
+    });
+    it("accept only 4xx answers as a result", () => {
+      expect(ValidateAcceptStatuses([404, 409])).toBe(true);
+      expect(ValidateAcceptStatuses(undefined)).toBe(true);
+      expect(ValidateAcceptStatuses([500])).not.toBe(true);
+      expect(ValidateAcceptStatuses([200])).not.toBe(true);
     });
   });
 
