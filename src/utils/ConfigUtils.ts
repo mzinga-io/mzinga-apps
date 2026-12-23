@@ -1,4 +1,5 @@
 import { cachePlugin } from "@aengz/payload-redis-cache";
+import { openAPIPlugin } from "@mzinga/openapi";
 import formBuilder from "@mzinga/plugin-form-builder";
 import seo from "@mzinga/plugin-seo";
 import { exportCollectionsPlugin } from "@mzinga/plugin-export-collections";
@@ -24,7 +25,6 @@ import type {
   Field,
   SanitizedCollectionConfig,
 } from "mzinga/types";
-// import { swagger } from "payload-swagger";
 import { Slugs } from "../collections/Slugs";
 import { ConfigLoader } from "../configs";
 import { bySlugEndpoints } from "../endpoints";
@@ -59,6 +59,7 @@ import { RolesRegistry } from "./RolesRegistry";
 import { RolesUtils } from "./RolesUtils";
 import { SlugUtils } from "./SlugUtils";
 import { CloudStoragePlugin } from "../storage/CloudStoragePlugin";
+import { ServeModes } from "./ServeMode";
 import { TextUtils } from "./TextUtils";
 import { MoveLegacyFieldOptions } from "./LegacyFieldOptions";
 
@@ -810,18 +811,14 @@ export class ConfigUtils {
       },
     });
     const plugins = [] as any[];
-    //TODO: migrate payload-swagger to 'mzinga'
-    // plugins.push(
-    //   swagger({
-    //     exclude: {
-    //       authPaths: true,
-    //       authCollection: true,
-    //     },
-    //     routes: {
-    //       swagger: "/swagger",
-    //     },
-    //   })
-    // );
+    // GET /api/openapi.json, for logged-in callers: what they can reach. Server
+    // only: the admin UI bundles this file without the package (mzinga.config.ts).
+    if (
+      typeof window === "undefined" &&
+      ServeModes.ServesHttpApi(ServeModes.Get())
+    ) {
+      plugins.push(openAPIPlugin({ info: { title: "Mzinga content API" } }));
+    }
     plugins.push(
       formBuilder({
         beforeEmail: async (formattedEmails) => {

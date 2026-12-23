@@ -108,6 +108,7 @@ export class UpsertEndpoint {
     return {
       path: "/upsert",
       method: "post",
+      custom: { openapi: this.Describe() },
       handler: (req, res) =>
         this.Handle(req as PayloadRequest, res).catch((error) => {
           MZingaLogger.Instance?.error(
@@ -119,6 +120,119 @@ export class UpsertEndpoint {
               .json(errorBody("The upsert couldn't be completed."));
           }
         }),
+    };
+  }
+
+  /** OpenAPI operation, for `GET /api/openapi.json`. */
+  private Describe(): object {
+    const { externalIdField, slug } = this.settings;
+    const count = { type: "integer" };
+    const id = { oneOf: [{ type: "string" }, { type: "number" }] };
+    const error = (description: string) => ({
+      description,
+      content: {
+        "application/json": { schema: { $ref: "#/components/schemas/Error" } },
+      },
+    });
+    return {
+      operationId: `${slug}_upsert`,
+      summary: "Create, update or delete documents by external ID",
+      description:
+        "Safe to repeat. Every item is handled on its own: check `results` for the ones that failed.",
+      parameters: [
+        {
+          name: "Idempotency-Key",
+          in: "header",
+          description:
+            "A repeated call with the same key and body gets the first response again.",
+          schema: { type: "string", pattern: "^[A-Za-z0-9._:-]{1,128}$" },
+        },
+      ],
+      requestBody: {
+        required: true,
+        content: {
+          "application/json": {
+            schema: {
+              type: "object",
+              required: ["docs"],
+              properties: {
+                docs: {
+                  type: "array",
+                  minItems: 1,
+                  maxItems: MAX_DOCS_PER_CALL,
+                  items: {
+                    type: "object",
+                    additionalProperties: true,
+                    required: [externalIdField],
+                    properties: {
+                      [externalIdField]: id,
+                      op: {
+                        type: "string",
+                        enum: ["upsert", "delete"],
+                        default: "upsert",
+                      },
+                    },
+                  },
+                },
+                events: {
+                  type: "string",
+                  enum: ["perRecord", "none"],
+                  default: "perRecord",
+                },
+              },
+            },
+          },
+        },
+      },
+      responses: {
+        "200": {
+          description: "What happened to each item",
+          content: {
+            "application/json": {
+              schema: {
+                type: "object",
+                required: ["results"],
+                properties: {
+                  created: count,
+                  updated: count,
+                  deleted: count,
+                  notFound: count,
+                  failed: count,
+                  results: {
+                    type: "array",
+                    items: {
+                      type: "object",
+                      required: ["index", "status"],
+                      properties: {
+                        index: count,
+                        externalId: id,
+                        status: {
+                          type: "string",
+                          enum: [
+                            "created",
+                            "updated",
+                            "deleted",
+                            "notFound",
+                            "failed",
+                          ],
+                        },
+                        id,
+                        error: { type: "string" },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+        "400": error("Invalid request"),
+        "401": error("Not authenticated"),
+        "409": error(
+          "The same key is still being processed, or external IDs aren't unique",
+        ),
+        "422": error("The key was used with a different body"),
+      },
     };
   }
 
