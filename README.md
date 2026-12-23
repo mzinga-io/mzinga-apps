@@ -448,7 +448,7 @@ curl -X PUT "$MZINGA_URL/api/management/v1/entities/books?dryRun=true" \
 
 ### API description (OpenAPI)
 
-`GET /api/openapi.json` describes the content API in OpenAPI 3.0: collections, custom entities (also without a restart) and globals. Use it to generate a client or import it into tools like Postman.
+`GET /api/openapi.json` describes the content API in OpenAPI 3.0: collections, custom entities (also without a restart) and globals. Use it to import the API into tools like Postman or to generate a client; for TypeScript there is an [SDK](#typescript-sdk).
 
 - It needs a login or an API client key, and shows each caller only the collections, operations and fields they have permission for. Don't share it between users through a cache.
 - It is served in the `backoffice` and `api` modes.
@@ -461,6 +461,28 @@ curl -X PUT "$MZINGA_URL/api/management/v1/entities/books?dryRun=true" \
 - The page and its files come from the backoffice itself, so it also works without internet access. The `api` and `realtime` modes don't serve it.
 
 See [OpenAPI](https://docs.mzinga.io/rest-api/openapi) in the documentation, also for describing your own endpoints.
+
+### TypeScript SDK
+
+[`@mzinga/sdk`](https://www.npmjs.com/package/@mzinga/sdk) is a typed client for the content API, for websites and integrations. Generate the types of your instance, custom entities included, with the key of your application's [API client](#api-clients-application-credentials):
+
+```sh
+npm install @mzinga/sdk
+MZINGA_API_KEY=[API_KEY] npx mzinga-sdk generate --url "$MZINGA_URL" --out src/mzinga-types.ts
+```
+
+```ts
+import { createClient } from "@mzinga/sdk";
+import type { Collections, Globals } from "./mzinga-types";
+
+const mzinga = createClient<Collections, Globals>({
+  url: process.env.MZINGA_URL,
+  apiKey: process.env.MZINGA_API_KEY, // server code only
+});
+const { docs } = await mzinga.find("stories", { limit: 10 });
+```
+
+The types hold only what that API client can use. `--check` fails in CI when they are out of date. See [TypeScript SDK](https://docs.mzinga.io/rest-api/sdk).
 
 ## Deployment modes
 
