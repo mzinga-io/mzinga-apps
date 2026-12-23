@@ -188,6 +188,8 @@ const config = {
             redis: false,
             "rabbitmq-client": false,
             "node-fetch": false,
+            // Describes the REST API from the running server.
+            "@mzinga/openapi": false,
             // Server-only storage adapters and their cloud SDKs (see src/storage).
             "@mzinga/plugin-cloud-storage/s3": false,
             "@mzinga/plugin-cloud-storage/azure": false,

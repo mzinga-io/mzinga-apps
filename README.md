@@ -446,6 +446,16 @@ curl -X PUT "$MZINGA_URL/api/management/v1/entities/books?dryRun=true" \
 - **Concurrent edits:** send the `ETag` of a read back as `If-Match`; the write is refused with `412` if someone changed the definition in between.
 - A slug can't be changed: create the entity with the new slug, move the documents, then delete the old one.
 
+### API description (OpenAPI)
+
+`GET /api/openapi.json` describes the content API in OpenAPI 3.0: collections, custom entities (also without a restart) and globals. Use it to generate a client or import it into tools like Postman.
+
+- It needs a login or an API client key, and shows each caller only the collections, operations and fields they have permission for. Don't share it between users through a cache.
+- It is served in the `backoffice` and `api` modes.
+- The management API has its own description: `GET /api/management/v1/openapi.json`.
+
+See [OpenAPI](https://docs.mzinga.io/rest-api/openapi) in the documentation, also for describing your own endpoints.
+
 ## Deployment modes
 
 One image, three ways to run it. `MZINGA_MODE` chooses what a process serves:

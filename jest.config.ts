@@ -93,6 +93,7 @@ export default {
     "\\.(scss|css|less)$": "<rootDir>/__mocks__/styleMock.js",
     "^mzinga(.*)$": "<rootDir>/node_modules/mzinga$1",
     // Core packages publish `exports: null`, which Jest's resolver refuses.
+    "^@mzinga/openapi$": "<rootDir>/node_modules/@mzinga/openapi/dist/index.js",
     "^@mzinga/plugin-oidc$": "<rootDir>/node_modules/@mzinga/plugin-oidc/dist/index.js",
   },
 
