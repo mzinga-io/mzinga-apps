@@ -673,6 +673,20 @@ const applyStates = {
   },
 };
 
+/** Groups the operations by resource, the first part of the path ("event-subscriptions"). */
+const TaggedPaths = () =>
+  Object.fromEntries(
+    Object.entries(OpenApiPaths).map(([path, operations]) => [
+      path,
+      Object.fromEntries(
+        Object.entries(operations).map(([method, operation]) => [
+          method,
+          { tags: [path.split("/")[1]], ...operation },
+        ]),
+      ),
+    ]),
+  );
+
 export const OpenApiDocument = () => ({
   openapi: "3.0.3",
   info: {
@@ -682,7 +696,7 @@ export const OpenApiDocument = () => ({
       "Admin-only API for configuring Mzinga (implementation plan Phase 5). Authenticate as an admin user or with an API client holding the admin role (`Authorization: api-clients API-Key <key>`).",
   },
   servers: [{ url: `/api${MANAGEMENT_PREFIX}` }],
-  paths: OpenApiPaths,
+  paths: TaggedPaths(),
   components: {
     schemas: {
       Errors: {

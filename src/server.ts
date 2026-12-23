@@ -18,6 +18,7 @@ import { PayloadRequest } from "mzinga/types";
 import net from "net";
 import path from "path";
 import vm from "vm";
+import { RegisterApiDocs } from "./apiDocs/ApiDocs";
 import { RegisterConfigRoutes } from "./endpoints/configRoutes";
 import type { OutboxRelay } from "./events/outbox/OutboxRelay";
 import type { TaskScheduler } from "./scheduler/TaskScheduler";
@@ -381,6 +382,9 @@ const start = async () => {
   const oidc = readSettings(process.env);
   if (oidc.enabled && oidc.redirectUri && !realtimeMode) {
     OIDCRoutes(app);
+  }
+  if (ServeModes.ServesAdmin(serveMode)) {
+    RegisterApiDocs(app, payload);
   }
   if (realtimeMode) {
     realtime = StartRealtime({

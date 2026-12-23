@@ -454,6 +454,12 @@ curl -X PUT "$MZINGA_URL/api/management/v1/entities/books?dryRun=true" \
 - It is served in the `backoffice` and `api` modes.
 - The management API has its own description: `GET /api/management/v1/openapi.json`.
 
+**Documentation page:** the backoffice serves both descriptions in Swagger UI on `/api-docs` (**API > Documentation** in the menu).
+
+- Only logged-in admins and editors can open it. Editors see the content API, admins also the management API.
+- **Try it out** sends real requests with your own session and permissions: a `DELETE` there deletes the document.
+- The page and its files come from the backoffice itself, so it also works without internet access. The `api` and `realtime` modes don't serve it.
+
 See [OpenAPI](https://docs.mzinga.io/rest-api/openapi) in the documentation, also for describing your own endpoints.
 
 ## Deployment modes
