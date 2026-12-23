@@ -15,6 +15,7 @@ import { MZingaLogger } from "../utils/MZingaLogger";
 import { PermissionsMatrix } from "../utils/PermissionsMatrix";
 import { SlugUtils } from "../utils/SlugUtils";
 import { CollectionSlugField } from "../fields/CollectionSlugField";
+import { RefreshWithChange } from "../utils/TransactionUtils";
 
 const access = new AccessUtils();
 
@@ -44,11 +45,10 @@ const fail = (res: Response, status: number, message: string, extra = {}) =>
 
 const noStore = (res: Response) => res.set("Cache-Control", "no-store");
 
-const refresh = ({ req }) => {
-  AccessRulesRegistry.Refresh(req.payload).catch((error) =>
+const refresh = ({ req }) =>
+  RefreshWithChange(AccessRulesRegistry, req, (error) =>
     MZingaLogger.Instance?.error(`[ACCESS-RULES] Refresh failed: ${error}`),
   );
-};
 
 const randomSuffix = () => Math.random().toString(36).slice(2, 6);
 
