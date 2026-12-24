@@ -14,6 +14,7 @@ import {
   ATTR_SERVICE_NAME,
   ATTR_SERVICE_VERSION,
 } from "@opentelemetry/semantic-conventions";
+import { Shutdown } from "./utils/Shutdown";
 import { registerTracerProvider } from "./utils/TraceProviderConfig";
 const ATTR_SERVICE_NAMESPACE = "service.namespace";
 
@@ -129,14 +130,12 @@ function main() {
 
   diag.info(`Tracing initialized for ${serviceName} to ${OTEL_EXPORTER_URL}`);
   registerTracerProvider(tracerProvider);
-  // gracefully shut down the SDK on process exit
-  process.on("SIGTERM", () => {
-    //sdk
+  // After the server's own steps: it must not exit before them.
+  Shutdown.AddLast(() =>
     tracerProvider
       .shutdown()
       .then(() => diag.info("Tracing terminated"))
-      .catch((error) => diag.error("Error terminating tracing", error))
-      .finally(() => process.exit(0));
-  });
+      .catch((error) => diag.error("Error terminating tracing", error)),
+  );
 }
 main();
