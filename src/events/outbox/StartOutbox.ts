@@ -3,6 +3,7 @@ import { hostname } from "os";
 import { CLOUDEVENTS_CONTENT_TYPE } from "../envelope";
 import type { EventEnvelope } from "../envelope";
 import { webHookRegistry } from "../../hooks/WebHooks";
+import { StartPipeline } from "../../pipelines/PipelineDelivery";
 import { messageBusService } from "../../messageBusService";
 import {
   ActiveSecrets,
@@ -84,6 +85,9 @@ export const CreateDeliver =
           cancelled: true,
         };
       }
+    }
+    if (destination.target.type === "pipeline") {
+      return StartPipeline(record, destination, env, fetchFn);
     }
     const v2 = destination.envelopeVersion === 2;
     const body = v2 ? record.v2Body : record.v1Body;

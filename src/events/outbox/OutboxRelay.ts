@@ -17,6 +17,8 @@ export type DeliveryResult =
        * destination is retried later without using up an attempt.
        */
       attempted?: boolean;
+      /** With `attempted: false`: when to try again, instead of the default. */
+      retryAfterMs?: number;
       /** The subscription was disabled or deleted: never retried (ES5). */
       cancelled?: boolean;
     };
@@ -185,7 +187,8 @@ export class OutboxRelay {
         ...destination,
         lastError: error,
         nextAttemptAt: new Date(
-          now.getTime() + this.options.unavailableDelayMs,
+          now.getTime() +
+            (failure.retryAfterMs ?? this.options.unavailableDelayMs),
         ),
       };
     }
@@ -273,6 +276,9 @@ export class OutboxRelay {
 export const DestinationLabel = (destination: OutboxDestination): string => {
   if (destination.target.type === "rabbitmq") {
     return `rabbitmq (v${destination.envelopeVersion})`;
+  }
+  if (destination.target.type === "pipeline") {
+    return `pipeline ${destination.subscriptionId}`;
   }
   try {
     const { protocol, host, pathname } = new URL(destination.target.url);

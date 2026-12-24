@@ -37,6 +37,8 @@ import {
 } from "../fields";
 import { RichTextHooks } from "../hooks/RichTextHooks";
 import { WebHooks } from "../hooks/WebHooks";
+import { PIPELINE_CREDENTIALS_SLUG } from "../pipelines/CredentialModel";
+import { PIPELINES_SLUG } from "../pipelines/PipelineModel";
 import { GetIngestionSettings } from "../ingestion/IngestionSettings";
 import { UpsertEndpoint } from "../ingestion/UpsertEndpoint";
 import type {
@@ -47,7 +49,7 @@ import type {
   InstanceConfig,
   SafeAccess,
 } from "../types";
-import { AccessUtils } from "./AccessUtils";
+import { AccessUtils, IsOnlyPipelinesAdmin } from "./AccessUtils";
 import { EnvUtils } from "./EnvUtils";
 import { MZingaLogger } from "./MZingaLogger";
 import {
@@ -635,7 +637,28 @@ export class ConfigUtils {
   /** Attaches the webhook dispatchers to every collection of the built config (built-in, custom entities and plugins). */
   AttachWebHooks(collections: CollectionConfig[]) {
     for (const collection of collections) {
-      this.webHooks.AttachToCollection(collection);
+      // Its beforeOperation and beforeValidate would send out the secrets.
+      if (collection.slug !== PIPELINE_CREDENTIALS_SLUG) {
+        this.webHooks.AttachToCollection(collection);
+      }
+    }
+    return collections;
+  }
+  /**
+   * Whoever only manages pipelines sees only those in the backoffice. This
+   * is about the menu: what they may read stays as the access rules say.
+   */
+  HideFromPipelinesAdmins(collections: CollectionConfig[]) {
+    const visible: string[] = [PIPELINES_SLUG, PIPELINE_CREDENTIALS_SLUG];
+    for (const collection of collections) {
+      if (visible.includes(collection.slug)) continue;
+      const hidden = collection.admin?.hidden;
+      collection.admin = {
+        ...collection.admin,
+        hidden: (args) =>
+          IsOnlyPipelinesAdmin(args?.user) ||
+          (typeof hidden === "function" ? hidden(args) : Boolean(hidden)),
+      };
     }
     return collections;
   }

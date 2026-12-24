@@ -10,7 +10,12 @@ for (const key of Object.keys(process.env)) {
   }
 }
 const validEnvs = Object.keys(process.env)
-  .filter((key) => key.startsWith("PAYLOAD_PUBLIC_") || key == "TENANT")
+  .filter(
+    (key) =>
+      key.startsWith("PAYLOAD_PUBLIC_") ||
+      // The admin UI registers the same collections as the server.
+      ["TENANT", "KESTRA_ENABLED"].includes(key)
+  )
   .reduce((obj, key) => {
     return Object.assign(obj, { [key]: process.env[key] });
   }, {});

@@ -17,9 +17,11 @@ export type RecordStatus = "pending" | "delivered" | "dead" | "cancelled";
 export type OutboxDestination = {
   /** Position in the record, stable for the record's lifetime. */
   index: number;
-  target: { type: "rabbitmq" } | { type: "http"; url: string };
+  target:
+    { type: "rabbitmq" } | { type: "http"; url: string } | { type: "pipeline" };
   envelopeVersion: 1 | 2;
-  source: "env" | "db" | "subscription";
+  source: "env" | "db" | "subscription" | "pipeline";
+  /** Id of the event subscription or of the pipeline. */
   subscriptionId?: string;
   subscriptionKey?: string;
   status: DestinationStatus;

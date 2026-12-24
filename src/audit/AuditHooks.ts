@@ -50,6 +50,9 @@ export const AuditedCollections = (): Record<string, AuditSettings> => ({
   [Slugs.AccessRules]: {},
   [Slugs.EventSubscriptions]: {},
   [Slugs.AdminDBIndexes]: {},
+  [Slugs.Pipelines]: {},
+  // Secret values are taken out before any hook that sees the document.
+  [Slugs.PipelineCredentials]: {},
   [Slugs.GetCollections()]: {},
   [Slugs.CustomEntities]: {
     only: DEFINITION_FIELDS,

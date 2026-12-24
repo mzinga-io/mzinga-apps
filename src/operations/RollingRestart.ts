@@ -12,14 +12,15 @@ const SA_DIR = "/var/run/secrets/kubernetes.io/serviceaccount";
 
 export type Env = { [key: string]: string | undefined };
 
-export type RestartTarget = {
+export type Cluster = {
   host: string;
   port: string;
   namespace: string;
-  deployments: string[];
   token: string;
   ca?: Buffer;
 };
+
+export type RestartTarget = Cluster & { deployments: string[] };
 
 export type RestartResult = {
   deployment: string;
@@ -40,15 +41,14 @@ export const RestartDeployments = (env: Env): string[] =>
     ),
   );
 
-/** Where and what to restart, or null outside Kubernetes or without the chart settings. */
-export const ResolveRestartTarget = (
+/** The Kubernetes API as this pod's ServiceAccount, or null outside Kubernetes. */
+export const ResolveCluster = (
   env: Env = process.env,
   files: FileSystem = fs,
-): RestartTarget | null => {
-  const deployments = RestartDeployments(env);
+): Cluster | null => {
   const host = env.KUBERNETES_SERVICE_HOST;
   const tokenFile = `${SA_DIR}/token`;
-  if (!deployments.length || !host || !files.existsSync(tokenFile)) {
+  if (!host || !files.existsSync(tokenFile)) {
     return null;
   }
   const namespace =
@@ -63,13 +63,22 @@ export const ResolveRestartTarget = (
     host,
     port: env.KUBERNETES_SERVICE_PORT || "443",
     namespace,
-    deployments,
     // Read on every call: the kubelet rotates projected tokens.
     token: String(files.readFileSync(tokenFile)).trim(),
     ca: files.existsSync(`${SA_DIR}/ca.crt`)
       ? (files.readFileSync(`${SA_DIR}/ca.crt`) as Buffer)
       : undefined,
   };
+};
+
+/** Where and what to restart, or null outside Kubernetes or without the chart settings. */
+export const ResolveRestartTarget = (
+  env: Env = process.env,
+  files: FileSystem = fs,
+): RestartTarget | null => {
+  const deployments = RestartDeployments(env);
+  const cluster = deployments.length ? ResolveCluster(env, files) : null;
+  return cluster && { ...cluster, deployments };
 };
 
 export const RestartPatch = (now: Date) => ({
@@ -82,20 +91,27 @@ export const RestartPatch = (now: Date) => ({
   },
 });
 
+export type KubernetesResponse = { status: number; body: string };
+
 export type PatchRequest = (
   target: RestartTarget,
   deployment: string,
   body: string,
-) => Promise<{ status: number; body: string }>;
+) => Promise<KubernetesResponse>;
 
-const httpsPatch: PatchRequest = (target, deployment, body) =>
+/** A strategic merge patch: only what is in `body` changes. */
+export const KubernetesPatch = (
+  target: Cluster,
+  path: string,
+  body: string,
+): Promise<KubernetesResponse> =>
   new Promise((resolve, reject) => {
     const req = https.request(
       {
         host: target.host,
         port: target.port,
         method: "PATCH",
-        path: `/apis/apps/v1/namespaces/${encodeURIComponent(target.namespace)}/deployments/${encodeURIComponent(deployment)}`,
+        path,
         headers: {
           Authorization: `Bearer ${target.token}`,
           "Content-Type": "application/strategic-merge-patch+json",
@@ -117,6 +133,13 @@ const httpsPatch: PatchRequest = (target, deployment, body) =>
     req.on("error", reject);
     req.end(body);
   });
+
+const httpsPatch: PatchRequest = (target, deployment, body) =>
+  KubernetesPatch(
+    target,
+    `/apis/apps/v1/namespaces/${encodeURIComponent(target.namespace)}/deployments/${encodeURIComponent(deployment)}`,
+    body,
+  );
 
 const reason = (body: string) => {
   try {

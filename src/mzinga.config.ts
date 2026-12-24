@@ -319,6 +319,7 @@ const buildConfigAsync = async () => {
     .filter(Boolean) as SanitizedCollectionConfig[];
   // After buildConfig, so plugin collections and custom entities are included.
   utils.AttachWebHooks(builtConfig.collections);
+  utils.HideFromPipelinesAdmins(builtConfig.collections);
   // Only collections with custom.externalIdField get POST /api/<slug>/upsert.
   utils.AttachIngestionEndpoints(builtConfig.collections);
   // Audit log (AO1): administration collections, including custom entity definitions.
@@ -331,6 +332,7 @@ const buildConfigAsync = async () => {
       ])[0],
     attach: (collection) => {
       utils.AttachWebHooks([collection]);
+      utils.HideFromPipelinesAdmins([collection]);
       AttachAuditHooks([collection]);
     },
   });

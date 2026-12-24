@@ -227,6 +227,16 @@ const Roles: CollectionConfig = {
               "Read-only, in the backoffice and through the management API. Admins can always read it.",
           },
         },
+        {
+          name: "pipelines",
+          label: "Can define pipelines",
+          type: "checkbox",
+          defaultValue: false,
+          admin: {
+            description:
+              "Creates pipelines and changes, runs and deletes the ones it owns. Pipelines write with the access of the pipelines' API client, not of the user. Only has an effect where pipelines are turned on.",
+          },
+        },
       ],
     },
   ],

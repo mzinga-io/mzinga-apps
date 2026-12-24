@@ -22,6 +22,7 @@ Mzinga is built on [Mzinga Core](https://github.com/mzinga-io/mzinga-core), the 
 - **Single sign-on:** OIDC login (Zitadel, Keycloak or another provider) for the admin panel, plus bearer tokens and service accounts for applications.
 - **API clients:** application credentials with their own roles, separate from user accounts.
 - **Event-driven integration:** event subscriptions (no restart) to RabbitMQ and HTTP webhooks, CloudEvents envelope v2, guaranteed delivery through a transactional outbox.
+- **Pipelines (preview):** move and transform data between Mzinga and other systems without code, with [Kestra](https://kestra.io): events, schedules, RabbitMQ or Kafka start a run; steps transform data, call APIs, loop over lists and ask AI models. Off by default. See [Pipelines](#pipelines).
 - **Real-time updates:** `MZINGA_MODE=realtime` pushes changes to Socket.IO clients, filtered by each client's own access.
 - **Scheduled tasks:** cron-style tasks fired by Mzinga itself.
 - **Audit log:** every change and administrative action, with its details.
@@ -32,7 +33,7 @@ Mzinga is built on [Mzinga Core](https://github.com/mzinga-io/mzinga-core), the 
 
 - Headless CMS for websites and mobile apps
 - SaaS platforms with customizable data models and automation workflows
-- Integration hubs that react to changes through RabbitMQ and webhooks
+- Integration hubs that react to changes through RabbitMQ, webhooks and pipelines
 - Internal tools and back offices with fine-grained access control
 
 ## 📋 System Overview
@@ -41,7 +42,7 @@ Mzinga is built on [Mzinga Core](https://github.com/mzinga-io/mzinga-core), the 
 | ----------------- | --------------------------------------------------------------------------- |
 | **Base Platform** | Mzinga Core 2.x (hard fork of Payload CMS 2)                                |
 | **Runtime**       | Node.js 22.12 or later                                                      |
-| **Data**          | MongoDB (replica set); Redis (optional cache); RabbitMQ (messaging)         |
+| **Data**          | MongoDB (replica set); Redis (optional cache); RabbitMQ (messaging); Kestra with PostgreSQL (optional, pipelines) |
 | **Processes**     | One image per role: API, backoffice, real-time (`MZINGA_MODE`)              |
 | **Security**      | Roles and capabilities, access rules, OIDC SSO, API clients, audit log      |
 | **Deployment**    | Container images on `ghcr.io/mzinga-io`, Helm chart `mzinga`                |
@@ -254,6 +255,7 @@ Built-in roles are created at startup and can't be changed or deleted:
 | `admin` | Everything, including administration: users, roles, custom entity definitions, event subscriptions, DB indexes, audit log, scheduled tasks, communications. | Yes |
 | `editor` | Create, read, update and delete resources: content (stories, tags, media, files, videos, media galleries, collections), alerts and alert types, forms and form submissions. No administration. | Yes |
 | `mzinga-owner` | On the control-plane instance: create organizations, projects, environments and assets, and manage the ones it owns. Elsewhere, same as `public`. | Yes (Owners only) |
+| `pipelines-admin` | Manage every pipeline and the credentials pipelines use. No other administration. See [Pipelines](#pipelines). | Yes |
 | `public` | Frontend users, and the default for new users (including users created by SSO). Read, through the API, what isn't available to anonymous users; write nothing. Can't use the backoffice: logging in to the admin panel is refused. | No |
 | `integration` | Applications and service accounts that load data. No global capability: grant access per collection (for example in a custom entity's `accessByRoles`). | No |
 
@@ -265,6 +267,7 @@ Built-in roles are created at startup and can't be changed or deleted:
 | **Can create, edit and delete content** (`contentWrite`) | Writing resources and reading drafts, form submissions and version history (built-in: `admin`, `editor`). |
 | **Can manage their own API key** (`apiKeySelfService`) | Enabling, disabling and changing the user's own API key. Admins can always manage every user's key. |
 | **Can read the audit log** (`auditRead`) | Reading the audit log, in the backoffice and through the management API. Admins can always read it. |
+| **Can define pipelines** (`pipelines`) | Creating pipelines, and changing, running and deleting the ones the user owns (built-in: `admin` and `pipelines-admin`, for every pipeline). See [Pipelines](#pipelines). |
 
 The management API lists roles read-only: `GET /api/management/v1/roles` (built-in and custom roles with all their capabilities) and `GET /api/management/v1/roles/:id`, for admins.
 
@@ -276,7 +279,7 @@ A role without capabilities grants nothing on its own: use it in custom entity `
 
 Mzinga records changes to administration collections and operations in the **Audit log** collection (Admin group, `audit-log`). Nobody can create, change or delete entries through the API, GraphQL or the backoffice, admins included: only Mzinga writes them.
 
-- **Recorded:** creates, updates and deletes of roles, API clients, access rules, event subscriptions, DB indexes and custom entity definitions; role changes on users; instance restarts; signing secret rotations, test events, delivery replays and reads of delivery bodies.
+- **Recorded:** creates, updates and deletes of roles, API clients, access rules, event subscriptions, DB indexes, pipelines and custom entity definitions; role changes on users; instance restarts; signing secret rotations, test events, delivery replays and reads of delivery bodies.
 - **Each entry:** time, action, collection and document ID, outcome, actor (user, API client or system), origin and correlation ID (from `X-Correlation-Id`, or the trace ID), the changed fields with their old and new values, and details. Secrets (keys, passwords, tokens, signing secrets) are always shown as `[redacted]`. Long values are cut at 300 characters; for custom entity definitions, `details.definitionChanges` lists what changed field by field, and a deletion keeps the whole definition in `details.definition`.
 - **Reading:** admins and roles with **Can read the audit log**, in the backoffice or with `GET /api/management/v1/audit-log` (filters `action`, `collection`, `documentId`, `actor`, `outcome`, `correlationId`, `since`, `until`; newest first) and `GET /api/management/v1/audit-log/:id`. To stream entries to a SIEM, subscribe to the `audit-log` collection like any other.
 - **Retention:** `AUDIT_LOG_RETENTION_DAYS` (default 365; `0` keeps entries forever). It applies to entries written after the change.
@@ -1005,6 +1008,254 @@ Each entry in **Admin → Scheduled Tasks** has a cron `schedule` (5 fields, min
 
 The Helm chart's `time-based-executions` CronJob, which touched every task every 5 minutes with an API key, isn't needed any more: running both fires each task twice.
 
+## Pipelines
+
+> **Preview, from Mzinga 2.3:** details can still change. Off by default: `kestra.enabled` in the Helm chart installs Kestra and sets `KESTRA_ENABLED=true` and the [other settings](#how-pipelines-run) on api and backoffice. Mzinga then adds the **Pipelines** collection (`/api/pipelines`). Without it, nothing changes.
+
+A pipeline says what starts a run, how the data is transformed and where the result goes. [Kestra](https://kestra.io) runs it; users only work in Mzinga.
+
+| Part | Choices |
+|---|---|
+| `trigger` | `event` (records created, updated or deleted in a collection), `schedule` (cron), `amqp` (queue), `kafka` (topic). Optional `condition`: a JSONata expression that must be true |
+| `steps` | Up to 20, one after the other: `jsonata` (a [JSONata](https://docs.jsonata.org) transformation), `http` (calls an API and passes the answer on), `ai` (asks an [AI model](#ai-steps)) or `forEach` (runs steps [for each item of a list](#for-each-item-of-a-list)) |
+| `publications` | Up to ten, or none when a step calls an API: `mzinga` (a collection with an [external ID](#bulk-upsert-by-external-id)), `http`, `amqp`, `kafka`, `email` |
+| `onError` | Email addresses to notify |
+
+```json
+{
+  "name": "Active contacts to the CRM",
+  "enabled": true,
+  "trigger": {
+    "type": "event",
+    "collectionSlug": "contacts",
+    "operations": ["create", "update"],
+    "condition": "data.doc.active = true"
+  },
+  "steps": [
+    { "blockType": "jsonata", "name": "Read the event", "expression": "{ \"code\": data.doc.id, \"vat\": data.doc.vatNumber }" },
+    { "blockType": "http", "name": "Look up the company", "url": "https://registry.example.com/companies", "method": "GET",
+      "credential": "registry", "request": "{ \"path\": \"/\" & vat }", "acceptStatuses": [404] },
+    { "blockType": "jsonata", "name": "Combine", "expression": "{ \"code\": input.code, \"company\": response.status = 404 ? null : response.body.name }" }
+  ],
+  "publications": [
+    { "blockType": "http", "url": "https://crm.example.com/contacts", "method": "PUT", "credential": "crm",
+      "request": "{ \"path\": \"/\" & code, \"body\": $ }" }
+  ]
+}
+```
+
+- **Variable requests:** `request` is JSONata that returns any of `path` (added to `url`), `query`, `headers` and `body`. Without it, the body is the result of the step before. The server is the one in `url`. Instead of `path`, the expression can return `url`: a full address from an earlier answer, such as the next page. It must be on the same server, or on one of the credential's servers. Characters that a URL can't have stop the run: use `$encodeUrlComponent(code)` in the path. In the same way, `message` sets `routingKey` and `body` (AMQP), `key` and `body` (Kafka) or `subject` and `body` (email).
+- **API call in a step:** the next step gets `{ "input": …, "response": { "status": …, "headers": …, "body": … } }`, so it can combine the answer with the data from before. Header names are in lower case. Statuses in `acceptStatuses` (400 to 499) don't stop the run.
+- **Webhooks:** to start a pipeline when another system calls, let its webhook create records of a custom entity, see [Receiving webhooks](#receiving-webhooks-from-other-systems), and use an `event` trigger on that entity.
+- **Only when:** steps and publications take a `condition`, JSONata that must be true. A step that doesn't run hands on what it got. [Create or update](#create-or-update) shows how to use it.
+- **Content type:** `contentType` of a request is `application/json` by default. JSON Patch, merge patch, forms (the body is an object), plain text and XML (the body is a text) are possible too.
+- **Email:** `format` is `text` or `html`. HTML is sent as it is: tags in the data come through too.
+- **Token from one API for the next:** a step can send what the step before received, also as `Authorization`: `{ "headers": { "Authorization": "Bearer " & response.body.token } }`, or `response.headers."x-auth-token"` when the token is in a header. A token used this way can be read in the data of the run.
+- **All pages:** a step can read a list that comes in pages, see [below](#all-pages-of-a-list).
+- **Lists:** `forEach` runs its own steps for each item, see [below](#for-each-item-of-a-list).
+- **Who:** `admin` and `pipelines-admin` work with every pipeline. A custom role with **Can define pipelines** sees, changes and deletes only the ones its users own. The owner is who created the pipeline; only `admin` and `pipelines-admin` can change it.
+- **Collections:** only `admin` can use administration collections (such as users, roles, API clients, the audit log or communications) in a pipeline, and only `admin` can then change that pipeline or restore a version that uses one. `pipelines-admin` can still delete it. Every other collection is open to anyone who can define pipelines, so give the capability with that in mind.
+- **Credentials** are referenced by name, see [below](#pipeline-credentials). Passwords and keys don't belong in a pipeline: URLs with a password and fixed headers such as `Authorization` are refused.
+- **No Kestra expressions:** `{{`, `{%` and `{#` are refused in every text, and spaces, tabs and line breaks in every URL.
+- **Time limit:** a transformation or condition may take one minute.
+- **Loops:** requests of a pipeline that starts on an event carry `X-Mzinga-Hops` and `X-Correlation-Id`. When they change something in Mzinga that starts the pipeline again, it stops at `HOOKS_MAX_HOPS`. A loop through RabbitMQ or Kafka isn't noticed: don't let a pipeline publish to what starts it.
+- **Versions:** the last 50 are kept. Restoring one brings back the definition; the owner and `enabled` stay as they are.
+
+### For each item of a list
+
+```json
+{
+  "blockType": "forEach",
+  "name": "Close each issue",
+  "items": "response.body.issues.{ \"id\": id, \"by\": $$.input.data.doc.name }",
+  "onItemError": "continue",
+  "steps": [
+    { "blockType": "http", "name": "Close", "url": "https://tracker.example.com/issues", "method": "PATCH", "credential": "tracker",
+      "request": "{ \"path\": \"/\" & id, \"body\": { \"state\": \"closed\", \"comment\": \"Closed by \" & by } }" }
+  ]
+}
+```
+
+- **List:** `items` is JSONata that returns at most 1,000 items. Without it, the list is all that the step gets. A single value counts as a list of one, nothing as an empty list.
+- **Steps:** up to 10 `jsonata`, `http` and `ai` steps, for eight items at a time. The first gets the item and nothing else: put into each item what its steps need, like `by` above.
+- **Result:** the next step gets `{ "input": …, "results": […], "failed": [{ "index": …, "item": … }] }`: what this step got, the results in the order of the list, and the items that failed.
+- **When an item fails:** `stop` (the default) ends the run, and nothing is published. Items that already ran stay done. `continue` goes on with the others; the run then ends with a warning, and nobody gets an email. In Kestra, each item has a run of its own; the log of the main run names the ones that failed.
+- **Pace:** `atOnce` (1 to 8) and `pauseSeconds` (up to 60, after each item) for servers that limit their calls. The pause can last a second or two longer.
+- **To write into Mzinga,** publish the list instead: one publication takes all records at once.
+- **Large events:** Kestra keeps a copy of the event with each item. A run stops when the event's size times the number of items is above 100 million characters.
+
+### All pages of a list
+
+`pages` of a GET or POST step says where the next page is. `response.body` is then one list with the items of all pages.
+
+```json
+{ "blockType": "http", "name": "All users", "url": "https://tenant.example.com/api/users?limit=100", "method": "GET", "credential": "mzinga",
+  "pages": { "type": "page", "parameter": "page", "items": "docs", "more": "hasNextPage" } }
+```
+
+| `type` | The next page is | Example |
+|---|---|---|
+| `link` | in the `Link` header | GitHub, GitLab: no other setting |
+| `address` | an address in the field `next` | Microsoft Graph: `"next": "@odata.nextLink", "items": "value"` |
+| `cursor` | a value in the field `next` or the header `nextHeader`, sent back as `parameter` | Jira: `"next": "nextPageToken", "parameter": "nextPageToken", "items": "issues"`. Azure DevOps: `"nextHeader": "x-ms-continuationtoken", "parameter": "continuationToken", "items": "value"` |
+| `page` | the next number in `parameter` | Mzinga: see above |
+| `offset` | the number of items to skip, in `parameter` | `"parameter": "startAt", "items": "values"` |
+
+- **The end** is an empty page, or no next address or cursor. `more` names a field that is true while there are more pages, `last` one that is true on the last page.
+- **`items`** is the field with the list. Without it, the answer itself is the list.
+- **`parameterIn: "body"`** puts the parameter into the JSON body of a POST, e.g. `"parameter": "variables.after"` for GraphQL.
+- **All or nothing:** the run fails when there are more than `maxPages` pages (100, at most 1,000) or more than 20 million characters, or when a later page is refused.
+- **Servers:** a next address must be on the step's own server, or on one of the credential's servers.
+
+### Create or update
+
+Look up, then create or update, depending on the answer:
+
+```json
+"steps": [
+  { "blockType": "http", "name": "Look up", "url": "https://tracker.example.com/items", "method": "GET", "credential": "tracker",
+    "request": "{ \"query\": { \"key\": data.doc.code } }" },
+  { "blockType": "http", "name": "Create", "url": "https://tracker.example.com/items", "method": "POST", "credential": "tracker",
+    "condition": "$count(response.body.items) = 0",
+    "request": "{ \"body\": { \"key\": input.data.doc.code, \"title\": input.data.doc.title } }" },
+  { "blockType": "http", "name": "Update", "url": "https://tracker.example.com/items", "method": "PATCH", "credential": "tracker",
+    "condition": "$count(response.body.items) > 0",
+    "request": "{ \"path\": \"/\" & response.body.items[0].id, \"body\": { \"title\": input.data.doc.title } }" }
+]
+```
+
+### AI steps
+
+A step with `blockType: "ai"` sends a text to an AI model. `task` says what for:
+
+| `task`     | Needs                                                    | `answer` is                                                            |
+| ---------- | -------------------------------------------------------- | ---------------------------------------------------------------------- |
+| `ask`      | `instructions`, in plain words                           | a text                                                                 |
+| `classify` | `classes`, 2 to 50                                       | one of the classes                                                     |
+| `extract`  | `fields`, each with `name` and an optional `description` | an object with a text for each field, `null` when it isn't in the text |
+
+```json
+{
+  "blockType": "ai",
+  "name": "Read the invoice",
+  "task": "extract",
+  "credential": "our-ai",
+  "input": "data.doc.text",
+  "fields": [
+    { "name": "number" },
+    { "name": "due", "description": "The due date, as YYYY-MM-DD" }
+  ]
+}
+```
+
+- **The next step gets** `{ input, answer, model, tokens }`.
+- **`input`** is JSONata for the text. Without it, the AI gets everything the step gets: send only what it needs, because the text goes to the provider.
+- **Checked answers:** the run fails when the answer is empty, cut off at `maxTokens` (4,000), none of the classes, or has none of the fields. An AI can still be wrong: let a person check what matters.
+- **A text can try to give the AI orders.** Don't let an answer alone decide something that can't be undone.
+- **Repeats:** a call that fails is made up to five times. Each one can cost money.
+
+The credential has the type `ai`: the provider, its key and the `models` that pipelines may use. A step takes the first model, or names another in `model`.
+
+| `provider`                                 | `address`                                                                                |
+| ------------------------------------------ | ---------------------------------------------------------------------------------------- |
+| `openai`, `gemini`, `anthropic`, `mistral` | none                                                                                     |
+| `azure-openai`                             | the endpoint of the resource; `models` are the names of the deployments                  |
+| `ollama`                                   | e.g. `http://ollama.example.com:11434`; no key                                           |
+| `compatible`                               | any server with an OpenAI-compatible API, such as vLLM, up to `/v1`; the key is optional |
+
+Only `admin` can set the address for `ollama` and `compatible`: it may be an internal server, and Kestra's block on internal addresses doesn't cover AI calls. `HOOKS_ALLOWED_URL_PATTERNS` counts for all providers.
+
+### How pipelines run
+
+Mzinga turns each pipeline into a Kestra flow, about a second after you save it. Kestra's flows always follow Mzinga: changes made in Kestra are overwritten, and an empty Kestra gets all of them again.
+
+In the backoffice, the pipeline form offers only the credentials that fit each place, checks JSONata while you type, and shows the state next to **Enabled**. Users whose only role is `pipelines-admin` see just pipelines and credentials in the menu.
+
+`activation` in each pipeline says whether Kestra has it as it is defined now:
+
+| `activation.status` | Meaning |
+|---|---|
+| `active` | It runs |
+| `disabled` | It is off, in Kestra too |
+| `pending` | Not in Kestra yet, or Kestra doesn't answer; `message` says which |
+| `error` | It can't run until you correct what `message` says. The other pipelines aren't affected |
+
+- **Events are kept.** Mzinga records the event in the same transaction as the change ([outbox](#guaranteed-delivery-outbox)) and starts the run after it. While Kestra is down, or the pipeline has an error, its events wait. Disabling or deleting the pipeline drops the ones that wait.
+- **At least once:** a run can happen twice, for example when Kestra stops at the wrong moment. Mzinga collections get each event once; HTTP targets get an `Idempotency-Key` header, the same for both. API calls in steps get one too, except `GET` and `DELETE`, with a different key for each item of a list.
+- **Targets don't depend on each other.** Network errors and the answers 408, 409, 425, 429 and 5xx are repeated up to 25 times, over about ten minutes. When a target refuses the data, the others still get it, and the run fails at the end.
+- **What a pipeline may write:** the first start creates the API client **Kestra pipelines**, with the `integration` role. Pipelines write to Mzinga collections as this client: an admin gives it the roles that the target collections ask for. Revoking its key or disabling it stops those writes.
+- **Queues and topics:** each enabled pipeline that starts from an AMQP queue or a Kafka topic keeps two of Kestra's worker threads. Above the limit, the pipeline gets an `error` with the reason: raise `kestra.workerThreads` in the chart.
+- **Old runs** are removed after 30 days.
+
+#### Test a pipeline and look at its runs
+
+**Open in Kestra**, next to **Enabled**, opens the pipeline in Kestra's own pages. They come through the backoffice, at `/kestra` on the same host name and with the same login: Kestra has no address of its own.
+
+- **Look:** each run with its steps, their inputs and outputs, the logs and the flow that Mzinga made.
+- **Test:** **Execute** starts a run by hand and shows an example of what to enter: an event, or the message of a queue or topic. **Replay**, **Restart** and **Kill** work too. Such a run is a real one: it calls the targets. Each **Execute** counts as new, also with the event of an earlier run. **Replay** repeats an event: Mzinga collections that already have it aren't written again. When a server refused the data, use **Replay**: **Restart** goes on after the call and doesn't repeat it. Kestra doesn't run a disabled pipeline.
+- **No changes:** pipelines are changed only in Mzinga. Everything else in Kestra is refused, also for admins.
+- **Who:** `admin` and `pipelines-admin`, logged in to the backoffice; API keys don't work here. Only admins open pipelines that use, or used in an earlier version, an administration collection.
+- **Recorded:** runs started, replayed, restarted or killed by hand are in the audit log, with the user.
+- **What the runs contain:** inputs and outputs show the data that went through, personal data included. Keys sent in an address and tokens received in a header are hidden.
+
+#### Settings
+
+| Variable | Default | What |
+|---|---|---|
+| `MZINGA_KESTRA_URL`, `MZINGA_KESTRA_USERNAME`, `MZINGA_KESTRA_PASSWORD` | | Kestra's API |
+| `MZINGA_KESTRA_API_KEY` | | Key of the API client; Kestra has the same one |
+| `MZINGA_KESTRA_CALLBACK_URL` | | Address of the api for Kestra, inside the cluster |
+| `MZINGA_KESTRA_WORKER_THREADS` | | Kestra's worker threads. Without it, there is no limit for queues and topics |
+| `MZINGA_KESTRA_RETENTION_DAYS` | `30` | Days that runs are kept |
+
+The chart sets all of them.
+
+### Pipeline credentials
+
+The **Pipeline credentials** collection (`/api/pipeline-credentials`) holds what pipelines sign in with. It comes with the same setting as pipelines, and with the same access: `admin` and `pipelines-admin` work with all of them, a custom role with **Can define pipelines** with the ones its users own.
+
+| `type` | Signs in with |
+|---|---|
+| `basic` | User name and password |
+| `bearer` | A fixed bearer token |
+| `api-key` | A key in a header or query parameter of your choice |
+| `headers` | Several secret headers |
+| `oauth2` | OAuth 2.0 client credentials: every run asks `tokenUrl` for a token |
+| `login` | A login request: every run sends `loginFields` to `loginUrl` and uses the token from the answer |
+| `amqp`, `kafka`, `smtp` | The connection to a broker or mail server |
+
+For an API that gives a new token for a user name and password:
+
+```json
+{
+  "name": "orders-api",
+  "type": "login",
+  "hosts": ["api.example.com"],
+  "loginUrl": "https://auth.example.com/session",
+  "loginFormat": "json",
+  "loginFields": [
+    { "name": "username", "value": "[USERNAME]" },
+    { "name": "password", "value": "[PASSWORD]" }
+  ],
+  "tokenIn": "body",
+  "tokenPath": "data.accessToken",
+  "sendIn": "header",
+  "sendName": "Authorization",
+  "sendPrefix": "Bearer"
+}
+```
+
+Pipelines then only name it: `"credential": "orders-api"`. With `"tokenIn": "header"`, `tokenPath` is the name of the header that has the token; that token can be read in the data of the run, one from the body is kept encrypted.
+
+- **Secret values are never stored in the database and never returned.** They go to the Kubernetes Secret that Kestra reads. `storedSecrets` says which ones have a value. Leave a secret out of an update to keep it.
+- **Saving a secret restarts Kestra**, which takes about a minute. Other changes don't.
+- **Servers:** a credential is only sent to its `hosts` (`api.example.com`, or `*.example.com` for the names below it); a pipeline that names another server is refused. Adding a server, or changing where a token is requested or which broker is used, needs the secrets again.
+- **Internal servers:** only `admin` can name an internal server for `amqp`, `kafka` and `smtp`: a private address, a name without a domain, or one that ends with `.local`, `.internal` or `.svc`. Kestra's block on internal addresses covers HTTP only; the network policy of the Helm chart protects the rest.
+- `HOOKS_ALLOWED_URL_PATTERNS` counts for every server of a credential, brokers and mail servers included.
+- `name` and `type` can't be changed. A credential that a pipeline uses can't be deleted (`409`).
+- Only where the [Helm chart](https://github.com/mzinga-io/helm-charts) installed Kestra (`kestra.enabled`): elsewhere saving a secret answers `501`. When Kubernetes refuses the change, the answer is `502` and nothing is saved.
+- Changes are in the audit log, without the values. Webhooks don't get this collection.
+
 ## Bulk upsert by external ID
 
 Collections that hold data owned by another system (an ERP, a CRM, a data pipeline) can accept idempotent bulk writes keyed on that system's identifier.
@@ -1058,6 +1309,8 @@ Things to know:
 - Header values are visible to whoever can edit the webhook in the tool: give the API client only the `integration` role and only the entities it writes.
 - Coming from 0.x, where integrations sent `Authorization: users API-Key <key>`: at the first start, Mzinga apps 2.0 copies each enabled user key to an API client `user:<email>` with the same roles and the same key, so only the header changes (see [API clients](#api-clients-application-credentials)).
 - Write access for `integration` comes only from the entity's `accessByRoles`; access rules can narrow it further.
+- **A tool that can't send a header:** let anyone create records, and nobody but admins read them, with `safeAccess` on the entity: `"create": "() => true"`, `"read": "({ req }) => Boolean(req.user?.roles?.includes('admin'))"`. Anyone who knows the address can then send records, so treat them as unverified: check the values that matter against the tool's own API before acting on them.
+- **Act on what arrives:** a [pipeline](#pipelines) with an `event` trigger on the entity starts for each webhook. Its `condition` picks the events that matter.
 
 ### GitLab (one document per event)
 

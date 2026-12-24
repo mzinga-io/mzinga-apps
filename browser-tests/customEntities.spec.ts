@@ -62,4 +62,44 @@ test.describe("custom entities", () => {
     );
     await Api(page, "DELETE", `/customEntities/${definitions.docs[0].id}`);
   });
+
+  test("a definition from the API, without a kind, is shown and stays as it is", async ({
+    page,
+  }) => {
+    const slug = UniqueSlug("books");
+    await Login(page);
+    const created = await Api(page, "POST", "/customEntities", {
+      name: slug,
+      slug,
+      _status: "published",
+      jsonDefinition: {
+        json: {
+          slug,
+          accessByRoles: { read: ["admin"] },
+          fields: [{ name: "isbn", type: "text" }],
+        },
+      },
+    });
+    expect(created.status).toBe(201);
+    const { id } = created.body.doc;
+
+    await page.goto(`/admin/collections/customEntities/${id}`);
+    await expect(page.locator(".monaco-editor").first()).toContainText("isbn");
+    await expect(
+      page.getByText(/wasn't made from one of the templates/),
+    ).toBeVisible();
+    await page.locator("#field-name").fill(`${slug} renamed`);
+    const saved = page.waitForResponse(
+      (res) => res.request().method() === "PATCH" && res.url().includes(id),
+    );
+    await page.locator("#action-save").click();
+    expect((await saved).status()).toBe(200);
+    const { body } = await Api(page, "GET", `/customEntities/${id}`);
+    expect(body.name).toBe(`${slug} renamed`);
+    expect(body.jsonDefinition.json.fields).toEqual([
+      expect.objectContaining({ name: "isbn", type: "text" }),
+    ]);
+
+    await Api(page, "DELETE", `/customEntities/${id}`);
+  });
 });

@@ -15,15 +15,21 @@ const baseClass = "json-field";
 const CustomEntitiesJsonEditorCell = function ({ cellData }) {
   return cellData ? (
     <span>
-      Kind: "{cellData.kind}"<br />
-      Slug: "{cellData.json.slug || cellData.json.extends?.slug}"
+      {cellData.kind ? (
+        <>
+          Kind: &quot;{cellData.kind}&quot;
+          <br />
+        </>
+      ) : null}
+      Slug: &quot;{cellData.json?.slug || cellData.json?.extends?.slug}&quot;
     </span>
   ) : (
     <span>{`<Unknown value>`}</span>
   );
 };
 declare type JSONDefinition = {
-  kind: string;
+  /** Missing when the definition came through the API or from a file. */
+  kind?: string;
   extensionCollection?: string;
   json: any;
 };
@@ -44,6 +50,8 @@ const CustomEntitiesJsonEditorField = function (props) {
   };
   const [kind, setKind] = useState("");
   const [extensionCollection, setExtensionCollection] = useState("");
+  // Stays true while the text is empty during an edit.
+  const [hasDefinition, setHasDefinition] = useState(false);
   const { path: pathFromProps, name, required, validate = json } = props;
   const path = pathFromProps || name;
   const [jsonError, setJsonError] = useState<string>();
@@ -59,8 +67,13 @@ const CustomEntitiesJsonEditorField = function (props) {
   useEffect(() => {
     if (value) {
       setKind(value.kind);
-      if (value.extensionCollection) {
-        setExtensionCollection(value.extensionCollection);
+      const extended =
+        value.extensionCollection || value.json?.extends?.collection;
+      if (extended) {
+        setExtensionCollection(extended);
+      }
+      if (Object.keys(value.json || {}).length) {
+        setHasDefinition(true);
       }
       delete value.json?.slug;
       return;
@@ -152,6 +165,11 @@ const CustomEntitiesJsonEditorField = function (props) {
           {GetCustomEntityTemplate(kind).description} Staff means the admin
           and editor roles.
         </div>
+      ) : hasDefinition ? (
+        <div className="field-description">
+          This definition wasn&apos;t made from one of the templates. Choosing a
+          kind replaces it with a template.
+        </div>
       ) : null}
       {kind === "ExtensionEntity" ? (
         <SelectInput
@@ -176,9 +194,8 @@ const CustomEntitiesJsonEditorField = function (props) {
           }}
         />
       ) : null}
-      {kind &&
-      (kind !== "ExtensionEntity" ||
-        (kind === "ExtensionEntity" && extensionCollection)) ? (
+      {hasDefinition ||
+      (kind && (kind !== "ExtensionEntity" || extensionCollection)) ? (
         <div className={classes}>
           <Error showError={showError} message={errorMessage} />
           <Label htmlFor={`field-${path}`} label="JSON definition" />

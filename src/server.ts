@@ -22,6 +22,12 @@ import { RegisterConfigRoutes } from "./endpoints/configRoutes";
 import type { OutboxRelay } from "./events/outbox/OutboxRelay";
 import type { TaskScheduler } from "./scheduler/TaskScheduler";
 import { StartScheduler } from "./scheduler/StartScheduler";
+import {
+  StartPipelines,
+  type PipelinesService,
+} from "./pipelines/StartPipelines";
+import { ArePipelinesEnabled } from "./pipelines/PipelineModel";
+import { KESTRA_UI_PATH } from "./pipelines/ui/KestraUiAccess";
 import { Outbox } from "./events/outbox/OutboxStore";
 import { StartOutbox } from "./events/outbox/StartOutbox";
 import { StartAudit } from "./audit/StartAudit";
@@ -54,6 +60,7 @@ import { DatabaseReady, type PingableDatabase } from "./utils/DatabaseReady";
 import { EnvUtils } from "./utils/EnvUtils";
 import { GraphQLUtils } from "./utils/GraphQLUtils";
 import { MZingaLogger } from "./utils/MZingaLogger";
+import { Shutdown } from "./utils/Shutdown";
 import { ProcessUtils } from "./utils/ProcessUtils";
 import { AccessRulesRegistry } from "./utils/AccessRulesRegistry";
 import { RolesRegistry } from "./utils/RolesRegistry";
@@ -107,6 +114,11 @@ const metricsMiddleware = promBundle({
   includeStatusCode: true,
   includeUp: true,
   customLabels: metricLabels,
+  // Kestra's addresses have the ID of a run: one label for all of them.
+  normalizePath: (req, options) =>
+    req.originalUrl.startsWith(`${KESTRA_UI_PATH}/`)
+      ? KESTRA_UI_PATH
+      : promBundle.normalizePath(req, options),
   promClient: {
     collectDefaultMetrics: {},
   },
@@ -117,6 +129,13 @@ if (metricsApp) {
   // Not on the public port: it may be reachable from outside.
   RegisterOutboxMetrics(register, () => Outbox.store, metricLabels);
   ServeMetrics(metricsApp, metricsPort);
+}
+// Kestra's pages for the pipelines. Before the body parsers: requests are passed on.
+let kestraUi: express.RequestHandler | null = null;
+if (ServeModes.ServesAdmin(serveMode)) {
+  app.use(KESTRA_UI_PATH, (req, res, next) =>
+    kestraUi ? kestraUi(req, res, next) : res.sendStatus(404),
+  );
 }
 privateApp.use(
   express.json({
@@ -234,6 +253,7 @@ const RegisterProbes = () => {
 RegisterProbes();
 let outboxRelay: OutboxRelay | null = null;
 let taskScheduler: TaskScheduler | null = null;
+let pipelines: PipelinesService | null = null;
 let realtime: RealtimeService | null = null;
 const start = async () => {
   if (process.env.RABBITMQ_URL) {
@@ -330,6 +350,14 @@ const start = async () => {
           `[WEBHOOKS] Could not load webhook subscriptions: ${error}`,
         );
       }
+      // Before the outbox, whose relay starts their runs.
+      try {
+        pipelines = await StartPipelines(payload, process.env, {
+          sync: !realtimeMode,
+        });
+      } catch (error) {
+        MZingaLogger.Instance?.error(`[PIPELINES] Could not start: ${error}`);
+      }
       // Guaranteed delivery for v2 events (and v1 with HOOKS_V1_VIA_OUTBOX).
       // Real-time processes write too (API client last use, OIDC user sync), so
       // they need the outbox store, but the api and backoffice processes deliver.
@@ -364,6 +392,13 @@ const start = async () => {
   }
   if (ServeModes.ServesAdmin(serveMode)) {
     RegisterApiDocs(app, payload);
+    if (ArePipelinesEnabled(process.env)) {
+      // Not at the top: it reads the collections, which need Mzinga's configuration.
+      const { KestraServerFromEnv, KestraUiProxy } =
+        await import("./pipelines/ui/KestraUiProxy");
+      const kestra = KestraServerFromEnv(process.env);
+      kestraUi = kestra && KestraUiProxy(payload, kestra);
+    }
   }
   if (realtimeMode) {
     realtime = StartRealtime({
@@ -389,20 +424,17 @@ process.on("SIGINT", async function () {
   await customEntitiesSync?.Stop();
   await instanceHeartbeat?.Stop();
   await eventSubscriptionsSync.Stop();
+  await pipelines?.Stop();
   await outboxRelay?.Stop();
   await messageBusService.close();
   process.exit();
 });
-// Kubernetes stops pods with SIGTERM: leave the instance list first (at most
-// two seconds), then terminate as before.
-process.once("SIGTERM", async function () {
-  await Promise.race([
-    Promise.all([
-      instanceHeartbeat?.Stop(),
-      taskScheduler?.Stop(),
-      realtime?.Stop(),
-    ]),
-    new Promise((resolve) => setTimeout(resolve, 2000).unref()),
-  ]);
-  process.kill(process.pid, "SIGTERM");
-});
+// Kubernetes stops pods with SIGTERM: hand over to the other pods first.
+Shutdown.Add(() =>
+  Promise.allSettled([
+    instanceHeartbeat?.Stop(),
+    taskScheduler?.Stop(),
+    realtime?.Stop(),
+    pipelines?.Stop(),
+  ]),
+);
