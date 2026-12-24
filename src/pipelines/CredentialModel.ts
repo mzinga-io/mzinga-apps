@@ -24,6 +24,7 @@ export const CREDENTIAL_TYPES = [
   "amqp",
   "kafka",
   "smtp",
+  "ai",
 ] as const;
 export type CredentialType = (typeof CREDENTIAL_TYPES)[number];
 
@@ -44,6 +45,7 @@ const SECRET_FIELDS: Record<
   amqp: [{ name: "password" }],
   kafka: [{ name: "password", optional: true }],
   smtp: [{ name: "password", optional: true }],
+  ai: [{ name: "apiKey", optional: true }],
 };
 
 /** Types whose secrets are a list of names with a value each. */
@@ -87,6 +89,7 @@ const PLAIN_FIELDS: Record<CredentialType, string[]> = {
   amqp: ["host", "port", "virtualHost", "username", "tls"],
   kafka: ["bootstrapServers", "securityProtocol", "saslMechanism", "username"],
   smtp: ["host", "port", "transportStrategy", "username", "from"],
+  ai: ["provider", "address", "models"],
 };
 
 export const UsesField = (type: unknown, field: string): boolean =>
@@ -100,7 +103,7 @@ export const CleanCredential = (
   const cleaned = { ...data };
   for (const field of new Set(Object.values(PLAIN_FIELDS).flat())) {
     if (!UsesField(type, field)) {
-      cleaned[field] = ["hosts", "bootstrapServers"].includes(field)
+      cleaned[field] = ["hosts", "bootstrapServers", "models"].includes(field)
         ? []
         : null;
     }
@@ -110,6 +113,8 @@ export const CleanCredential = (
 
 /** Where the secrets go, and how protected they are on the way. */
 const DESTINATION_FIELDS = [
+  "provider",
+  "address",
   "tokenUrl",
   "loginUrl",
   "host",
@@ -217,6 +222,11 @@ export const NeedsSasl = (credential: Record<string, any>): boolean =>
   credential.type === "kafka" &&
   String(credential.securityProtocol ?? "SASL_SSL").startsWith("SASL");
 
+/** With its own address, a provider may do without a key. */
+const needsKey = (credential: Record<string, any>): boolean =>
+  credential.type === "ai" &&
+  !["ollama", "compatible"].includes(credential.provider);
+
 export type TakenSecrets = {
   /** The document without any secret value. */
   data: Record<string, any>;
@@ -272,7 +282,9 @@ export const TakeSecrets = (
     const definition = wanted.find((f) => f.name === field);
     if (definition) {
       const optional =
-        definition.optional && !NeedsSasl({ ...existing, ...data });
+        definition.optional &&
+        !NeedsSasl({ ...existing, ...data }) &&
+        !needsKey({ ...existing, ...data });
       take(field, field, value, optional);
     }
   }
@@ -399,12 +411,67 @@ export const ValidateTokenPath = (
       ? true
       : "Use names separated by dots, e.g. token or data.accessToken.";
 
+/** AI providers, and the server each one uses without an address of its own. */
+export const AI_PROVIDERS = {
+  openai: "api.openai.com",
+  "azure-openai": null,
+  gemini: "generativelanguage.googleapis.com",
+  anthropic: "api.anthropic.com",
+  mistral: "api.mistral.ai",
+  ollama: null,
+  compatible: null,
+} as const;
+export type AiProvider = keyof typeof AI_PROVIDERS;
+
+/** Azure, Ollama and compatible servers have an address; the others are fixed. */
+export const HasAiAddress = (provider: unknown): boolean =>
+  AI_PROVIDERS[provider as AiProvider] === null;
+
+const AZURE_AI =
+  /^https:\/\/[a-z0-9-]+\.(openai\.azure\.com|cognitiveservices\.azure\.com|services\.ai\.azure\.com)(\/|$)/;
+
+export const ValidateAiAddress = (
+  value: unknown,
+  provider: unknown,
+): true | string =>
+  provider === "azure-openai" && !AZURE_AI.test(String(value ?? ""))
+    ? "Use the endpoint of the Azure resource, e.g. https://example.openai.azure.com."
+    : true;
+
+/**
+ * Kestra's block on internal addresses doesn't cover AI calls, and a name can
+ * point to an internal one: only an admin chooses a server freely.
+ */
+export const NeedsAdminForAddress = (
+  data: Record<string, any>,
+  existing?: CredentialDoc,
+): boolean => {
+  const provider = data.provider ?? existing?.provider;
+  return (
+    (existing?.type ?? data.type) === "ai" &&
+    HasAiAddress(provider) &&
+    provider !== "azure-openai" &&
+    (!existing || ChangedDestinations(data, existing).length > 0)
+  );
+};
+
+export const ValidateAiModels = (value: unknown): true | string => {
+  const list = Array.isArray(value) ? value : [];
+  return list.length > 0 &&
+    list.length <= 50 &&
+    list.every((m) => /^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,199}$/.test(String(m)))
+    ? true
+    : "Name 1 to 50 models as the provider writes them, e.g. gemini-3.5-flash.";
+};
+
 /** What each part of a pipeline can sign in with. */
 export type CredentialUse = {
   field: string;
   name: string;
-  kind: "http" | "amqp" | "kafka" | "smtp";
+  kind: "http" | "amqp" | "kafka" | "smtp" | "ai";
   url?: string;
+  /** Of an AI step. */
+  model?: string | null;
 };
 
 type MaybeUse = Omit<CredentialUse, "name"> & { name?: string | null };
@@ -417,6 +484,7 @@ const usesOf = (path: string, blocks: any): MaybeUse[] =>
       name: block?.credential,
       kind: block?.blockType === "email" ? "smtp" : block?.blockType,
       url: block?.url,
+      ...(block?.blockType === "ai" ? { model: block.model } : {}),
     },
     ...usesOf(`${path}.${index}.steps`, block?.steps),
   ]);
@@ -439,7 +507,6 @@ export const CredentialUses = (pipeline: any): CredentialUse[] => {
   return uses.filter((use): use is CredentialUse => Boolean(use.name));
 };
 
-/** Why a credential can't be used there, or null. */
 /**
  * Regular expression (JSONata) for the servers that a request may call with a
  * full address: the one in its URL, and those of its credential.
@@ -459,6 +526,7 @@ export const AllowedServers = (
   return `/^${protocol}\\/\\/(${[escape(host), ...patterns].join("|")})([\\/?]|$)/i`;
 };
 
+/** Why a credential can't be used there, or null. */
 export const CredentialMismatch = (
   use: CredentialUse,
   credential: CredentialDoc,
@@ -466,6 +534,13 @@ export const CredentialMismatch = (
   const kind = IsHttpCredential(credential.type) ? "http" : credential.type;
   if (kind !== use.kind) {
     return `"${use.name}" is a credential of type ${credential.type}: it can't be used here.`;
+  }
+  if (
+    use.kind === "ai" &&
+    use.model &&
+    !((credential.models as string[]) || []).includes(use.model)
+  ) {
+    return `"${use.name}" doesn't allow the model ${use.model}.`;
   }
   return use.kind === "http" && !IsHostAllowed(use.url || "", credential.hosts)
     ? `"${use.name}" may not be sent to this server: it isn't one of the credential's servers.`

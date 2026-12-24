@@ -472,7 +472,11 @@ describe("pipelines", () => {
     const steps: any = Pipelines.fields.find((f: any) => f.name === "steps");
     const forEach = steps.blocks.find((b: any) => b.slug === "forEach");
     const inner = forEach.fields.find((f: any) => f.name === "steps");
-    expect(inner.blocks.map((b: any) => b.slug)).toEqual(["jsonata", "http"]);
+    expect(inner.blocks.map((b: any) => b.slug)).toEqual([
+      "jsonata",
+      "http",
+      "ai",
+    ]);
     expect(inner).toMatchObject({ required: true, minRows: 1, maxRows: 10 });
     const items = forEach.fields.find((f: any) => f.name === "items").validate;
     expect(items(undefined)).toBe(true);

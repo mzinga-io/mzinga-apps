@@ -1,4 +1,5 @@
 import {
+  AiProvider,
   AllowedServers,
   CredentialDoc,
   CredentialMismatch,
@@ -7,6 +8,7 @@ import {
   SecretName,
 } from "./CredentialModel";
 import {
+  DEFAULT_AI_TOKENS,
   DEFAULT_MAX_PAGES,
   FindKestraExpressions,
   FindUnknownBlocks,
@@ -19,6 +21,7 @@ import {
   PageType,
   Pipeline,
   PipelineActionStep,
+  PipelineAi,
   PipelineForEachStep,
   PipelineHttpRequest,
   PipelinePages,
@@ -96,6 +99,9 @@ const TYPE = {
   fail: "io.kestra.plugin.core.execution.Fail",
   pause: "io.kestra.plugin.core.flow.Pause",
   value: "io.kestra.plugin.core.debug.Return",
+  ask: "io.kestra.plugin.ai.completion.ChatCompletion",
+  classify: "io.kestra.plugin.ai.completion.Classification",
+  extract: "io.kestra.plugin.ai.completion.JSONStructuredExtraction",
 };
 
 /** Outlasts a restart of Mzinga or of the target. */
@@ -516,6 +522,153 @@ const httpTasks = (
   ];
 };
 
+/** A call can take minutes and costs money: fewer attempts than for a request. */
+const AI_TIMEOUT = "PT5M";
+const AI_RETRY = {
+  type: "exponential",
+  interval: "PT5S",
+  maxInterval: "PT1M",
+  maxAttempts: 5,
+};
+const MAX_AI_CHARACTERS = 1_000_000;
+
+const AI_PLUGIN: Record<AiProvider, string> = {
+  openai: "OpenAI",
+  "azure-openai": "AzureOpenAI",
+  gemini: "GoogleGemini",
+  anthropic: "Anthropic",
+  mistral: "MistralAI",
+  ollama: "Ollama",
+  compatible: "OpenAI",
+};
+
+const aiProvider = (credential: CredentialDoc, model?: string | null) => {
+  const c = credential as any;
+  const provider = c.provider as AiProvider;
+  const hasKey = (credential.storedSecrets || []).includes("apiKey");
+  const address = c.address && String(c.address).replace(/\/+$/, "");
+  return {
+    type: `io.kestra.plugin.ai.provider.${AI_PLUGIN[provider]}`,
+    modelName: model || c.models?.[0],
+    ...(provider === "ollama"
+      ? {}
+      : {
+          apiKey: hasKey
+            ? `{{ ${secret(SecretName(c.name, "apiKey"))} }}`
+            : "none",
+        }),
+    ...(provider === "ollama" || provider === "azure-openai"
+      ? { endpoint: address }
+      : provider === "compatible"
+        ? { baseUrl: address }
+        : {}),
+  };
+};
+
+/**
+ * Asks an AI. The instructions are the user's text; the data goes in a message
+ * of its own, and is never evaluated. What comes back is checked here, because
+ * a model can answer anything.
+ */
+const aiTasks = (
+  step: PipelineAi,
+  id: string,
+  from: string,
+  context: Context,
+): Task[] => {
+  const call = `outputs.${id}_call`;
+  const data = `{{ outputs.${id}_request.value.text }}`;
+  const extra = step.instructions ? `\n${step.instructions}` : "";
+  const classes = (step.classes || []).map((c) => c.trim());
+  const fields = step.fields || [];
+  const tasks = {
+    ask: {
+      messages: [
+        ...(step.instructions
+          ? [{ type: "SYSTEM", content: step.instructions }]
+          : []),
+        { type: "USER", content: data },
+      ],
+    },
+    classify: {
+      prompt: data,
+      classes,
+      systemMessage: `Choose the class of the text. Answer with exactly one of these classes and nothing else: ${classes.join(", ")}.${extra}`,
+    },
+    extract: {
+      prompt: data,
+      schemaName: "result",
+      jsonFields: fields.map((f) => f.name),
+      systemMessage: `Read these fields from the text and answer with one JSON object and nothing else. Every value is a text, or empty when the text doesn't say it.\n${fields
+        .map((f) => `- ${f.name}${f.description ? `: ${f.description}` : ""}`)
+        .join("\n")}${extra}`,
+    },
+  };
+  // Some models write JSON between ``` marks.
+  const json = `(${call}.extractedJson ?? '') | replace({'^\\s*\\x60{3}[a-z]*\\s*': '', '\\s*\\x60{3}\\s*$': ''}, regexp=true)`;
+  const answer = {
+    ask: `${call}.textOutput`,
+    classify: `${call}.classification`,
+    extract: `fromJson(${json})`,
+  }[step.task];
+  const checked = {
+    ask: `$type(answer) = "string" and $trim(answer) != "" ? answer : $error("The AI gave no answer.")`,
+    classify: `(
+    $clean := function($s) { $lowercase($replace($string($s), /^[\\s"'.*]+|[\\s"'.*]+$/, "")) };
+    $answer := answer;
+    $found := ${text(classes)}[$clean($) = $clean($answer)];
+    $count($found) = 1 ? $found[0] : $error("The AI answered with none of the classes: " & $substring($string($answer), 0, 200))
+  )`,
+    extract: `(
+    $answer := answer;
+    $names := ${text(fields.map((f) => f.name))};
+    $type($answer) != "object" or $count($names[$exists($lookup($answer, $))]) = 0 ? $error("The AI gave none of the fields.") :
+    $merge([$map($names, function($n) { ($v := $lookup($answer, $n); { $n: $exists($v) and $v != "" ? $v : null }) })])
+  )`,
+  }[step.task];
+  return [
+    jsonata(
+      `${id}_request`,
+      from,
+      `(
+  $found := (${step.input || "$"});
+  $text := $type($found) = "string" ? $found : $exists($found) and $type($found) != "null" ? $string($found) : "";
+  $trim($text) = "" ? $error("There is no text for the AI.") :
+  $length($text) > ${MAX_AI_CHARACTERS} ? $error("The text for the AI is too long: at most ${MAX_AI_CHARACTERS} characters.") :
+  { "text": $text }
+)`,
+    ),
+    {
+      id: `${id}_call`,
+      type: TYPE[step.task],
+      provider: aiProvider(
+        context.credentials.get(step.credential),
+        step.model,
+      ),
+      ...tasks[step.task],
+      configuration: { maxToken: step.maxTokens || DEFAULT_AI_TOKENS },
+      timeout: AI_TIMEOUT,
+      retry: AI_RETRY,
+    },
+    jsonata(
+      `${id}_check`,
+      `{{ {'reason': (${call}.finishReason ?? '')} | toJson }}`,
+      `$error("The answer of the AI was cut off: allow a longer one.")`,
+    ),
+    jsonata(
+      id,
+      `{"input": ${from}, "answer": {{ ${answer} | toJson }}, "model": {{ (${call}.modelName ?? '') | toJson }}, "tokens": {{ ${call}.tokenUsage.totalTokenCount ?? 0 }}}`,
+      asText(
+        `$input := input; $checked := ${checked}; $model := model; $tokens := tokens; ${object('"input": $input, "answer": $checked, "model": $model, "tokens": $tokens')}`,
+      ),
+    ),
+  ].map((task) =>
+    task.id === `${id}_check`
+      ? { ...task, runIf: `{{ (${call}.finishReason ?? '') == 'LENGTH' }}` }
+      : task,
+  );
+};
+
 const actionTasks = (
   step: PipelineActionStep,
   id: string,
@@ -526,6 +679,9 @@ const actionTasks = (
 ): Task[] => {
   if (step.blockType === "jsonata") {
     return [jsonata(id, from, asText(step.expression))];
+  }
+  if (step.blockType === "ai") {
+    return aiTasks(step, id, from, context);
   }
   const call = `outputs.${id}_call`;
   const body =

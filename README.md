@@ -1121,6 +1121,47 @@ Look up, then create or update, depending on the answer:
 ]
 ```
 
+### AI steps
+
+A step with `blockType: "ai"` sends a text to an AI model. `task` says what for:
+
+| `task`     | Needs                                                    | `answer` is                                                            |
+| ---------- | -------------------------------------------------------- | ---------------------------------------------------------------------- |
+| `ask`      | `instructions`, in plain words                           | a text                                                                 |
+| `classify` | `classes`, 2 to 50                                       | one of the classes                                                     |
+| `extract`  | `fields`, each with `name` and an optional `description` | an object with a text for each field, `null` when it isn't in the text |
+
+```json
+{
+  "blockType": "ai",
+  "name": "Read the invoice",
+  "task": "extract",
+  "credential": "our-ai",
+  "input": "data.doc.text",
+  "fields": [
+    { "name": "number" },
+    { "name": "due", "description": "The due date, as YYYY-MM-DD" }
+  ]
+}
+```
+
+- **The next step gets** `{ input, answer, model, tokens }`.
+- **`input`** is JSONata for the text. Without it, the AI gets everything the step gets: send only what it needs, because the text goes to the provider.
+- **Checked answers:** the run fails when the answer is empty, cut off at `maxTokens` (4,000), none of the classes, or has none of the fields. An AI can still be wrong: let a person check what matters.
+- **A text can try to give the AI orders.** Don't let an answer alone decide something that can't be undone.
+- **Repeats:** a call that fails is made up to five times. Each one can cost money.
+
+The credential has the type `ai`: the provider, its key and the `models` that pipelines may use. A step takes the first model, or names another in `model`.
+
+| `provider`                                 | `address`                                                                                |
+| ------------------------------------------ | ---------------------------------------------------------------------------------------- |
+| `openai`, `gemini`, `anthropic`, `mistral` | none                                                                                     |
+| `azure-openai`                             | the endpoint of the resource; `models` are the names of the deployments                  |
+| `ollama`                                   | e.g. `http://ollama.example.com:11434`; no key                                           |
+| `compatible`                               | any server with an OpenAI-compatible API, such as vLLM, up to `/v1`; the key is optional |
+
+Only `admin` can set the address for `ollama` and `compatible`: it may be an internal server, and Kestra's block on internal addresses doesn't cover AI calls. `HOOKS_ALLOWED_URL_PATTERNS` counts for all providers.
+
 ### How pipelines run
 
 Mzinga turns each pipeline into a Kestra flow, about a second after you save it. Kestra's flows always follow Mzinga: changes made in Kestra are overwritten, and an empty Kestra gets all of them again.

@@ -28,8 +28,11 @@ import { ActivationOf, PipelineState } from "../pipelines/PipelineState";
 import { MZingaLogger } from "../utils/MZingaLogger";
 import { CredentialProblems } from "../pipelines/PipelineCredentialCheck";
 import {
+  AI_TASKS,
+  AiTask,
   CleanTrigger,
   CONTENT_TYPES,
+  DEFAULT_AI_TOKENS,
   DEFAULT_MAX_PAGES,
   EMAIL_FORMATS,
   EVENT_OPERATIONS,
@@ -39,7 +42,10 @@ import {
   HasPageField,
   HTTP_METHODS,
   ITEM_ERROR_CHOICES,
+  MAX_AI_CHOICES,
+  MAX_AI_TOKENS,
   MAX_ITEMS,
+  MAX_EXPRESSION_LENGTH,
   MAX_ITEMS_AT_ONCE,
   MAX_ITEM_STEPS,
   MAX_PAGES,
@@ -52,6 +58,8 @@ import {
   RESPONSE_FORMATS,
   STEP_HTTP_METHODS,
   ValidateAcceptStatuses,
+  ValidateAiClasses,
+  ValidateAiFieldName,
   PIPELINES_SLUG,
   TRIGGER_TYPES,
   ValidateAmqpName,
@@ -307,7 +315,7 @@ const forTrigger =
 
 /** `kind`: the credentials offered; "trigger" follows the trigger's type. */
 const credentialField = (
-  kind: "http" | "amqp" | "kafka" | "smtp" | "trigger",
+  kind: "http" | "amqp" | "kafka" | "smtp" | "ai" | "trigger",
   required: boolean,
   description?: string,
   field: Partial<TextField> = {},
@@ -609,6 +617,119 @@ const actionSteps: Block[] = [
         },
       },
       pagesField,
+    ],
+  },
+  {
+    slug: "ai",
+    interfaceName: "PipelineAiStep",
+    labels: { singular: "AI", plural: "AI" },
+    fields: [
+      { name: "name", type: "text", required: true, maxLength: 120 },
+      stepCondition,
+      {
+        name: "task",
+        label: "What to do",
+        type: "select",
+        required: true,
+        defaultValue: AI_TASKS[0],
+        options: [
+          { label: "Ask: text in, text out", value: "ask" },
+          { label: "Classify: choose one of some classes", value: "classify" },
+          { label: "Extract: fields from a text", value: "extract" },
+        ] satisfies { label: string; value: AiTask }[],
+        admin: {
+          description:
+            "The next step gets { input, answer, model, tokens }: what this step got, and the answer as a text, a class or an object with the fields.",
+        },
+      },
+      credentialField("ai", true, "The provider. The text is sent there."),
+      {
+        name: "model",
+        type: "text",
+        maxLength: 200,
+        admin: {
+          description:
+            "One of the credential's models. Empty: the first of them.",
+        },
+      },
+      {
+        name: "instructions",
+        type: "textarea",
+        maxLength: MAX_EXPRESSION_LENGTH,
+        validate: ((value: unknown, { siblingData }: any) =>
+          siblingData?.task !== "ask" || String(value ?? "").trim()
+            ? true
+            : "Say what the AI has to do.") as any,
+        admin: {
+          description:
+            "In plain words, e.g. Summarise this request in two sentences, in Italian.",
+        },
+      },
+      optionalJsonata(
+        "input",
+        "Text (JSONata)",
+        "Optional. What the AI works on, e.g. data.doc.description. Empty: all that this step gets. Send only what the AI needs.",
+      ),
+      {
+        name: "classes",
+        type: "text",
+        hasMany: true,
+        validate: ((value: unknown, { siblingData }: any) =>
+          siblingData?.task === "classify"
+            ? ValidateAiClasses(value)
+            : true) as any,
+        admin: {
+          description: "The run fails when the AI answers with anything else.",
+          condition: (_, siblingData) => siblingData?.task === "classify",
+        },
+      },
+      {
+        name: "fields",
+        type: "array",
+        maxRows: MAX_AI_CHOICES,
+        validate: ((value: unknown, { siblingData }: any) =>
+          siblingData?.task !== "extract" ||
+          (Array.isArray(value) ? value.length : Number(value) || 0) > 0
+            ? true
+            : "Add at least one field.") as any,
+        admin: {
+          description:
+            "The answer has a text for each field, or null when the AI didn't find it.",
+          condition: (_, siblingData) => siblingData?.task === "extract",
+        },
+        fields: [
+          {
+            type: "row",
+            fields: [
+              {
+                name: "name",
+                type: "text",
+                required: true,
+                validate: ValidateAiFieldName as any,
+              },
+              {
+                name: "description",
+                type: "text",
+                maxLength: 300,
+                admin: { description: "E.g. the due date, as YYYY-MM-DD." },
+              },
+            ],
+          },
+        ],
+      },
+      {
+        name: "maxTokens",
+        label: "Longest answer (tokens)",
+        type: "number",
+        min: 1,
+        max: MAX_AI_TOKENS,
+        defaultValue: DEFAULT_AI_TOKENS,
+        admin: {
+          step: 1,
+          description:
+            "A token is about four letters. The run fails when the answer is cut off.",
+        },
+      },
     ],
   },
 ];

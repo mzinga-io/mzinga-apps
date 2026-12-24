@@ -63,6 +63,11 @@ export const MAX_ITEMS = 1_000;
 export const MAX_ITEMS_AT_ONCE = 8;
 export const MAX_PAUSE_SECONDS = 60;
 export const ITEM_ERROR_CHOICES = ["stop", "continue"] as const;
+export const AI_TASKS = ["ask", "classify", "extract"] as const;
+export type AiTask = (typeof AI_TASKS)[number];
+export const DEFAULT_AI_TOKENS = 4_000;
+export const MAX_AI_TOKENS = 64_000;
+export const MAX_AI_CHOICES = 50;
 export const MAX_PUBLICATIONS = 10;
 export const MAX_RECIPIENTS = 50;
 export const MAX_EXPRESSION_LENGTH = 20_000;
@@ -115,6 +120,20 @@ type Conditional = {
   condition?: string | null;
 };
 
+/** Fixed answers of an AI step: a class, or fields with a text each. */
+export type PipelineAi = {
+  task: AiTask;
+  credential: string;
+  /** One of the credential's models; empty: its first. */
+  model?: string | null;
+  /** JSONata that returns the text; empty: all that the step gets, as JSON. */
+  input?: string | null;
+  instructions?: string | null;
+  classes?: string[] | null;
+  fields?: { name: string; description?: string | null }[] | null;
+  maxTokens?: number | null;
+};
+
 /** A step that does one thing; the only ones that "for each" can repeat. */
 export type PipelineActionStep = Conditional & { name: string } & (
     | { blockType: "jsonata"; expression: string }
@@ -125,6 +144,7 @@ export type PipelineActionStep = Conditional & { name: string } & (
         acceptStatuses?: number[] | null;
         pages?: PipelinePages | null;
       } & PipelineHttpRequest)
+    | ({ blockType: "ai" } & PipelineAi)
   );
 
 export type PipelineForEachStep = Conditional & {
@@ -240,7 +260,7 @@ export const FindKestraExpressions = (value: unknown, path = ""): Problem[] => {
   ]);
 };
 
-const ITEM_STEP_TYPES = ["jsonata", "http"];
+const ITEM_STEP_TYPES = ["jsonata", "http", "ai"];
 const STEP_TYPES = [...ITEM_STEP_TYPES, "forEach"];
 const PUBLICATION_TYPES = ["mzinga", "http", "amqp", "kafka", "email"];
 
@@ -340,6 +360,27 @@ export const ValidateAcceptStatuses = (value: unknown): true | string => {
     ? true
     : "Use statuses from 400 to 499.";
 };
+
+const hasControlCharacter = (value: string) => /\p{Cc}/u.test(value);
+
+/** What "classify" chooses from; upper and lower case are the same. */
+export const ValidateAiClasses = (value: unknown): true | string => {
+  const list = (Array.isArray(value) ? value : []).map((v) => String(v).trim());
+  if (list.length < 2 || list.length > MAX_AI_CHOICES) {
+    return `Name 2 to ${MAX_AI_CHOICES} classes.`;
+  }
+  if (list.some((v) => !v || v.length > 100 || hasControlCharacter(v))) {
+    return "Each class is one line of at most 100 characters.";
+  }
+  return new Set(list.map((v) => v.toLowerCase())).size === list.length
+    ? true
+    : "Each class must be there only once.";
+};
+
+export const ValidateAiFieldName = (value: unknown): true | string =>
+  typeof value === "string" && /^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(value)
+    ? true
+    : "Use letters, digits and _, e.g. invoice_number.";
 
 /** Which settings each way of paging has. */
 export const PAGE_FIELDS: Record<PageType, (keyof PipelinePages)[]> = {
