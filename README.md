@@ -22,6 +22,7 @@ Mzinga is built on [Mzinga Core](https://github.com/mzinga-io/mzinga-core), the 
 - **Single sign-on:** OIDC login (Zitadel, Keycloak or another provider) for the admin panel, plus bearer tokens and service accounts for applications.
 - **API clients:** application credentials with their own roles, separate from user accounts.
 - **Event-driven integration:** event subscriptions (no restart) to RabbitMQ and HTTP webhooks, CloudEvents envelope v2, guaranteed delivery through a transactional outbox.
+- **Pipelines (preview):** move and transform data between Mzinga and other systems without code, with [Kestra](https://kestra.io): events, schedules, RabbitMQ or Kafka start a run; steps transform data, call APIs, loop over lists and ask AI models. Off by default. See [Pipelines](#pipelines).
 - **Real-time updates:** `MZINGA_MODE=realtime` pushes changes to Socket.IO clients, filtered by each client's own access.
 - **Scheduled tasks:** cron-style tasks fired by Mzinga itself.
 - **Audit log:** every change and administrative action, with its details.
@@ -32,7 +33,7 @@ Mzinga is built on [Mzinga Core](https://github.com/mzinga-io/mzinga-core), the 
 
 - Headless CMS for websites and mobile apps
 - SaaS platforms with customizable data models and automation workflows
-- Integration hubs that react to changes through RabbitMQ and webhooks
+- Integration hubs that react to changes through RabbitMQ, webhooks and pipelines
 - Internal tools and back offices with fine-grained access control
 
 ## 📋 System Overview
@@ -41,7 +42,7 @@ Mzinga is built on [Mzinga Core](https://github.com/mzinga-io/mzinga-core), the 
 | ----------------- | --------------------------------------------------------------------------- |
 | **Base Platform** | Mzinga Core 2.x (hard fork of Payload CMS 2)                                |
 | **Runtime**       | Node.js 22.12 or later                                                      |
-| **Data**          | MongoDB (replica set); Redis (optional cache); RabbitMQ (messaging)         |
+| **Data**          | MongoDB (replica set); Redis (optional cache); RabbitMQ (messaging); Kestra with PostgreSQL (optional, pipelines) |
 | **Processes**     | One image per role: API, backoffice, real-time (`MZINGA_MODE`)              |
 | **Security**      | Roles and capabilities, access rules, OIDC SSO, API clients, audit log      |
 | **Deployment**    | Container images on `ghcr.io/mzinga-io`, Helm chart `mzinga`                |
@@ -254,7 +255,7 @@ Built-in roles are created at startup and can't be changed or deleted:
 | `admin` | Everything, including administration: users, roles, custom entity definitions, event subscriptions, DB indexes, audit log, scheduled tasks, communications. | Yes |
 | `editor` | Create, read, update and delete resources: content (stories, tags, media, files, videos, media galleries, collections), alerts and alert types, forms and form submissions. No administration. | Yes |
 | `mzinga-owner` | On the control-plane instance: create organizations, projects, environments and assets, and manage the ones it owns. Elsewhere, same as `public`. | Yes (Owners only) |
-| `pipelines-admin` | Manage every pipeline and the credentials pipelines use. No other administration. See [Pipelines](#pipelines-in-development). | Yes |
+| `pipelines-admin` | Manage every pipeline and the credentials pipelines use. No other administration. See [Pipelines](#pipelines). | Yes |
 | `public` | Frontend users, and the default for new users (including users created by SSO). Read, through the API, what isn't available to anonymous users; write nothing. Can't use the backoffice: logging in to the admin panel is refused. | No |
 | `integration` | Applications and service accounts that load data. No global capability: grant access per collection (for example in a custom entity's `accessByRoles`). | No |
 
@@ -266,7 +267,7 @@ Built-in roles are created at startup and can't be changed or deleted:
 | **Can create, edit and delete content** (`contentWrite`) | Writing resources and reading drafts, form submissions and version history (built-in: `admin`, `editor`). |
 | **Can manage their own API key** (`apiKeySelfService`) | Enabling, disabling and changing the user's own API key. Admins can always manage every user's key. |
 | **Can read the audit log** (`auditRead`) | Reading the audit log, in the backoffice and through the management API. Admins can always read it. |
-| **Can define pipelines** (`pipelines`) | Creating pipelines, and changing, running and deleting the ones the user owns (built-in: `admin` and `pipelines-admin`, for every pipeline). See [Pipelines](#pipelines-in-development). |
+| **Can define pipelines** (`pipelines`) | Creating pipelines, and changing, running and deleting the ones the user owns (built-in: `admin` and `pipelines-admin`, for every pipeline). See [Pipelines](#pipelines). |
 
 The management API lists roles read-only: `GET /api/management/v1/roles` (built-in and custom roles with all their capabilities) and `GET /api/management/v1/roles/:id`, for admins.
 
@@ -1007,9 +1008,9 @@ Each entry in **Admin → Scheduled Tasks** has a cron `schedule` (5 fields, min
 
 The Helm chart's `time-based-executions` CronJob, which touched every task every 5 minutes with an API key, isn't needed any more: running both fires each task twice.
 
-## Pipelines (in development)
+## Pipelines
 
-> Part of Mzinga 2.3, in preview. Off by default: `kestra.enabled` in the Helm chart installs Kestra and sets `KESTRA_ENABLED=true` and the [other settings](#how-pipelines-run) on api and backoffice. Mzinga then adds the **Pipelines** collection (`/api/pipelines`). Without it, nothing changes.
+> **Preview, from Mzinga 2.3:** details can still change. Off by default: `kestra.enabled` in the Helm chart installs Kestra and sets `KESTRA_ENABLED=true` and the [other settings](#how-pipelines-run) on api and backoffice. Mzinga then adds the **Pipelines** collection (`/api/pipelines`). Without it, nothing changes.
 
 A pipeline says what starts a run, how the data is transformed and where the result goes. [Kestra](https://kestra.io) runs it; users only work in Mzinga.
 
@@ -1309,7 +1310,7 @@ Things to know:
 - Coming from 0.x, where integrations sent `Authorization: users API-Key <key>`: at the first start, Mzinga apps 2.0 copies each enabled user key to an API client `user:<email>` with the same roles and the same key, so only the header changes (see [API clients](#api-clients-application-credentials)).
 - Write access for `integration` comes only from the entity's `accessByRoles`; access rules can narrow it further.
 - **A tool that can't send a header:** let anyone create records, and nobody but admins read them, with `safeAccess` on the entity: `"create": "() => true"`, `"read": "({ req }) => Boolean(req.user?.roles?.includes('admin'))"`. Anyone who knows the address can then send records, so treat them as unverified: check the values that matter against the tool's own API before acting on them.
-- **Act on what arrives:** a [pipeline](#pipelines-in-development) with an `event` trigger on the entity starts for each webhook. Its `condition` picks the events that matter.
+- **Act on what arrives:** a [pipeline](#pipelines) with an `event` trigger on the entity starts for each webhook. Its `condition` picks the events that matter.
 
 ### GitLab (one document per event)
 
