@@ -7,7 +7,11 @@ import {
 } from "./CredentialModel";
 import {
   FindKestraExpressions,
+  FindUnknownBlocks,
+  MAX_ITEMS,
   Pipeline,
+  PipelineActionStep,
+  PipelineForEachStep,
   PipelineHttpRequest,
   PipelinePublication,
   PipelineStep,
@@ -21,6 +25,9 @@ import {
  * flow as plain values or as JSONata, never into an expression (K17), and data
  * reaches header values only after `REFUSE_EXPRESSIONS`, because Kestra
  * evaluates those twice.
+ *
+ * Data goes from task to task as JSON text. As an object it would lose every
+ * property that is null, and digits of long numbers, when Kestra writes it.
  */
 export const FLOW_NAMESPACE = "mzinga.pipelines";
 export const SYSTEM_NAMESPACE = "mzinga.system";
@@ -34,6 +41,11 @@ export const EVENT_LABEL = "event";
 /** For a run by hand of a pipeline that listens to a queue or topic. */
 const MESSAGE_INPUT = "message";
 
+/** Items of a "for each" that run at the same time. */
+const ITEMS_AT_ONCE = 8;
+/** Kestra keeps a copy of the event with each item: characters for all of them. */
+const MAX_COPIED = 100_000_000;
+
 export type FlowSettings = {
   /** Mzinga as Kestra reaches it; from the configuration, never from a pipeline. */
   mzingaUrl: string;
@@ -42,7 +54,7 @@ export type FlowSettings = {
 type Task = { id: string; type: string; [property: string]: unknown };
 type Input = {
   id: string;
-  type: "JSON";
+  type: "STRING";
   required?: boolean;
   description: string;
 };
@@ -63,6 +75,7 @@ const TYPE = {
   jsonata: "io.kestra.plugin.transform.jsonata.TransformValue",
   http: "io.kestra.plugin.core.http.Request",
   exit: "io.kestra.plugin.core.execution.Exit",
+  loop: "io.kestra.plugin.core.flow.Loop",
   parallel: "io.kestra.plugin.core.flow.Parallel",
   sequential: "io.kestra.plugin.core.flow.Sequential",
   schedule: "io.kestra.plugin.core.trigger.Schedule",
@@ -95,7 +108,11 @@ const finalStatuses = (accepted: number[] = []) =>
 
 const secret = (name: string) => `secret('${name}')`;
 const text = (value: unknown) => JSON.stringify(value);
-const valueOf = (id: string) => `{{ (outputs.${id}.value ?? null) | toJson }}`;
+/** The JSON text that a task returned with `asText`. */
+const valueOf = (id: string) => `{{ outputs.${id}.value }}`;
+/** JSONata: the result of an expression as JSON text; "null" when there is none. */
+const asText = (expression: string) =>
+  `($v := (${expression}); $s := $string(${object('"v": $v')}); $length($s) > 2 ? $substring($s, 5, $length($s) - 6) : "null")`;
 
 const jsonata = (id: string, from: string, expression: string): Task => ({
   id,
@@ -103,6 +120,15 @@ const jsonata = (id: string, from: string, expression: string): Task => ({
   from,
   expression,
 });
+
+/**
+ * JSONata: an object made next to an empty list would change that list to
+ * `[null]` in Kestra, so it is made next to a 0.
+ */
+const object = (properties: string) => `(0).{ ${properties} }`;
+/** A Kestra expression without its {{ }}, to use it in another one. */
+const bare = (expression: string) =>
+  expression.replace(/^\{\{|\}\}$/g, "").trim();
 
 /** JSONata; the braces are split so that this text is no Kestra expression. */
 const REFUSE_EXPRESSIONS =
@@ -286,6 +312,8 @@ type Context = {
   eventKey: string;
   /** Expression for the correlation ID, for events. */
   correlation?: string;
+  /** Expression for the event or message as it came. */
+  received?: string;
 };
 
 /** The request of a step or publication; its result is `outputs.<id>_call`. */
@@ -316,7 +344,7 @@ const httpTasks = (
   );
   const sendsBody = Boolean(request.request) || request.method !== "GET";
   const prepare = `(
-  $r := ${request.request ? `(${request.request})` : '{"body": $}'};
+  $r := ${request.request ? `(${request.request})` : "{}"};
   ${REFUSE_EXPRESSIONS}
   $path := $exists($r.path) ? $string($r.path) : "";
   $pairs := $r.query ? $each($r.query, function($v, $k) { $encodeUrlComponent($k) & "=" & $encodeUrlComponent($string($v)) }) : [];
@@ -334,7 +362,7 @@ const httpTasks = (
     "headers": $sent,
     "checked": $count($checked),
     "hasBody": $exists($r.body),
-    "body": $r.body
+    "body": ${asText("$r.body")}
   }
 )`;
   const own: Record<string, string> = {
@@ -362,7 +390,9 @@ const httpTasks = (
       ...(sendsBody
         ? {
             contentType: "application/json",
-            body: `{{ outputs.${id}_request.value.hasBody ? (outputs.${id}_request.value.body | toJson) : '' }}`,
+            body: request.request
+              ? `{{ outputs.${id}_request.value.hasBody ? outputs.${id}_request.value.body : '' }}`
+              : from,
           }
         : {}),
       options: {
@@ -376,14 +406,16 @@ const httpTasks = (
   ];
 };
 
-const stepTasks = (
-  step: PipelineStep,
+const actionTasks = (
+  step: PipelineActionStep,
   id: string,
   from: string,
   context: Context,
+  /** Expression, without {{ }}, that tells apart the items of a list. */
+  item?: string,
 ): Task[] => {
   if (step.blockType === "jsonata") {
-    return [jsonata(id, from, step.expression)];
+    return [jsonata(id, from, asText(step.expression))];
   }
   const call = `outputs.${id}_call`;
   const body =
@@ -391,14 +423,98 @@ const stepTasks = (
       ? `{{ ${call}.body is empty ? 'null' : ${call}.body }}`
       : `{{ (${call}.body ?? '') | toJson }}`;
   return [
-    ...httpTasks(id, step, from, context, step.acceptStatuses || []),
+    ...httpTasks(
+      id,
+      step,
+      from,
+      context,
+      step.acceptStatuses || [],
+      ["GET", "DELETE"].includes(step.method)
+        ? undefined
+        : `(${context.eventKey}) ~ ":${id}"${item ? ` ~ ":" ~ ${item}` : ""}`,
+    ),
     jsonata(
       id,
       `{"input": ${from}, "response": {"status": {{ ${call}.code }}, "headers": {{ ${call}.headers | toJson }}, "body": ${body}}}`,
-      `$merge([$, {"response": $merge([response, {"headers": $merge($each(response.headers, function($v, $k) { { $lowercase($k): $string($v[0]) } }))}])}])`,
+      asText(
+        `$merge([$, {"response": $merge([response, {"headers": $merge($each(response.headers, function($v, $k) { { $lowercase($k): $string($v[0]) } }))}])}])`,
+      ),
     ),
   ];
 };
+
+/**
+ * Runs steps for each item of a list. Kestra lists the items in the order they
+ * end, the failed ones too, and after a restart an item twice.
+ */
+const forEachTasks = (
+  step: PipelineForEachStep,
+  id: string,
+  from: string,
+  context: Context,
+): Task[] => {
+  const steps: Task[] = [];
+  let itemFrom = "{{ item.value }}";
+  step.steps.forEach((action, index) => {
+    const own = `${id}_${index + 1}`;
+    steps.push(...actionTasks(action, own, itemFrom, context, "item.index"));
+    itemFrom = valueOf(own);
+  });
+  const items = `outputs.${id}_list.value.items`;
+  const isTooMuch = context.received
+    ? `$n * {{ (${context.received}) | length }} > ${MAX_COPIED} ? $error("The event is too large for a list of " & $n & " items.") :`
+    : "";
+  return [
+    jsonata(
+      `${id}_list`,
+      from,
+      `(
+  $found := (${step.items || "$"});
+  $list := $type($found) = "array" ? $found : $exists($found) and $type($found) != "null" ? [$found] : [];
+  $n := $count($list);
+  $n > ${MAX_ITEMS} ? $error("The list has " & $n & " items: at most ${MAX_ITEMS} are possible.") :
+  ${isTooMuch}
+  (0).{ "items": [$map($list, function($i) { ${asText("$i")} })] }
+)`,
+    ),
+    {
+      id: `${id}_each`,
+      type: TYPE.loop,
+      values: `{{ ${items} | toJson }}`,
+      concurrencyLimit: ITEMS_AT_ONCE,
+      transmitFailed: step.onItemError !== "continue",
+      // Without a text, the item failed.
+      outputs: [
+        {
+          id: "text",
+          type: "STRING",
+          value: `{{ outputs.${id}_${step.steps.length}.value ?? '' }}`,
+        },
+      ],
+      tasks: steps,
+    },
+    jsonata(
+      id,
+      `{"input": ${from}, "items": {{ ${items} | toJson }}, "ended": {{ (outputs.${id}_each.outputs ?? []) | toJson }}}`,
+      `(
+  $texts := ended[outputs.text != ""]{ $string(item.iteration): outputs.text[0] };
+  $input := ${asText("input")};
+  $all := [$map(items, function($text, $i) { { "result": $lookup($texts, $string($i)), "failed": "{\\"index\\":" & $i & ",\\"item\\":" & $text & "}" } })];
+  "{\\"input\\":" & $input & ",\\"results\\":[" & $join($all.result, ",") & "],\\"failed\\":[" & $join($all[$not($exists(result))].failed, ",") & "]}"
+)`,
+    ),
+  ];
+};
+
+const stepTasks = (
+  step: PipelineStep,
+  id: string,
+  from: string,
+  context: Context,
+): Task[] =>
+  step.blockType === "forEach"
+    ? forEachTasks(step, id, from, context)
+    : actionTasks(step, id, from, context);
 
 /** The part of a message that JSONata sets, or the result as the body. */
 const messageTask = (
@@ -523,7 +639,7 @@ const publicationTasks = (
           id,
           from,
           publication.message,
-          `{"routingKey": $exists($r.routingKey) ? $string($r.routingKey) : ${text(publication.routingKey || "")}, "body": $r.body}`,
+          `{"routingKey": $exists($r.routingKey) ? $string($r.routingKey) : ${text(publication.routingKey || "")}, "body": ${asText("$r.body")}}`,
         ),
         {
           id,
@@ -535,7 +651,9 @@ const publicationTasks = (
           from: [
             {
               contentType: "application/json",
-              data: `{{ (outputs.${id}_message.value.body ?? null) | toJson }}`,
+              data: publication.message
+                ? `{{ outputs.${id}_message.value.body }}`
+                : from,
               ...(correlation ? { correlationId: `{{ ${correlation} }}` } : {}),
             },
           ],
@@ -548,7 +666,7 @@ const publicationTasks = (
           id,
           from,
           publication.message,
-          `${REFUSE_EXPRESSIONS} {"key": $exists($r.key) ? $refuse("The key", $string($r.key)) : "", "body": $r.body}`,
+          `${REFUSE_EXPRESSIONS} {"key": $exists($r.key) ? $refuse("The key", $string($r.key)) : "", "body": ${asText("$r.body")}}`,
         ),
         {
           id,
@@ -559,7 +677,7 @@ const publicationTasks = (
           valueSerializer: "STRING",
           from: {
             key: `{{ outputs.${id}_message.value.key }}`,
-            value: `{{ (outputs.${id}_message.value.body ?? null) | toJson | ${ESCAPE_EXPRESSIONS} }}`,
+            value: `{{ ${publication.message ? `outputs.${id}_message.value.body` : `(${bare(from)})`} | ${ESCAPE_EXPRESSIONS} }}`,
           },
           retry: RETRY,
         },
@@ -585,7 +703,7 @@ const publicationTasks = (
 
 const messageInput: Input = {
   id: MESSAGE_INPUT,
-  type: "JSON",
+  type: "STRING",
   required: false,
   description: "To test by hand: a message as JSON.",
 };
@@ -603,12 +721,12 @@ const triggerOf = (
   switch (trigger.type) {
     case "event":
       return {
-        from: `{{ inputs.${EVENT_INPUT} | toJson }}`,
+        from: `{{ inputs.${EVENT_INPUT} }}`,
         triggers: [],
         inputs: [
           {
             id: EVENT_INPUT,
-            type: "JSON",
+            type: "STRING",
             description: `To test by hand: an event as JSON. Copy one from the inputs of an earlier run, or start from this one: \`${JSON.stringify(
               {
                 subject: `${trigger.collectionSlug}/1`,
@@ -634,7 +752,7 @@ const triggerOf = (
       };
     case "amqp":
       return {
-        from: `{{ trigger.data ?? (inputs.${MESSAGE_INPUT} | toJson) }}`,
+        from: `{{ trigger.data ?? inputs.${MESSAGE_INPUT} ?? 'null' }}`,
         inputs: [messageInput],
         triggers: [
           {
@@ -648,7 +766,7 @@ const triggerOf = (
       };
     case "kafka":
       return {
-        from: `{{ trigger.value ?? (inputs.${MESSAGE_INPUT} | toJson) }}`,
+        from: `{{ trigger.value ?? inputs.${MESSAGE_INPUT} ?? 'null' }}`,
         inputs: [messageInput],
         triggers: [
           {
@@ -691,6 +809,7 @@ export const GenerateFlow = (
   // change after the pipeline was saved.
   const used = CredentialUses(pipeline);
   const problems = [
+    ...FindUnknownBlocks(pipeline),
     ...FindKestraExpressions(pipeline),
     ...used.flatMap((use) => {
       const credential = credentials.get(use.name);
@@ -721,6 +840,9 @@ export const GenerateFlow = (
     ...(isEvent
       ? { correlation: "(outputs.start.value.correlation ?? execution.id)" }
       : {}),
+    ...(pipeline.trigger.type === "schedule"
+      ? {}
+      : { received: bare(received) }),
   };
   const tasks: Task[] = [];
   if (isEvent) {
@@ -770,6 +892,17 @@ export const GenerateFlow = (
       },
     );
   }
+  // Visible in the list of runs: items failed, and the rest went on.
+  (pipeline.steps || []).forEach((step, index) => {
+    if (step.blockType === "forEach" && step.onItemError === "continue") {
+      tasks.push({
+        id: `step${index + 1}_warning`,
+        type: TYPE.exit,
+        state: "WARNING",
+        runIf: `{{ (outputs.step${index + 1}_each.terminatedIterations.FAILED ?? 0) > 0 }}`,
+      });
+    }
+  });
   const { emails, credential } = pipeline.onError || {};
   return {
     id: pipeline.id,

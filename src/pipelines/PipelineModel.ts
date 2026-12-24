@@ -28,6 +28,10 @@ export const STEP_HTTP_METHODS = ["GET", ...HTTP_METHODS] as const;
 export const RESPONSE_FORMATS = ["json", "text"] as const;
 
 export const MAX_STEPS = 20;
+/** Steps for each item of a list. */
+export const MAX_ITEM_STEPS = 10;
+export const MAX_ITEMS = 1_000;
+export const ITEM_ERROR_CHOICES = ["stop", "continue"] as const;
 export const MAX_PUBLICATIONS = 10;
 export const MAX_RECIPIENTS = 50;
 export const MAX_EXPRESSION_LENGTH = 20_000;
@@ -53,7 +57,8 @@ export type PipelineHttpRequest = {
   request?: string | null;
 };
 
-export type PipelineStep = { id?: string; name: string } & (
+/** A step that does one thing; the only ones that "for each" can repeat. */
+export type PipelineActionStep = { id?: string; name: string } & (
   | { blockType: "jsonata"; expression: string }
   | ({
       blockType: "http";
@@ -62,6 +67,18 @@ export type PipelineStep = { id?: string; name: string } & (
       acceptStatuses?: number[] | null;
     } & PipelineHttpRequest)
 );
+
+export type PipelineForEachStep = {
+  id?: string;
+  name: string;
+  blockType: "forEach";
+  /** JSONata that returns the list; empty: all that the step gets. */
+  items?: string | null;
+  steps: PipelineActionStep[];
+  onItemError?: (typeof ITEM_ERROR_CHOICES)[number] | null;
+};
+
+export type PipelineStep = PipelineActionStep | PipelineForEachStep;
 
 export type PipelinePublication = { id?: string } & (
   | { blockType: "mzinga"; collectionSlug: string }
@@ -158,6 +175,29 @@ export const FindKestraExpressions = (value: unknown, path = ""): Problem[] => {
       : []),
     ...FindKestraExpressions(child, path ? `${path}.${key}` : key),
   ]);
+};
+
+const ITEM_STEP_TYPES = ["jsonata", "http"];
+const STEP_TYPES = [...ITEM_STEP_TYPES, "forEach"];
+const PUBLICATION_TYPES = ["mzinga", "http", "amqp", "kafka", "email"];
+
+/** Mzinga would save a block of an unknown type as an empty one. */
+export const FindUnknownBlocks = (pipeline: any): Problem[] => {
+  const unknown = (path: string, blocks: any, types: string[]): Problem[] =>
+    (Array.isArray(blocks) ? blocks : []).flatMap((block, index) =>
+      types.includes(block?.blockType)
+        ? unknown(`${path}.${index}.steps`, block.steps, ITEM_STEP_TYPES)
+        : [
+            {
+              field: `${path}.${index}.blockType`,
+              message: `Use one of: ${types.join(", ")}.`,
+            },
+          ],
+    );
+  return [
+    ...unknown("steps", pipeline?.steps, STEP_TYPES),
+    ...unknown("publications", pipeline?.publications, PUBLICATION_TYPES),
+  ];
 };
 
 /** Syntax only: nothing is evaluated here. */

@@ -1016,7 +1016,7 @@ A pipeline says what starts a run, how the data is transformed and where the res
 | Part | Choices |
 |---|---|
 | `trigger` | `event` (records created, updated or deleted in a collection), `schedule` (cron), `amqp` (queue), `kafka` (topic). Optional `condition`: a JSONata expression that must be true |
-| `steps` | Up to 20, one after the other: `jsonata` (a [JSONata](https://docs.jsonata.org) transformation) or `http` (calls an API and passes the answer on) |
+| `steps` | Up to 20, one after the other: `jsonata` (a [JSONata](https://docs.jsonata.org) transformation), `http` (calls an API and passes the answer on) or `forEach` (runs steps [for each item of a list](#for-each-item-of-a-list)) |
 | `publications` | One to ten: `mzinga` (a collection with an [external ID](#bulk-upsert-by-external-id)), `http`, `amqp`, `kafka`, `email` |
 | `onError` | Email addresses to notify |
 
@@ -1046,11 +1046,34 @@ A pipeline says what starts a run, how the data is transformed and where the res
 - **Variable requests:** `request` is JSONata that returns any of `path` (added to `url`), `query`, `headers` and `body`. Without it, the body is the result of the step before. The server is always the one in `url`. Characters that a URL can't have stop the run: use `$encodeUrlComponent(code)` in the path. In the same way, `message` sets `routingKey` and `body` (AMQP), `key` and `body` (Kafka) or `subject` and `body` (email).
 - **API call in a step:** the next step gets `{ "input": …, "response": { "status": …, "headers": …, "body": … } }`, so it can combine the answer with the data from before. Header names are in lower case. Statuses in `acceptStatuses` (400 to 499) don't stop the run.
 - **Token from one API for the next:** a step can send what the step before received, also as `Authorization`: `{ "headers": { "Authorization": "Bearer " & response.body.token } }`, or `response.headers."x-auth-token"` when the token is in a header. A token used this way can be read in the data of the run.
+- **Lists:** `forEach` runs its own steps for each item, see [below](#for-each-item-of-a-list).
 - **Who:** `admin` and `pipelines-admin` work with every pipeline. A custom role with **Can define pipelines** sees, changes and deletes only the ones its users own. The owner is who created the pipeline; only `admin` and `pipelines-admin` can change it.
 - **Collections:** only `admin` can use administration collections (such as users, roles, API clients, the audit log or communications) in a pipeline, and only `admin` can then change that pipeline or restore a version that uses one. `pipelines-admin` can still delete it. Every other collection is open to anyone who can define pipelines, so give the capability with that in mind.
 - **Credentials** are referenced by name, see [below](#pipeline-credentials). Passwords and keys don't belong in a pipeline: URLs with a password and fixed headers such as `Authorization` are refused.
 - **No Kestra expressions:** `{{`, `{%` and `{#` are refused in every text.
 - **Versions:** the last 50 are kept. Restoring one brings back the definition; the owner and `enabled` stay as they are.
+
+### For each item of a list
+
+```json
+{
+  "blockType": "forEach",
+  "name": "Close each issue",
+  "items": "response.body.issues.{ \"id\": id, \"by\": $$.input.data.doc.name }",
+  "onItemError": "continue",
+  "steps": [
+    { "blockType": "http", "name": "Close", "url": "https://tracker.example.com/issues", "method": "PATCH", "credential": "tracker",
+      "request": "{ \"path\": \"/\" & id, \"body\": { \"state\": \"closed\", \"comment\": \"Closed by \" & by } }" }
+  ]
+}
+```
+
+- **List:** `items` is JSONata that returns at most 1,000 items. Without it, the list is all that the step gets. A single value counts as a list of one, nothing as an empty list.
+- **Steps:** up to 10 `jsonata` and `http` steps, for eight items at a time. The first gets the item and nothing else: put into each item what its steps need, like `by` above.
+- **Result:** the next step gets `{ "input": …, "results": […], "failed": [{ "index": …, "item": … }] }`: what this step got, the results in the order of the list, and the items that failed.
+- **When an item fails:** `stop` (the default) ends the run, and nothing is published. Items that already ran stay done. `continue` goes on with the others; the run then ends with a warning, and nobody gets an email. In Kestra, each item has a run of its own; the log of the main run names the ones that failed.
+- **To write into Mzinga,** publish the list instead: one publication takes all records at once.
+- **Large events:** Kestra keeps a copy of the event with each item. A run stops when the event's size times the number of items is above 100 million characters.
 
 ### How pipelines run
 
@@ -1068,7 +1091,7 @@ In the backoffice, the pipeline form offers only the credentials that fit each p
 | `error` | It can't run until you correct what `message` says. The other pipelines aren't affected |
 
 - **Events are kept.** Mzinga records the event in the same transaction as the change ([outbox](#guaranteed-delivery-outbox)) and starts the run after it. While Kestra is down, or the pipeline has an error, its events wait. Disabling or deleting the pipeline drops the ones that wait.
-- **At least once:** a run can happen twice, for example when Kestra stops at the wrong moment. Mzinga collections get each event once; HTTP targets get an `Idempotency-Key` header, the same for both.
+- **At least once:** a run can happen twice, for example when Kestra stops at the wrong moment. Mzinga collections get each event once; HTTP targets get an `Idempotency-Key` header, the same for both. API calls in steps get one too, except `GET` and `DELETE`, with a different key for each item of a list.
 - **Targets don't depend on each other.** Network errors and the answers 408, 409, 425, 429 and 5xx are repeated up to 25 times, over about ten minutes. When a target refuses the data, the others still get it, and the run fails at the end.
 - **What a pipeline may write:** the first start creates the API client **Kestra pipelines**, with the `integration` role. Pipelines write to Mzinga collections as this client: an admin gives it the roles that the target collections ask for. Revoking its key or disabling it stops those writes.
 - **Queues and topics:** each enabled pipeline that starts from an AMQP queue or a Kafka topic keeps two of Kestra's worker threads. Above the limit, the pipeline gets an `error` with the reason: raise `kestra.workerThreads` in the chart.
@@ -1079,7 +1102,7 @@ In the backoffice, the pipeline form offers only the credentials that fit each p
 **Open in Kestra**, next to **Enabled**, opens the pipeline in Kestra's own pages. They come through the backoffice, at `/kestra` on the same host name and with the same login: Kestra has no address of its own.
 
 - **Look:** each run with its steps, their inputs and outputs, the logs and the flow that Mzinga made.
-- **Test:** **Execute** starts a run by hand and shows an example of what to enter: an event, or the message of a queue or topic. **Replay**, **Restart** and **Kill** work too. Such a run is a real one: it calls the targets. Each **Execute** counts as new, also with the event of an earlier run. **Replay** repeats an event: Mzinga collections that already have it aren't written again. Kestra doesn't run a disabled pipeline.
+- **Test:** **Execute** starts a run by hand and shows an example of what to enter: an event, or the message of a queue or topic. **Replay**, **Restart** and **Kill** work too. Such a run is a real one: it calls the targets. Each **Execute** counts as new, also with the event of an earlier run. **Replay** repeats an event: Mzinga collections that already have it aren't written again. When a server refused the data, use **Replay**: **Restart** goes on after the call and doesn't repeat it. Kestra doesn't run a disabled pipeline.
 - **No changes:** pipelines are changed only in Mzinga. Everything else in Kestra is refused, also for admins.
 - **Who:** `admin` and `pipelines-admin`, logged in to the backoffice; API keys don't work here. Only admins open pipelines that use, or used in an earlier version, an administration collection.
 - **Recorded:** runs started, replayed, restarted or killed by hand are in the audit log, with the user.

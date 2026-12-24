@@ -407,21 +407,29 @@ export type CredentialUse = {
   url?: string;
 };
 
+type MaybeUse = Omit<CredentialUse, "name"> & { name?: string | null };
+
+/** Of steps or publications, the steps of a "for each" included. */
+const usesOf = (path: string, blocks: any): MaybeUse[] =>
+  (Array.isArray(blocks) ? blocks : []).flatMap((block: any, index) => [
+    {
+      field: `${path}.${index}.credential`,
+      name: block?.credential,
+      kind: block?.blockType === "email" ? "smtp" : block?.blockType,
+      url: block?.url,
+    },
+    ...usesOf(`${path}.${index}.steps`, block?.steps),
+  ]);
+
 export const CredentialUses = (pipeline: any): CredentialUse[] => {
-  const uses: (Omit<CredentialUse, "name"> & { name?: string | null })[] = [
+  const uses: MaybeUse[] = [
     {
       field: "trigger.credential",
       name: pipeline?.trigger?.credential,
       kind: pipeline?.trigger?.type,
     },
-    ...["steps", "publications"].flatMap((list) =>
-      (pipeline?.[list] || []).map((block: any, index: number) => ({
-        field: `${list}.${index}.credential`,
-        name: block?.credential,
-        kind: block?.blockType === "email" ? "smtp" : block?.blockType,
-        url: block?.url,
-      })),
-    ),
+    ...usesOf("steps", pipeline?.steps),
+    ...usesOf("publications", pipeline?.publications),
     {
       field: "onError.credential",
       name: pipeline?.onError?.credential,

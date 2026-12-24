@@ -148,6 +148,7 @@ const pipelinesUsing = async (name: string, req: any): Promise<string[]> => {
       or: [
         "trigger.credential",
         "steps.credential",
+        "steps.steps.credential",
         "publications.credential",
         "onError.credential",
       ].map((path) => ({ [path]: { equals: name } })),

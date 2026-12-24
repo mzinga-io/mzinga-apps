@@ -74,7 +74,7 @@ describe("flow generator", () => {
       inputs: [
         {
           id: "event",
-          type: "JSON",
+          type: "STRING",
           description: expect.stringContaining('"subject":"'),
         },
       ],
@@ -182,6 +182,109 @@ describe("flow generator", () => {
     ],
   ])("refuses %s", (_, x) => {
     expect(() => generate(x)).toThrow();
+  });
+
+  it("passes data on as text, so that null and long numbers survive", () => {
+    const flow: any = generate({
+      steps: [{ blockType: "jsonata", name: "a", expression: "data.doc" }],
+      publications: [{ blockType: "mzinga", collectionSlug: "copies" }],
+    });
+    expect(flow.inputs[0].type).toBe("STRING");
+    expect(task(flow, "step1").from).toBe("{{ inputs.event }}");
+    expect(task(flow, "step1").expression).toContain("$string(");
+    expect(task(flow, "publish1").records).toBe("{{ outputs.step1.value }}");
+  });
+
+  describe("for each item", () => {
+    const forEach = (x = {}) => ({
+      blockType: "forEach",
+      name: "each",
+      items: "data.doc.lines",
+      onItemError: "stop",
+      steps: [
+        { blockType: "jsonata", name: "a", expression: '{"n": $}' },
+        {
+          ...toHttp({ credential: "crm" }),
+          name: "b",
+          responseFormat: "json",
+        },
+      ],
+      ...x,
+    });
+
+    it("runs its steps in a loop, with a key for each item", () => {
+      const flow = generate({ steps: [forEach()] });
+      const loop = task(flow, "step1_each");
+      expect(loop).toMatchObject({
+        type: "io.kestra.plugin.core.flow.Loop",
+        concurrencyLimit: 8,
+        transmitFailed: true,
+      });
+      expect(task({ tasks: loop.tasks }, "step1_1").from).toBe(
+        "{{ item.value }}",
+      );
+      const call = task({ tasks: loop.tasks }, "step1_2_call");
+      expect(call.headers).toContain('~ ":step1_2" ~ ":" ~ item.index');
+      expect(JSON.stringify(call)).toContain("PASSWORD_CRM");
+      expect(loop.outputs[0].value).toContain("outputs.step1_2.value");
+    });
+
+    it("gives the next step its result", () => {
+      const flow = generate({
+        steps: [
+          forEach(),
+          { blockType: "jsonata", name: "x", expression: "results" },
+        ],
+      });
+      expect(task(flow, "step2").from).toBe("{{ outputs.step1.value }}");
+    });
+
+    it("ends with a warning only when others go on", () => {
+      expect(
+        task(generate({ steps: [forEach()] }), "step1_warning"),
+      ).toBeUndefined();
+      const flow: any = generate({
+        steps: [forEach({ onItemError: "continue" })],
+      });
+      expect(task(flow, "step1_each").transmitFailed).toBe(false);
+      expect(flow.tasks.at(-1)).toMatchObject({
+        id: "step1_warning",
+        state: "WARNING",
+      });
+    });
+
+    it("limits the list, and the copies of the event", () => {
+      const list = (x = {}) =>
+        task(generate({ steps: [forEach()], ...x }), "step1_list").expression;
+      expect(list()).toContain("> 1000 ?");
+      expect(list()).toContain("(inputs.event) | length");
+      expect(
+        list({ trigger: { type: "schedule", schedule: "0 2 * * *" } }),
+      ).not.toContain("too large");
+    });
+
+    it("checks the credentials and texts of its steps", () => {
+      const withStep = (x: any) => () =>
+        generate({ steps: [forEach({ steps: [x] })] });
+      expect(
+        withStep({ ...toHttp({ credential: "gone" }), name: "x" }),
+      ).toThrow(/steps\.0\.steps\.0\.credential/);
+      expect(
+        withStep({ blockType: "jsonata", name: "x", expression: '"{{ x }}"' }),
+      ).toThrow(/steps\.0\.steps\.0\.expression/);
+    });
+  });
+
+  it("sends a key with API calls that change something", () => {
+    const headers = (method: string) =>
+      task(
+        generate({
+          steps: [{ ...toHttp({ method }), name: "x", responseFormat: "json" }],
+        }),
+        "step1_call",
+      ).headers;
+    expect(headers("POST")).toContain("idempotency-key");
+    expect(headers("GET")).not.toContain("idempotency-key");
   });
 
   it("alerts by email only when asked", () => {
