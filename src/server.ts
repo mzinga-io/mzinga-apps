@@ -60,6 +60,7 @@ import { DatabaseReady, type PingableDatabase } from "./utils/DatabaseReady";
 import { EnvUtils } from "./utils/EnvUtils";
 import { GraphQLUtils } from "./utils/GraphQLUtils";
 import { MZingaLogger } from "./utils/MZingaLogger";
+import { Shutdown } from "./utils/Shutdown";
 import { ProcessUtils } from "./utils/ProcessUtils";
 import { AccessRulesRegistry } from "./utils/AccessRulesRegistry";
 import { RolesRegistry } from "./utils/RolesRegistry";
@@ -428,17 +429,12 @@ process.on("SIGINT", async function () {
   await messageBusService.close();
   process.exit();
 });
-// Kubernetes stops pods with SIGTERM: leave the instance list first (at most
-// two seconds), then terminate as before.
-process.once("SIGTERM", async function () {
-  await Promise.race([
-    Promise.all([
-      instanceHeartbeat?.Stop(),
-      taskScheduler?.Stop(),
-      realtime?.Stop(),
-      pipelines?.Stop(),
-    ]),
-    new Promise((resolve) => setTimeout(resolve, 2000).unref()),
-  ]);
-  process.kill(process.pid, "SIGTERM");
-});
+// Kubernetes stops pods with SIGTERM: hand over to the other pods first.
+Shutdown.Add(() =>
+  Promise.allSettled([
+    instanceHeartbeat?.Stop(),
+    taskScheduler?.Stop(),
+    realtime?.Stop(),
+    pipelines?.Stop(),
+  ]),
+);
