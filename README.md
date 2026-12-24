@@ -1016,7 +1016,7 @@ A pipeline says what starts a run, how the data is transformed and where the res
 | Part | Choices |
 |---|---|
 | `trigger` | `event` (records created, updated or deleted in a collection), `schedule` (cron), `amqp` (queue), `kafka` (topic). Optional `condition`: a JSONata expression that must be true |
-| `steps` | Up to 20, one after the other: `jsonata` (a [JSONata](https://docs.jsonata.org) transformation), `http` (calls an API and passes the answer on) or `forEach` (runs steps [for each item of a list](#for-each-item-of-a-list)) |
+| `steps` | Up to 20, one after the other: `jsonata` (a [JSONata](https://docs.jsonata.org) transformation), `http` (calls an API and passes the answer on), `ai` (asks an [AI model](#ai-steps)) or `forEach` (runs steps [for each item of a list](#for-each-item-of-a-list)) |
 | `publications` | Up to ten, or none when a step calls an API: `mzinga` (a collection with an [external ID](#bulk-upsert-by-external-id)), `http`, `amqp`, `kafka`, `email` |
 | `onError` | Email addresses to notify |
 
@@ -1076,7 +1076,7 @@ A pipeline says what starts a run, how the data is transformed and where the res
 ```
 
 - **List:** `items` is JSONata that returns at most 1,000 items. Without it, the list is all that the step gets. A single value counts as a list of one, nothing as an empty list.
-- **Steps:** up to 10 `jsonata` and `http` steps, for eight items at a time. The first gets the item and nothing else: put into each item what its steps need, like `by` above.
+- **Steps:** up to 10 `jsonata`, `http` and `ai` steps, for eight items at a time. The first gets the item and nothing else: put into each item what its steps need, like `by` above.
 - **Result:** the next step gets `{ "input": …, "results": […], "failed": [{ "index": …, "item": … }] }`: what this step got, the results in the order of the list, and the items that failed.
 - **When an item fails:** `stop` (the default) ends the run, and nothing is published. Items that already ran stay done. `continue` goes on with the others; the run then ends with a warning, and nobody gets an email. In Kestra, each item has a run of its own; the log of the main run names the ones that failed.
 - **Pace:** `atOnce` (1 to 8) and `pauseSeconds` (up to 60, after each item) for servers that limit their calls. The pause can last a second or two longer.
