@@ -10,6 +10,7 @@ import {
   CREDENTIAL_TYPES,
   CredentialMismatch,
   IsHostAllowed,
+  IsInternalServer,
   SecretName,
   TakeSecrets,
   ValidateBootstrapServers,
@@ -197,6 +198,88 @@ describe("pipeline credentials", () => {
   });
 
   describe("servers", () => {
+    it.each([
+      ["localhost", true],
+      ["mzinga-rabbitmq", true],
+      ["mq.tenant.svc.cluster.local", true],
+      ["127.0.0.1", true],
+      ["127.1", true],
+      ["2130706433", true],
+      ["0x7f000001", true],
+      ["010.0.0.5", true],
+      ["10.0.0.5:9092", true],
+      ["169.254.169.254", true],
+      ["172.20.0.1", true],
+      ["192.168.1.1", true],
+      ["100.64.0.1", true],
+      ["172.32.0.1", false],
+      ["8.8.8.8", false],
+      ["mq.example.com:5671", false],
+    ])("knows an internal one: %s", (server, internal) => {
+      expect(IsInternalServer(server)).toBe(internal);
+    });
+
+    it("are internal only when an admin wants it", () => {
+      const bus = {
+        name: "bus",
+        type: "amqp",
+        host: "mzinga-rabbitmq",
+        port: 5672,
+        username: "u",
+        password: "p",
+      };
+      const save = (data: any, role: string, originalDoc?: any) =>
+        TakeCredentialSecrets({
+          data: { ...data },
+          originalDoc,
+          operation: originalDoc ? "update" : "create",
+          req: { user: { roles: [role] }, context: {} },
+        } as any);
+      expect(() => save(bus, "pipelines-admin")).toThrow("host");
+      expect(() => save(bus, "admin")).not.toThrow();
+      // Somebody else may change the rest of it.
+      const saved = {
+        ...bus,
+        id: "c1",
+        password: undefined as unknown,
+        storedSecrets: ["password"],
+      };
+      expect(() =>
+        save({ port: 5673, password: "p" }, "pipelines-admin", saved),
+      ).not.toThrow();
+      expect(() =>
+        save({ host: "10.0.0.5", password: "p" }, "pipelines-admin", saved),
+      ).toThrow("host");
+    });
+
+    it("follow the tenant's list of allowed servers", () => {
+      const validate = (name: string, type: string, value: unknown) =>
+        (PipelineCredentials.fields as any[])
+          .flatMap((f) => [f, ...(f.fields || [])])
+          .find((f) => f.name === name)
+          .validate(value, { siblingData: { type } });
+      const before = process.env.HOOKS_ALLOWED_URL_PATTERNS;
+      process.env.HOOKS_ALLOWED_URL_PATTERNS = "*.example.com";
+      try {
+        expect(validate("hosts", "bearer", ["*.example.com"])).toBe(true);
+        expect(validate("host", "smtp", "smtp.example.com")).toBe(true);
+        for (const [name, type, value] of [
+          ["hosts", "bearer", ["api.example.com", "other.example"]],
+          ["hosts", "bearer", ["*.other.example"]],
+          ["host", "smtp", "smtp.other.example"],
+          ["bootstrapServers", "kafka", ["k.other.example:9092"]],
+        ] as const) {
+          expect(validate(name, type, value)).toContain("not allowed");
+        }
+      } finally {
+        if (before === undefined) {
+          delete process.env.HOOKS_ALLOWED_URL_PATTERNS;
+        } else {
+          process.env.HOOKS_ALLOWED_URL_PATTERNS = before;
+        }
+      }
+    });
+
     it.each([
       [["api.example.com"], true],
       [["*.example.com", "localhost:8080"], true],

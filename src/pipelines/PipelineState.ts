@@ -54,6 +54,7 @@ type StateCollection = {
   deleteOne(filter: object): Promise<unknown>;
 };
 
+const ADMIN_ONLY = "adminOnly:";
 const DUPLICATE_KEY = 11000;
 
 export const FlowStateId = (pipelineId: string): string => `flow:${pipelineId}`;
@@ -133,6 +134,28 @@ export class PipelineState {
       },
       { upsert: true },
     );
+  }
+
+  /**
+   * Remembers which pipelines use an administration collection, for good: only
+   * admins may see their runs, also the old ones after the pipeline changed.
+   */
+  async MarkAdminOnly(ids: string[], current: Map<string, any>): Promise<void> {
+    for (const id of ids) {
+      const _id = `${ADMIN_ONLY}${id}`;
+      if (!current.has(_id)) {
+        await this.collection().updateOne(
+          { _id },
+          { $set: { kind: "adminOnly" } },
+          { upsert: true },
+        );
+      }
+    }
+  }
+
+  async AdminOnly(): Promise<Set<string>> {
+    const docs = await this.collection().find({ kind: "adminOnly" }).toArray();
+    return new Set(docs.map(({ _id }) => _id.slice(ADMIN_ONLY.length)));
   }
 
   /** Writes only what changed, and forgets deleted pipelines. */

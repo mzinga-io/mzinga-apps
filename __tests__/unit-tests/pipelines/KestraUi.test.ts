@@ -7,26 +7,36 @@ import {
   RewritePage,
 } from "../../../src/pipelines/ui/KestraUiPage";
 import {
+  JoinAddress,
   JudgeKestraRequest,
+  SplitAddress,
   WithoutEventLabel,
 } from "../../../src/pipelines/ui/KestraUiRules";
 
 const V = "/api/v1/main";
 const judge = (method: string, address: string) => {
-  const [path, query = ""] = address.split("?", 2);
-  return JudgeKestraRequest(method, path, new URLSearchParams(query));
+  const { path, query } = SplitAddress(address);
+  return JudgeKestraRequest(method, path, query);
 };
 
 describe("requests to Kestra from its pages", () => {
   it.each([
     ["labels=event:E1&revision=2", "revision=2"],
     ["labels=event%3AE1", ""],
-    ["labels%5B%5D=event:E1&labels=a:b", "labels=a:b"],
+    ["labels%5B%5D=event:E1&labels=a:b", "labels=a%3Ab"],
     ["labels=a:b,event:E1", ""],
-    ["labels=myevent:E1&wait=true", "labels=myevent:E1&wait=true"],
+    ["labels=myevent:E1&wait=true", "labels=myevent%3AE1&wait=true"],
+    // Kestra trims names, and ";" separates there.
+    ["labels=event%20:E1", ""],
+    ["labels=%09event:E1", ""],
+    ["labels=EVENT:E1", ""],
+    ["labels=a:{b}", ""],
+    ["wait=true;labels=event:E1", "wait=true%3Blabels%3Devent%3AE1"],
     ["", ""],
   ])("a run by hand is a new one: %s", (query, passed) => {
-    expect(WithoutEventLabel(query)).toBe(passed);
+    expect(WithoutEventLabel(new URLSearchParams(query)).toString()).toBe(
+      passed,
+    );
   });
 
   it.each([
@@ -44,13 +54,43 @@ describe("requests to Kestra from its pages", () => {
   it.each([
     [`${V}/executions/run1`],
     [`${V}/executions/run1/follow`],
-    [`${V}/executions/run1/file?path=x`],
+    [
+      `${V}/executions/run1/file?path=kestra:///mzinga/pipelines/abc/executions/run1/tasks/a/b/c.txt`,
+    ],
     [`${V}/logs/run1`],
     [`${V}/outputs/tasks/run1`],
     [`${V}/outputs/tasks/run1/task1`],
     [`${V}/metrics/run1`],
   ])("reads about one run: %s", (address) => {
     expect(judge("GET", address)).toEqual({ kind: "execution", id: "run1" });
+  });
+
+  it.each([
+    ["file:///etc/passwd"],
+    ["kestra:///mzinga/pipelines/abc/executions/run2/tasks/a.txt"],
+    ["kestra:///x/executions/run1/../run2/a.txt"],
+    ["nsfile:///a.txt"],
+  ])("no other files: %s", (path) => {
+    for (const name of ["file", "file/metas", "file/preview"]) {
+      expect(judge("GET", `${V}/executions/run1/${name}?path=${path}`)).toEqual(
+        { kind: "deny" },
+      );
+    }
+    expect(judge("GET", `${V}/executions/run1/file`)).toEqual({ kind: "deny" });
+  });
+
+  it.each([["?"], [";filters[flowId][IN]="], [","], ["%2C"], ["#"]])(
+    "a list never asks about a second pipeline: %s",
+    (separator) => {
+      const address = `${V}/executions/search?filters[flowId][IN]=mine${separator}other`;
+      expect(judge("GET", address)).toEqual({ kind: "empty" });
+    },
+  );
+
+  it("sends what was checked", () => {
+    const { path, query } = SplitAddress("/a?b=1;c=2?d=3&e=%5B");
+    expect(JoinAddress(path, query)).toBe("/a?b=1%3Bc%3D2%3Fd%3D3&e=%5B");
+    expect(JoinAddress("/a", new URLSearchParams())).toBe("/a");
   });
 
   it("runs, repeats and stops, and names it for the audit log", () => {

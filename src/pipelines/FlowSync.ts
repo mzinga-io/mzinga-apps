@@ -261,6 +261,14 @@ export class FlowSync {
       });
       return false;
     });
+    // Not at the top: it needs what Mzinga sets up when it starts.
+    const { UsesAdministrationCollection } =
+      await import("../collections/Pipelines");
+    // Before their first run can exist.
+    await this.state.MarkAdminOnly(
+      pipelines.filter(UsesAdministrationCollection).map(({ id }) => id),
+      current,
+    );
     await this.client.Apply(FLOW_NAMESPACE, valid);
     await this.client.Apply(SYSTEM_NAMESPACE, [cleanup]);
     await this.state.SaveFlows(states, current);

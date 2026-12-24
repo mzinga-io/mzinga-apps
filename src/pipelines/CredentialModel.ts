@@ -455,6 +455,52 @@ export const NeedsAdminForAddress = (
   );
 };
 
+/** The part of a name or address that never leaves the cluster or the network. */
+export const IsInternalServer = (server: string): boolean => {
+  const name = server.toLowerCase().replace(/:\d+$/, "");
+  const labels = name.split(".");
+  if (/^(\d+|0x[0-9a-f]*)$/.test(labels[labels.length - 1])) {
+    // An address. Short and hexadecimal forms are only used to hide one.
+    const [a, b] = labels.map(Number);
+    return (
+      !/^(0|[1-9]\d{0,2})(\.(0|[1-9]\d{0,2})){3}$/.test(name) ||
+      [0, 10, 127].includes(a) ||
+      a >= 224 ||
+      (a === 100 && b >= 64 && b < 128) ||
+      (a === 169 && b === 254) ||
+      (a === 172 && b >= 16 && b < 32) ||
+      (a === 192 && b === 168)
+    );
+  }
+  return (
+    labels.length === 1 ||
+    ["local", "localhost", "internal", "svc"].includes(
+      labels[labels.length - 1],
+    )
+  );
+};
+
+/**
+ * Fields with an internal server that wasn't there before. Kestra's block on
+ * internal addresses covers HTTP only, not brokers and mail servers.
+ */
+export const NewInternalServers = (
+  data: Record<string, any>,
+  existing?: CredentialDoc,
+): string[] => {
+  const type = existing?.type ?? data.type;
+  return ["host", "bootstrapServers"].filter(
+    (field) =>
+      UsesField(type, field) &&
+      (!existing || ChangedDestinations(data, existing).includes(field)) &&
+      [data[field]]
+        .flat()
+        .some(
+          (server) => typeof server === "string" && IsInternalServer(server),
+        ),
+  );
+};
+
 export const ValidateAiModels = (value: unknown): true | string => {
   const list = Array.isArray(value) ? value : [];
   return list.length > 0 &&

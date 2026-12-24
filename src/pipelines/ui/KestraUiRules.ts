@@ -65,23 +65,47 @@ const ACTIONS = new RegExp(
   `^${API}/executions/${ID}/actions/(replay|replay-with-inputs|restart|kill)$`,
 );
 
+/** What Kestra reads in the same way as Mzinga; its values are never expressions. */
+const PLAIN_LABEL = /^([\w.-]{1,100}):([^{},\p{Cc}]{0,200})$/u;
+
 /**
  * "Prefill" copies the labels of an earlier run. With the label of an event,
  * the targets would take the new run for a repeated one and write nothing.
  */
-export const WithoutEventLabel = (query: string): string =>
-  query
-    .split("&")
-    .filter((part) => {
-      const [[name, value] = ["", ""]] = Array.from(
-        new URLSearchParams(part).entries(),
-      );
-      return !(
-        /^labels/i.test(name) &&
-        new RegExp(`(^|[,\\s])${EVENT_LABEL}:`).test(value)
-      );
-    })
-    .join("&");
+export const WithoutEventLabel = (query: URLSearchParams): URLSearchParams =>
+  new URLSearchParams(
+    Array.from(query.entries()).filter(([name, value]) => {
+      if (!/^\s*labels/i.test(name)) {
+        return true;
+      }
+      const label = PLAIN_LABEL.exec(value);
+      return label && label[1].toLowerCase() !== EVENT_LABEL;
+    }),
+  );
+
+/** Files of the run itself; Kestra would also open some others. */
+const isOwnFile = (run: string, query: URLSearchParams): boolean => {
+  const paths = query.getAll("path");
+  return (
+    paths.length === 1 &&
+    paths[0].startsWith("kestra:///") &&
+    paths[0].includes(`/executions/${run}/`) &&
+    !/\.\.|[%\\]/.test(paths[0])
+  );
+};
+
+export const SplitAddress = (address: string) => {
+  const at = address.indexOf("?");
+  return {
+    path: at < 0 ? address : address.slice(0, at),
+    query: new URLSearchParams(at < 0 ? "" : address.slice(at + 1)),
+  };
+};
+
+export const JoinAddress = (path: string, query: URLSearchParams): string => {
+  const text = query.toString();
+  return text ? `${path}?${text}` : path;
+};
 
 /** `path` as received, without the query and without Mzinga's prefix. */
 export const JudgeKestraRequest = (
@@ -120,7 +144,9 @@ export const JudgeKestraRequest = (
     for (const pattern of EXECUTION) {
       const match = pattern.exec(path);
       if (match) {
-        return { kind: "execution", id: match[1] };
+        return match[2]?.startsWith("/file") && !isOwnFile(match[1], query)
+          ? DENY
+          : { kind: "execution", id: match[1] };
       }
     }
     return DENY;
