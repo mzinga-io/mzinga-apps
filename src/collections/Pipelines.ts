@@ -442,8 +442,7 @@ const pageField = (
   ({
     name,
     label,
-    type: "text",
-    maxLength: 200,
+    ...(field.type ? {} : { type: "text", maxLength: 200 }),
     ...field,
     admin: {
       description,
@@ -519,7 +518,6 @@ const pagesField: Field = {
       "The body must be a JSON object.",
       {
         type: "select",
-        maxLength: undefined,
         defaultValue: PAGE_PARAMETER_PLACES[0],
         options: [...PAGE_PARAMETER_PLACES],
       },
@@ -528,7 +526,7 @@ const pagesField: Field = {
       "first",
       "First number",
       "Empty: 1 for a page number, 0 for an offset.",
-      { type: "number", maxLength: undefined, min: 0 },
+      { type: "number", min: 0 },
     ),
     pageField(
       "more",
