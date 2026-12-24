@@ -29,6 +29,8 @@ export const SYSTEM_NAMESPACE = "mzinga.system";
 export const MZINGA_KEY_SECRET = "MZINGA_API_KEY";
 /** The input that has the event, for pipelines that start on Mzinga events. */
 export const EVENT_INPUT = "event";
+/** ID of the event, on the runs that Mzinga starts. Runs by hand must not have it. */
+export const EVENT_LABEL = "event";
 /** For a run by hand of a pipeline that listens to a queue or topic. */
 const MESSAGE_INPUT = "message";
 
@@ -609,7 +611,6 @@ const triggerOf = (
             type: "JSON",
             description: `To test by hand: an event as JSON. Copy one from the inputs of an earlier run, or start from this one: \`${JSON.stringify(
               {
-                id: "test-1",
                 subject: `${trigger.collectionSlug}/1`,
                 data: { operation: trigger.operations?.[0], doc: { id: "1" } },
               },
@@ -673,7 +674,8 @@ const NOT_IN_A_PATH = String.raw`/[^A-Za-z0-9\-._~%!$&'()*+,;=:@?\/]|%(?![0-9A-F
 /** Letters that a header and an idempotency key may have. */
 const EVENT_EXPRESSION = `(
   $clean := function($v) { $substring($replace($string($v), /[^A-Za-z0-9._:-]/, ""), 0, 64) };
-  {"id": $clean(id), "correlation": $clean(correlationid ? correlationid : id), "hops": $number(hops ? hops : 0)}
+  $id := correlationid ? correlationid : id;
+  {"correlation": $id ? $clean($id) : null, "hops": $number(hops ? hops : 0)}
 )`;
 
 /** Throws an Error with a message for the user when the pipeline can't run. */
@@ -715,8 +717,10 @@ export const GenerateFlow = (
   const context: Context = {
     credentials,
     settings,
-    eventKey: `"${pipeline.id}:" ~ ${isEvent ? "outputs.start.value.id" : "execution.id"}`,
-    ...(isEvent ? { correlation: "outputs.start.value.correlation" } : {}),
+    eventKey: `"${pipeline.id}:" ~ ${isEvent ? `(labels.${EVENT_LABEL} ?? execution.id)` : "execution.id"}`,
+    ...(isEvent
+      ? { correlation: "(outputs.start.value.correlation ?? execution.id)" }
+      : {}),
   };
   const tasks: Task[] = [];
   if (isEvent) {

@@ -65,7 +65,7 @@ export const StartPipeline = async (
     };
   }
   try {
-    await client.Start(pipeline.id, record.v2Body);
+    await client.Start(pipeline.id, record.v2Body, record.eventId);
     return { ok: true };
   } catch (error) {
     const { message, status } = error as KestraError;

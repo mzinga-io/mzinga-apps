@@ -20,7 +20,7 @@ import { PIPELINES_SLUG } from "../PipelineModel";
 import { KESTRA_UI_PATH, KestraUiAccess } from "./KestraUiAccess";
 import { HideSecrets, PagePolicy, RewritePage } from "./KestraUiPage";
 import type { SecretNames } from "./KestraUiPage";
-import { JudgeKestraRequest } from "./KestraUiRules";
+import { JudgeKestraRequest, WithoutEventLabel } from "./KestraUiRules";
 
 type Env = Record<string, unknown>;
 type User = {
@@ -440,7 +440,7 @@ export const KestraUiProxy = (
       try {
         answer = await send(
           req.method,
-          req.url,
+          action === "run" ? `${path}?${WithoutEventLabel(query)}` : req.url,
           only(req.headers, REQUEST_HEADERS),
           req,
           // A started run is recorded, also when the browser is gone by then.

@@ -1,4 +1,4 @@
-import { EVENT_INPUT, FLOW_NAMESPACE } from "./FlowGenerator";
+import { EVENT_INPUT, EVENT_LABEL, FLOW_NAMESPACE } from "./FlowGenerator";
 import type { Flow } from "./FlowGenerator";
 
 const API = "/api/v1/main";
@@ -131,12 +131,18 @@ export class KestraClient {
     });
   }
 
-  /** Starts a run with the exact JSON of the event. */
-  async Start(flowId: string, event: string): Promise<void> {
+  /**
+   * Starts a run with the exact JSON of the event. The label makes the targets
+   * take it once, also when it is sent again; runs by hand don't have it.
+   */
+  async Start(flowId: string, event: string, eventId: string): Promise<void> {
+    const label = encodeURIComponent(
+      `${EVENT_LABEL}:${eventId.replace(/[^A-Za-z0-9._-]/g, "").slice(0, 64)}`,
+    );
     const body = new FormData();
     body.append(EVENT_INPUT, event);
     await this.Request(
-      `/executions/${FLOW_NAMESPACE}/${encodeURIComponent(flowId)}`,
+      `/executions/${FLOW_NAMESPACE}/${encodeURIComponent(flowId)}?labels=${label}`,
       { method: "POST", body },
       START_TIMEOUT_MS,
     );
