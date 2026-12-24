@@ -12,14 +12,20 @@ import type {
 import SecretValueField from "../components/fields/SecretValueField";
 import { CheckUrlPolicy } from "../events/subscriptions/SubscriptionModel";
 import {
+  AI_PROVIDERS,
+  AiProvider,
   CleanCredential,
   CREDENTIAL_TYPES,
   CredentialDoc,
   CredentialType,
+  HasAiAddress,
+  NeedsAdminForAddress,
   PIPELINE_CREDENTIALS_SLUG,
   SecretNamesOf,
   TakeSecrets,
   UsesField,
+  ValidateAiAddress,
+  ValidateAiModels,
   ValidateBootstrapServers,
   ValidateHosts,
   ValidateSendName,
@@ -34,7 +40,7 @@ import {
   ValidateHeaderNameSyntax,
   ValidateRecipients,
 } from "../pipelines/PipelineModel";
-import { AccessUtils } from "../utils/AccessUtils";
+import { AccessUtils, Roles } from "../utils/AccessUtils";
 import { MZingaLogger } from "../utils/MZingaLogger";
 import { SetOwner } from "./Pipelines";
 import { Slugs } from "./Slugs";
@@ -102,6 +108,18 @@ export const TakeCredentialSecrets: CollectionBeforeValidateHook = ({
     ...FindKestraExpressions(taken.data),
     // Without a type the only useful message is that the type is missing.
     ...(CREDENTIAL_TYPES.includes(type) ? taken.problems : []),
+    // No user: Mzinga's own code, through the Local API.
+    ...(req.user &&
+    !(req.user as any).roles?.includes(Roles.Admin) &&
+    NeedsAdminForAddress(taken.data, existing)
+      ? [
+          {
+            field: "address",
+            message:
+              "Only an admin can set the server of an AI credential, because it may be an internal one.",
+          },
+        ]
+      : []),
   ];
   if (problems.length) {
     throw new ValidationError(problems);
@@ -114,6 +132,13 @@ export const TakeCredentialSecrets: CollectionBeforeValidateHook = ({
     ...(req.context[CHANGES_CONTEXT] as object),
     [existing?.id ?? "new"]: taken.changes,
   };
+  // An address left from another provider would only confuse.
+  if (
+    type === "ai" &&
+    !HasAiAddress(taken.data.provider ?? existing?.provider)
+  ) {
+    taken.data.address = null;
+  }
   return {
     ...CleanCredential(taken.data, type),
     secretsUpdatedAt: changed
@@ -266,6 +291,15 @@ const signInUrl = (value: unknown): true | string => {
     : true;
 };
 
+/** The provider's server follows the same rules as a pipeline's URL. */
+const aiProvider = (value: unknown): true | string => {
+  const valid = oneOf(...Object.keys(AI_PROVIDERS))(value);
+  const server = AI_PROVIDERS[value as AiProvider];
+  return valid === true && server
+    ? (CheckUrlPolicy(`https://${server}`, serverEnv()) ?? true)
+    : valid;
+};
+
 /** Taken out by TakeCredentialSecrets, so the database never has a value. */
 const secret = (
   name: string,
@@ -387,9 +421,56 @@ const PipelineCredentials: CollectionConfig = {
         amqp: "AMQP connection",
         kafka: "Kafka connection",
         smtp: "Mail server",
+        ai: "AI provider",
       } satisfies Record<CredentialType, string>),
       admin: { description: "It can't be changed later." },
     },
+    plain(
+      {
+        name: "provider",
+        type: "select",
+        options: options({
+          openai: "OpenAI",
+          "azure-openai": "Azure OpenAI",
+          gemini: "Google Gemini",
+          anthropic: "Anthropic",
+          mistral: "Mistral AI",
+          ollama: "Ollama",
+          compatible: "Other server with an OpenAI-compatible API",
+        } satisfies Record<AiProvider, string>),
+      },
+      aiProvider,
+    ),
+    {
+      name: "address",
+      type: "text",
+      validate: ((value: unknown, { siblingData }: any) => {
+        if (siblingData?.type !== "ai" || !HasAiAddress(siblingData.provider)) {
+          return true;
+        }
+        const valid = signInUrl(value);
+        return valid === true
+          ? ValidateAiAddress(value, siblingData.provider)
+          : valid;
+      }) as any,
+      admin: {
+        description:
+          "Of the server, e.g. https://example.openai.azure.com, http://ollama.example.com:11434 or https://llm.example.com/v1. Except for Azure, only an admin can set it.",
+        condition: (_, siblingData) =>
+          siblingData?.type === "ai" && HasAiAddress(siblingData.provider),
+      },
+    },
+    plain(
+      {
+        name: "models",
+        hasMany: true,
+        admin: {
+          description:
+            "The models that pipelines may use, as the provider writes them. With Azure: the names of the deployments. The first is used when a step names none.",
+        },
+      },
+      ValidateAiModels,
+    ),
     plain(
       {
         name: "hosts",
@@ -526,7 +607,7 @@ const PipelineCredentials: CollectionConfig = {
     ),
     secret("password", "Password", "basic", "amqp", "kafka", "smtp"),
     secret("token", "Token", "bearer"),
-    secret("apiKey", "Key", "api-key"),
+    secret("apiKey", "Key", "api-key", "ai"),
     secretList(
       "secretHeaders",
       "Headers",
