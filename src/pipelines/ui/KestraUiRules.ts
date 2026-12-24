@@ -1,4 +1,4 @@
-import { FLOW_NAMESPACE } from "../FlowGenerator";
+import { EVENT_LABEL, FLOW_NAMESPACE } from "../FlowGenerator";
 
 /**
  * What the backoffice passes on to Kestra: everything that isn't listed is
@@ -64,6 +64,24 @@ const RUN = new RegExp(`^${API}/executions/${NS}/${ID}(/validate)?$`);
 const ACTIONS = new RegExp(
   `^${API}/executions/${ID}/actions/(replay|replay-with-inputs|restart|kill)$`,
 );
+
+/**
+ * "Prefill" copies the labels of an earlier run. With the label of an event,
+ * the targets would take the new run for a repeated one and write nothing.
+ */
+export const WithoutEventLabel = (query: string): string =>
+  query
+    .split("&")
+    .filter((part) => {
+      const [[name, value] = ["", ""]] = Array.from(
+        new URLSearchParams(part).entries(),
+      );
+      return !(
+        /^labels/i.test(name) &&
+        new RegExp(`(^|[,\\s])${EVENT_LABEL}:`).test(value)
+      );
+    })
+    .join("&");
 
 /** `path` as received, without the query and without Mzinga's prefix. */
 export const JudgeKestraRequest = (

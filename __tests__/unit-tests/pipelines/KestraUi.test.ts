@@ -6,7 +6,10 @@ import {
   PagePolicy,
   RewritePage,
 } from "../../../src/pipelines/ui/KestraUiPage";
-import { JudgeKestraRequest } from "../../../src/pipelines/ui/KestraUiRules";
+import {
+  JudgeKestraRequest,
+  WithoutEventLabel,
+} from "../../../src/pipelines/ui/KestraUiRules";
 
 const V = "/api/v1/main";
 const judge = (method: string, address: string) => {
@@ -15,6 +18,17 @@ const judge = (method: string, address: string) => {
 };
 
 describe("requests to Kestra from its pages", () => {
+  it.each([
+    ["labels=event:E1&revision=2", "revision=2"],
+    ["labels=event%3AE1", ""],
+    ["labels%5B%5D=event:E1&labels=a:b", "labels=a:b"],
+    ["labels=a:b,event:E1", ""],
+    ["labels=myevent:E1&wait=true", "labels=myevent:E1&wait=true"],
+    ["", ""],
+  ])("a run by hand is a new one: %s", (query, passed) => {
+    expect(WithoutEventLabel(query)).toBe(passed);
+  });
+
   it.each([
     [`${V}/flows/mzinga.pipelines/abc`],
     [`${V}/flows/mzinga.pipelines/abc/graph`],

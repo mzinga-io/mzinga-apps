@@ -390,7 +390,7 @@ describe("events of pipelines", () => {
     ).toEqual({ ok: true });
     const [url, init] = fetchFn.mock.calls[0];
     expect(url).toBe(
-      "http://kestra:8080/api/v1/main/executions/mzinga.pipelines/a",
+      "http://kestra:8080/api/v1/main/executions/mzinga.pipelines/a?labels=event%3AE1",
     );
     expect(init.body.get("event")).toBe('{"id":"E1"}');
   });

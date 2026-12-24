@@ -1079,7 +1079,7 @@ In the backoffice, the pipeline form offers only the credentials that fit each p
 **Open in Kestra**, next to **Enabled**, opens the pipeline in Kestra's own pages. They come through the backoffice, at `/kestra` on the same host name and with the same login: Kestra has no address of its own.
 
 - **Look:** each run with its steps, their inputs and outputs, the logs and the flow that Mzinga made.
-- **Test:** **Execute** starts a run by hand and shows an example of what to enter: an event, or the message of a queue or topic. **Replay**, **Restart** and **Kill** work too. Such a run is a real one: it calls the targets. Kestra doesn't run a disabled pipeline.
+- **Test:** **Execute** starts a run by hand and shows an example of what to enter: an event, or the message of a queue or topic. **Replay**, **Restart** and **Kill** work too. Such a run is a real one: it calls the targets. Each **Execute** counts as new, also with the event of an earlier run. **Replay** repeats an event: Mzinga collections that already have it aren't written again. Kestra doesn't run a disabled pipeline.
 - **No changes:** pipelines are changed only in Mzinga. Everything else in Kestra is refused, also for admins.
 - **Who:** `admin` and `pipelines-admin`, logged in to the backoffice; API keys don't work here. Only admins open pipelines that use, or used in an earlier version, an administration collection.
 - **Recorded:** runs started, replayed, restarted or killed by hand are in the audit log, with the user.
