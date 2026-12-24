@@ -64,6 +64,69 @@ const task = (flow: any, id: string) =>
   all(flow.tasks).find((t) => t.id === id);
 
 describe("flow generator", () => {
+  it.each([["\t"], ["\n"], ["\r"]])(
+    "refuses an expression that a URL parser would put together: %j",
+    (hidden) => {
+      const url = `https://api.example.com/c?x={${hidden}{secret(inputs.event)}}`;
+      const step = { ...toHttp({ url }), name: "a", responseFormat: "json" };
+      const forEach = { blockType: "forEach", name: "e", steps: [step] };
+      for (const pipeline of [
+        { publications: [toHttp({ url })] },
+        { steps: [step] },
+        { steps: [forEach] },
+      ]) {
+        expect(() => generate(pipeline)).toThrow("line breaks in the URL");
+      }
+    },
+  );
+
+  it("evaluates nothing hidden with spaces, tabs or line breaks", () => {
+    for (const hidden of ["\t", "\n", " ", "\u0000", "\u200b"]) {
+      const bad = `{${hidden}{secret('X')}}`;
+      const flow = generate({
+        name: bad,
+        trigger: { ...event, condition: `"${bad}" = "a"` },
+        steps: [{ blockType: "jsonata", name: bad, expression: `"${bad}"` }],
+        publications: [
+          toHttp({
+            headers: [{ name: "x-a", value: bad }],
+            request: `{"body": "${bad}"}`,
+          }),
+          {
+            blockType: "email",
+            credential: "mail",
+            to: ["a@example.com"],
+            subject: bad,
+          },
+        ],
+      });
+      expect(JSON.stringify(flow)).not.toContain("{{secret('X')");
+    }
+  });
+
+  it("limits the time of every transformation", () => {
+    const flow = generate({
+      steps: [
+        {
+          blockType: "forEach",
+          name: "e",
+          steps: [{ blockType: "jsonata", name: "a", expression: "$" }],
+        },
+      ],
+    });
+    const found = all(flow.tasks).filter((t) => t.type.includes("jsonata"));
+    expect(found.length).toBeGreaterThan(5);
+    expect(found.every((t) => t.timeout === "PT1M")).toBe(true);
+  });
+
+  it("counts hops on requests, and cleans the event's label", () => {
+    const { headers } = task(generate(), "publish1_call");
+    expect(headers).toContain('"x-mzinga-hops": outputs.start.value.nextHops');
+    expect(headers).toContain(
+      '((labels.event ?? execution.id) | replace({"{": ""}))',
+    );
+  });
+
   it("starts event pipelines through an input, without a Kestra trigger", () => {
     const flow: any = generate();
     expect(flow).toMatchObject({
@@ -221,7 +284,7 @@ describe("flow generator", () => {
         transmitFailed: true,
       });
       expect(task({ tasks: loop.tasks }, "step1_1").from).toBe(
-        "{{ item.value }}",
+        "{{ fromJson(item.value).v }}",
       );
       const call = task({ tasks: loop.tasks }, "step1_2_call");
       expect(call.headers).toContain('~ ":step1_2" ~ ":" ~ item.index');
@@ -251,6 +314,12 @@ describe("flow generator", () => {
         id: "step1_warning",
         state: "WARNING",
       });
+    });
+
+    it("numbers the items: Kestra would run equal ones only once", () => {
+      expect(
+        task(generate({ steps: [forEach()] }), "step1_list").expression,
+      ).toContain('(0).{ "i": $i, "v":');
     });
 
     it("limits the list, and the copies of the event", () => {

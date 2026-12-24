@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from "crypto";
 import { hostname } from "os";
 import type { Payload } from "mzinga";
+import { UsesAdministrationCollection } from "../collections/Pipelines";
 import { MZingaLogger } from "../utils/MZingaLogger";
 import { PIPELINE_CREDENTIALS_SLUG } from "./CredentialModel";
 import type { CredentialDoc } from "./CredentialModel";
@@ -261,6 +262,11 @@ export class FlowSync {
       });
       return false;
     });
+    // Before their first run can exist.
+    await this.state.MarkAdminOnly(
+      pipelines.filter(UsesAdministrationCollection).map(({ id }) => id),
+      current,
+    );
     await this.client.Apply(FLOW_NAMESPACE, valid);
     await this.client.Apply(SYSTEM_NAMESPACE, [cleanup]);
     await this.state.SaveFlows(states, current);

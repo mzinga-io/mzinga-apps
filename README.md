@@ -1055,7 +1055,9 @@ A pipeline says what starts a run, how the data is transformed and where the res
 - **Who:** `admin` and `pipelines-admin` work with every pipeline. A custom role with **Can define pipelines** sees, changes and deletes only the ones its users own. The owner is who created the pipeline; only `admin` and `pipelines-admin` can change it.
 - **Collections:** only `admin` can use administration collections (such as users, roles, API clients, the audit log or communications) in a pipeline, and only `admin` can then change that pipeline or restore a version that uses one. `pipelines-admin` can still delete it. Every other collection is open to anyone who can define pipelines, so give the capability with that in mind.
 - **Credentials** are referenced by name, see [below](#pipeline-credentials). Passwords and keys don't belong in a pipeline: URLs with a password and fixed headers such as `Authorization` are refused.
-- **No Kestra expressions:** `{{`, `{%` and `{#` are refused in every text.
+- **No Kestra expressions:** `{{`, `{%` and `{#` are refused in every text, and spaces, tabs and line breaks in every URL.
+- **Time limit:** a transformation or condition may take one minute.
+- **Loops:** requests of a pipeline that starts on an event carry `X-Mzinga-Hops` and `X-Correlation-Id`. When they change something in Mzinga that starts the pipeline again, it stops at `HOOKS_MAX_HOPS`. A loop through RabbitMQ or Kafka isn't noticed: don't let a pipeline publish to what starts it.
 - **Versions:** the last 50 are kept. Restoring one brings back the definition; the owner and `enabled` stay as they are.
 
 ### For each item of a list
@@ -1247,6 +1249,8 @@ Pipelines then only name it: `"credential": "orders-api"`. With `"tokenIn": "hea
 - **Secret values are never stored in the database and never returned.** They go to the Kubernetes Secret that Kestra reads. `storedSecrets` says which ones have a value. Leave a secret out of an update to keep it.
 - **Saving a secret restarts Kestra**, which takes about a minute. Other changes don't.
 - **Servers:** a credential is only sent to its `hosts` (`api.example.com`, or `*.example.com` for the names below it); a pipeline that names another server is refused. Adding a server, or changing where a token is requested or which broker is used, needs the secrets again.
+- **Internal servers:** only `admin` can name an internal server for `amqp`, `kafka` and `smtp`: a private address, a name without a domain, or one that ends with `.local`, `.internal` or `.svc`. Kestra's block on internal addresses covers HTTP only; the network policy of the Helm chart protects the rest.
+- `HOOKS_ALLOWED_URL_PATTERNS` counts for every server of a credential, brokers and mail servers included.
 - `name` and `type` can't be changed. A credential that a pipeline uses can't be deleted (`409`).
 - Only where the [Helm chart](https://github.com/mzinga-io/helm-charts) installed Kestra (`kestra.enabled`): elsewhere saving a secret answers `501`. When Kubernetes refuses the change, the answer is `502` and nothing is saved.
 - Changes are in the audit log, without the values. Webhooks don't get this collection.

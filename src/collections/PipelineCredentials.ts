@@ -20,6 +20,7 @@ import {
   CredentialType,
   HasAiAddress,
   NeedsAdminForAddress,
+  NewInternalServers,
   PIPELINE_CREDENTIALS_SLUG,
   SecretNamesOf,
   TakeSecrets,
@@ -35,6 +36,7 @@ import {
 import { CredentialStore } from "../pipelines/CredentialStore";
 import {
   FindKestraExpressions,
+  FixedUrlProblem,
   PIPELINES_SLUG,
   ValidateCredentialName,
   ValidateHeaderNameSyntax,
@@ -109,15 +111,21 @@ export const TakeCredentialSecrets: CollectionBeforeValidateHook = ({
     // Without a type the only useful message is that the type is missing.
     ...(CREDENTIAL_TYPES.includes(type) ? taken.problems : []),
     // No user: Mzinga's own code, through the Local API.
-    ...(req.user &&
-    !(req.user as any).roles?.includes(Roles.Admin) &&
-    NeedsAdminForAddress(taken.data, existing)
+    ...(req.user && !(req.user as any).roles?.includes(Roles.Admin)
       ? [
-          {
-            field: "address",
-            message:
-              "Only an admin can set the server of an AI credential, because it may be an internal one.",
-          },
+          ...(NeedsAdminForAddress(taken.data, existing)
+            ? [
+                {
+                  field: "address",
+                  message:
+                    "Only an admin can set the server of an AI credential, because it may be an internal one.",
+                },
+              ]
+            : []),
+          ...NewInternalServers(taken.data, existing).map((field) => ({
+            field,
+            message: "Only an admin can use an internal server.",
+          })),
         ]
       : []),
   ];
@@ -281,7 +289,7 @@ const signInUrl = (value: unknown): true | string => {
   if (typeof value !== "string" || !value) {
     return "This field is required.";
   }
-  const refused = CheckUrlPolicy(value, serverEnv());
+  const refused = CheckUrlPolicy(value, serverEnv()) ?? FixedUrlProblem(value);
   if (refused) {
     return refused;
   }
@@ -290,6 +298,22 @@ const signInUrl = (value: unknown): true | string => {
     ? "No user name, password or # in the URL."
     : true;
 };
+
+/** The tenant's list of allowed servers counts for every server of a credential. */
+const allowedServers =
+  (validate: (value: unknown) => true | string) =>
+  (value: unknown): true | string => {
+    const valid = validate(value);
+    if (valid !== true) {
+      return valid;
+    }
+    const refused = (Array.isArray(value) ? value : [value])
+      // For *.example.com, any name below it.
+      .map((server) => String(server).replace(/^\*/, "any"))
+      .map((server) => CheckUrlPolicy(`https://${server}`, serverEnv()))
+      .find(Boolean);
+    return refused ?? true;
+  };
 
 /** The provider's server follows the same rules as a pipeline's URL. */
 const aiProvider = (value: unknown): true | string => {
@@ -481,7 +505,7 @@ const PipelineCredentials: CollectionConfig = {
             "The only servers this credential is sent to: api.example.com, or *.example.com for every name below it.",
         },
       },
-      ValidateHosts,
+      allowedServers(ValidateHosts),
     ),
     plain(
       {
@@ -555,13 +579,13 @@ const PipelineCredentials: CollectionConfig = {
       },
       oneOf("basic", "body"),
     ),
-    plain({ name: "host", label: "Server" }, ValidateServer),
+    plain({ name: "host", label: "Server" }, allowedServers(ValidateServer)),
     plain({ name: "port", type: "number" }, port),
     plain({ name: "virtualHost", defaultValue: "/" }, optional),
     plain({ name: "tls", label: "TLS", type: "checkbox", defaultValue: true }),
     plain(
       { name: "bootstrapServers", hasMany: true },
-      ValidateBootstrapServers,
+      allowedServers(ValidateBootstrapServers),
     ),
     plain(
       {

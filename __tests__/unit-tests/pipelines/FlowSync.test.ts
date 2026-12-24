@@ -58,7 +58,10 @@ const memoryState = () => {
   const docs = new Map<string, any>();
   let writes = 0;
   const state = new PipelineState(() => ({
-    find: () => ({ toArray: async () => [...docs.values()] }),
+    find: ({ kind }: any) => ({
+      toArray: async () =>
+        [...docs.values()].filter((doc) => !kind || doc.kind === kind),
+    }),
     updateOne: async (filter: any, { $set, $unset }: any) => {
       const old = docs.get(filter._id);
       if (filter.$or && old) {
@@ -123,6 +126,20 @@ const syncWith = (pipelines: any[], kestra: any = {}) => {
 };
 
 describe("flow sync", () => {
+  it("remembers for good which pipelines used an administration collection", async () => {
+    const p = pipeline("a", {
+      publications: [{ blockType: "mzinga", collectionSlug: "users" }],
+    });
+    const t = syncWith([p, pipeline("b")]);
+    await t.sync.RunOnce();
+    p.publications = [{ blockType: "mzinga", collectionSlug: "copies" }];
+    p.updatedAt = new Date(NOW.getTime() + 1000).toISOString();
+    t.at(1000);
+    await t.sync.RunOnce();
+    expect(t.client.Apply).toHaveBeenCalledTimes(4);
+    expect(await t.state.AdminOnly()).toEqual(new Set(["a"]));
+  });
+
   it("sends the pipelines and reports them as active or disabled", async () => {
     const on = pipeline("a");
     const off = pipeline("b", { enabled: false });

@@ -37,6 +37,7 @@ import {
   EMAIL_FORMATS,
   EVENT_OPERATIONS,
   FindKestraExpressions,
+  FixedUrlProblem,
   FindPageProblems,
   FindUnknownBlocks,
   HasPageField,
@@ -435,7 +436,7 @@ function ValidateHttpUrl(value: unknown): true | string {
   if (typeof value !== "string" || !value) {
     return "This field is required.";
   }
-  const refused = CheckUrlPolicy(value, serverEnv());
+  const refused = CheckUrlPolicy(value, serverEnv()) ?? FixedUrlProblem(value);
   if (refused) {
     return refused;
   }

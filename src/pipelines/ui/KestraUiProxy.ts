@@ -7,20 +7,23 @@ import type { Payload } from "mzinga";
 import { Transform } from "stream";
 import { pipeline as pipeStreams } from "stream/promises";
 import { RecordAudit } from "../../audit/AuditLog";
-import {
-  ADMINISTRATION_COLLECTIONS,
-  UsesAdministrationCollection,
-} from "../../collections/Pipelines";
+import { UsesAdministrationCollection } from "../../collections/Pipelines";
 import { Slugs } from "../../collections/Slugs";
 import { APIKeyUtils } from "../../utils/APIKeyUtils";
 import { MZingaLogger } from "../../utils/MZingaLogger";
 import { PIPELINE_CREDENTIALS_SLUG } from "../CredentialModel";
 import { FLOW_NAMESPACE } from "../FlowGenerator";
 import { PIPELINES_SLUG } from "../PipelineModel";
+import { PipelineState } from "../PipelineState";
 import { KESTRA_UI_PATH, KestraUiAccess } from "./KestraUiAccess";
 import { HideSecrets, PagePolicy, RewritePage } from "./KestraUiPage";
 import type { SecretNames } from "./KestraUiPage";
-import { JudgeKestraRequest, WithoutEventLabel } from "./KestraUiRules";
+import {
+  JoinAddress,
+  JudgeKestraRequest,
+  SplitAddress,
+  WithoutEventLabel,
+} from "./KestraUiRules";
 
 type Env = Record<string, unknown>;
 type User = {
@@ -226,27 +229,8 @@ export const KestraUiProxy = (
     return flowId;
   };
 
-  /**
-   * Pipelines whose runs only admins may see (K26): the ones that use an
-   * administration collection now or did in an earlier version.
-   */
-  const adminOnly = cached(async () => {
-    const uses = (prefix: string) => ({
-      or: ["trigger", "publications"].map((part) => ({
-        [`${prefix}${part}.collectionSlug`]: {
-          in: ADMINISTRATION_COLLECTIONS,
-        },
-      })),
-    });
-    const { docs } = await payload.findVersions({
-      collection: PIPELINES_SLUG as any,
-      where: uses("version.") as any,
-      limit: 0,
-      depth: 0,
-      overrideAccess: true,
-    });
-    return new Set(docs.map((doc: any) => String(doc.parent)));
-  });
+  /** Pipelines whose runs only admins may see (K26). */
+  const adminOnly = cached(() => PipelineState.Of(payload).AdminOnly());
 
   const mayOpen = async (user: User, id: string): Promise<boolean> => {
     const { docs } = await payload.find({
@@ -375,12 +359,8 @@ export const KestraUiProxy = (
   router.use(async (req: Request, res: Response, next: NextFunction) => {
     try {
       const user = (req as any).user as User;
-      const [path, query = ""] = req.url.split("?", 2);
-      const verdict = JudgeKestraRequest(
-        req.method,
-        path,
-        new URLSearchParams(query),
-      );
+      const { path, query } = SplitAddress(req.url);
+      const verdict = JudgeKestraRequest(req.method, path, query);
       if (verdict.kind === "empty") {
         return res.json({ results: [], total: 0 });
       }
@@ -440,7 +420,12 @@ export const KestraUiProxy = (
       try {
         answer = await send(
           req.method,
-          action === "run" ? `${path}?${WithoutEventLabel(query)}` : req.url,
+          // Written again: Kestra also separates at ";", so it could read
+          // something else than what was checked.
+          JoinAddress(
+            path,
+            action === "run" ? WithoutEventLabel(query) : query,
+          ),
           only(req.headers, REQUEST_HEADERS),
           req,
           // A started run is recorded, also when the browser is gone by then.

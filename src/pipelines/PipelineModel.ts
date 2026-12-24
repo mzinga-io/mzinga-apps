@@ -260,6 +260,17 @@ export const FindKestraExpressions = (value: unknown, path = ""): Problem[] => {
   ]);
 };
 
+/**
+ * A URL parser leaves out tabs and line breaks, which can hide an expression
+ * from the check above.
+ */
+export const FixedUrlProblem = (url: string): string | null =>
+  /[\s\p{Cc}]/u.test(url)
+    ? "No spaces, tabs or line breaks in the URL."
+    : FindKestraExpressions(new URL(url).href).length
+      ? EXPRESSION_REFUSED
+      : null;
+
 const ITEM_STEP_TYPES = ["jsonata", "http", "ai"];
 const STEP_TYPES = [...ITEM_STEP_TYPES, "forEach"];
 const PUBLICATION_TYPES = ["mzinga", "http", "amqp", "kafka", "email"];

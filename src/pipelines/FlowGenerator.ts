@@ -10,8 +10,10 @@ import {
 import {
   DEFAULT_AI_TOKENS,
   DEFAULT_MAX_PAGES,
+  EXPRESSION_REFUSED,
   FindKestraExpressions,
   FindUnknownBlocks,
+  FixedUrlProblem,
   FORM_CONTENT_TYPE,
   HasPageField,
   IsJsonContentType,
@@ -130,12 +132,32 @@ const valueOf = (id: string) => `{{ outputs.${id}.value }}`;
 const asText = (expression: string) =>
   `($v := (${expression}); $s := $string(${object('"v": $v')}); $length($s) > 2 ? $substring($s, 5, $length($s) - 6) : "null")`;
 
-const jsonata = (id: string, from: string, expression: string): Task => ({
-  id,
-  type: TYPE.jsonata,
-  from,
-  expression,
-});
+/** Without a limit, one endless transformation holds a worker thread for good. */
+const JSONATA_TIMEOUT = "PT1M";
+
+/**
+ * Kestra evaluates its own expressions in the JSONata too, so user text must
+ * not have any here. It was checked before, but as it was written: this is
+ * what Kestra gets. `own` are the expressions that the generator adds itself.
+ */
+const jsonata = (
+  id: string,
+  from: string,
+  expression: string,
+  own: string[] = [],
+): Task => {
+  const rest = own.reduce((left, part) => left.replace(part, " "), expression);
+  if (FindKestraExpressions(rest).length) {
+    throw new Error(EXPRESSION_REFUSED);
+  }
+  return {
+    id,
+    type: TYPE.jsonata,
+    from,
+    expression,
+    timeout: JSONATA_TIMEOUT,
+  };
+};
 
 /**
  * JSONata: an object made next to an empty list would change that list to
@@ -403,6 +425,10 @@ const httpTasks = (
     ? context.credentials.get(request.credential)
     : undefined;
   const auth = signIn(id, credential);
+  const problem = FixedUrlProblem(request.url);
+  if (problem) {
+    throw new Error(problem);
+  }
   const url = new URL(request.url);
   const { origin, pathname, search } = url;
   const base = origin + (pathname === "/" ? "" : pathname.replace(/\/$/, ""));
@@ -454,7 +480,13 @@ const httpTasks = (
 )`;
   const own: Record<string, string> = {
     ...auth.headers,
-    ...(context.correlation ? { "x-correlation-id": context.correlation } : {}),
+    ...(context.correlation
+      ? {
+          "x-correlation-id": context.correlation,
+          // Stops a loop when the request changes something in Mzinga.
+          "x-mzinga-hops": "outputs.start.value.nextHops",
+        }
+      : {}),
     ...(idempotencyKey ? { "idempotency-key": idempotencyKey } : {}),
   };
   const ownHeaders = Object.entries(own)
@@ -713,7 +745,8 @@ const actionTasks = (
 
 /**
  * Runs steps for each item of a list. Kestra lists the items in the order they
- * end, the failed ones too, and after a restart an item twice.
+ * end, the failed ones too, and after a restart an item twice. It runs equal
+ * items only once: with its number, each one is different.
  */
 const forEachTasks = (
   step: PipelineForEachStep,
@@ -722,7 +755,7 @@ const forEachTasks = (
   context: Context,
 ): Task[] => {
   const steps: Task[] = [];
-  let itemFrom = "{{ item.value }}";
+  let itemFrom = "{{ fromJson(item.value).v }}";
   step.steps.forEach((action, index) => {
     const own = `${id}_${index + 1}`;
     steps.push(...stepTasks(action, own, itemFrom, context, "item.index"));
@@ -738,8 +771,11 @@ const forEachTasks = (
     });
   }
   const items = `outputs.${id}_list.value.items`;
-  const isTooMuch = context.received
-    ? `$n * {{ (${context.received}) | length }} > ${MAX_COPIED} ? $error("The event is too large for a list of " & $n & " items.") :`
+  const eventLength = context.received
+    ? `{{ (${context.received}) | length }}`
+    : "";
+  const isTooMuch = eventLength
+    ? `$n * ${eventLength} > ${MAX_COPIED} ? $error("The event is too large for a list of " & $n & " items.") :`
     : "";
   return [
     jsonata(
@@ -751,8 +787,9 @@ const forEachTasks = (
   $n := $count($list);
   $n > ${MAX_ITEMS} ? $error("The list has " & $n & " items: at most ${MAX_ITEMS} are possible.") :
   ${isTooMuch}
-  (0).{ "items": [$map($list, function($i) { ${asText("$i")} })] }
+  (0).{ "items": [$map($list, function($item, $i) { (0).{ "i": $i, "v": ${asText("$item")} } })] }
 )`,
+      eventLength ? [eventLength] : [],
     ),
     {
       id: `${id}_each`,
@@ -779,7 +816,7 @@ const forEachTasks = (
       `(
   $texts := ended[outputs.text != ""]{ $string(item.iteration): outputs.text[0] };
   $input := ${asText("input")};
-  $all := [$map(items, function($text, $i) { { "result": $lookup($texts, $string($i)), "failed": "{\\"index\\":" & $i & ",\\"item\\":" & $text & "}" } })];
+  $all := [$map(items, function($item, $i) { { "result": $lookup($texts, $string($i)), "failed": "{\\"index\\":" & $i & ",\\"item\\":" & $item.v & "}" } })];
   "{\\"input\\":" & $input & ",\\"results\\":[" & $join($all.result, ",") & "],\\"failed\\":[" & $join($all[$not($exists(result))].failed, ",") & "]}"
 )`,
     ),
@@ -1086,11 +1123,15 @@ const triggerOf = (
 /** Not $encodeUrl: in Kestra's JSONata it also encodes the slashes of a path. */
 const NOT_IN_A_PATH = String.raw`/[^A-Za-z0-9\-._~%!$&'()*+,;=:@?\/]|%(?![0-9A-Fa-f][0-9A-Fa-f])/`;
 
+/** Headers are evaluated twice, and whoever starts a run can set labels. */
+const EVENT_KEY = `((labels.${EVENT_LABEL} ?? execution.id) | replace({"{": ""}))`;
+
 /** Letters that a header and an idempotency key may have. */
 const EVENT_EXPRESSION = `(
   $clean := function($v) { $substring($replace($string($v), /[^A-Za-z0-9._:-]/, ""), 0, 64) };
   $id := correlationid ? correlationid : id;
-  {"correlation": $id ? $clean($id) : null, "hops": $number(hops ? hops : 0)}
+  $hops := $number(hops ? hops : 0);
+  {"correlation": $id ? $clean($id) : null, "hops": $hops, "nextHops": $string($hops + 1)}
 )`;
 
 /** Throws an Error with a message for the user when the pipeline can't run. */
@@ -1133,7 +1174,7 @@ export const GenerateFlow = (
   const context: Context = {
     credentials,
     settings,
-    eventKey: `"${pipeline.id}:" ~ ${isEvent ? `(labels.${EVENT_LABEL} ?? execution.id)` : "execution.id"}`,
+    eventKey: `"${pipeline.id}:" ~ ${isEvent ? EVENT_KEY : "execution.id"}`,
     ...(isEvent
       ? { correlation: "(outputs.start.value.correlation ?? execution.id)" }
       : {}),
