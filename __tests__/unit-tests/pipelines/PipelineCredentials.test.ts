@@ -447,4 +447,23 @@ describe("full addresses", () => {
     expect(ok("https://files.example.com/x")).toBe(false);
     expect(ok("https://evil.org/.files.example.com/")).toBe(false);
   });
+
+  it("takes one or two words before a key, as Mzinga's own keys need", () => {
+    const all = (fields: any[]): any[] =>
+      fields.flatMap((f) => [f, ...all(f.fields || [])]);
+    const { validate } = all(PipelineCredentials.fields).find(
+      (f) => f.name === "sendPrefix",
+    );
+    const check = (value: string) =>
+      validate(value, {
+        data: { type: "api-key" },
+        siblingData: { type: "api-key" },
+      });
+    for (const good of ["", "Bearer", "api-clients API-Key"]) {
+      expect(check(good)).toBe(true);
+    }
+    for (const bad of ["a b c", "a  b", " a", "a:", "a\nb"]) {
+      expect(check(bad)).toMatch("one or two words");
+    }
+  });
 });
