@@ -11,12 +11,15 @@ import {
   CleanTrigger,
   FindUnknownBlocks,
   FindKestraExpressions,
+  FindPageProblems,
   ValidateAcceptStatuses,
   ValidateAmqpName,
   ValidateCredentialName,
   ValidateHeaderName,
   ValidateHeaderValue,
   ValidateJsonata,
+  ValidatePageNext,
+  ValidatePageParameter,
   ValidatePublications,
   ValidateRecipients,
   ValidateTopic,
@@ -38,6 +41,100 @@ describe("pipelines", () => {
     ]),
   );
   afterEach(() => RolesRegistry.SetCustomRoles([]));
+
+  describe("all pages of a list", () => {
+    const http = (x: any) => ({
+      blockType: "http",
+      method: "GET",
+      responseFormat: "json",
+      ...x,
+    });
+    it.each([
+      [{ pages: { type: "link" } }, null],
+      [{ method: undefined, pages: { type: "link" } }, null],
+      [{ method: "DELETE", pages: {} }, null],
+      [{ method: "PUT", pages: { type: "link" } }, "Only GET and POST"],
+      [{ responseFormat: "text", pages: { type: "page" } }, "answers in JSON"],
+      [{ pages: { type: "page", parameterIn: "body" } }, "needs POST"],
+      [{ pages: { type: "link", parameterIn: "body" } }, null],
+      [{ method: "POST", pages: { type: "page", parameterIn: "body" } }, null],
+      [
+        {
+          method: "POST",
+          contentType: "text/plain",
+          pages: { type: "page", parameterIn: "body" },
+        },
+        "body in JSON",
+      ],
+    ])("checks the step around it: %j", (step, message) => {
+      for (const [steps, field] of [
+        [[http(step)], "steps.0.pages.type"],
+        [
+          [{ blockType: "forEach", steps: [http(step)] }],
+          "steps.0.steps.0.pages.type",
+        ],
+      ] as [any[], string][]) {
+        expect(FindPageProblems({ steps })).toEqual(
+          message ? [{ field, message: expect.stringContaining(message) }] : [],
+        );
+      }
+    });
+    it("is refused on save", () => {
+      expect(() =>
+        CheckDefinition({
+          data: { steps: [http({ method: "PUT", pages: { type: "link" } })] },
+        } as any),
+      ).toThrow();
+    });
+    it("asks for the settings of the chosen type only", () => {
+      expect(ValidatePageNext("", { type: "address" })).toMatch("required");
+      expect(ValidatePageNext("", { type: "cursor" })).toMatch("one of them");
+      expect(
+        ValidatePageNext("a", { type: "cursor", nextHeader: "b" }),
+      ).toMatch("one of them");
+      expect(ValidatePageNext("", { type: "cursor", nextHeader: "b" })).toBe(
+        true,
+      );
+      expect(ValidatePageNext("", { type: "page" })).toBe(true);
+      expect(ValidatePageParameter("", { type: "page" })).toMatch("required");
+      expect(ValidatePageParameter("", { type: "link" })).toBe(true);
+      expect(ValidatePageParameter("", undefined)).toBe(true);
+    });
+  });
+
+  it("titles the rows of the form with the step's name or the target", () => {
+    const { steps, publications }: any = CheckDefinition({
+      data: {
+        steps: [
+          { blockType: "jsonata", name: "Map", blockName: "old" },
+          {
+            blockType: "forEach",
+            name: "Each",
+            steps: [{ blockType: "http", name: "Look up", method: "GET" }],
+          },
+        ],
+        publications: [
+          { blockType: "mzinga", collectionSlug: "contacts" },
+          { blockType: "http", url: "https://crm.example.com/x" },
+          { blockType: "amqp", exchange: "orders" },
+          { blockType: "kafka", topic: "news" },
+          { blockType: "email", to: ["a@example.com", "b@example.com"] },
+          { blockType: "email" },
+        ],
+      },
+    } as any);
+    const titles = (blocks: any[]) => blocks.map((b) => b.blockName);
+    expect(titles(steps)).toEqual(["Map", "Each"]);
+    expect(titles(steps[1].steps)).toEqual(["Look up"]);
+    expect(titles(publications)).toEqual([
+      "contacts",
+      "crm.example.com/x",
+      "orders",
+      "news",
+      "a@example.com, b@example.com",
+      null,
+    ]);
+  });
 
   describe("flag", () => {
     const slugs = (value?: string) => {

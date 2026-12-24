@@ -558,14 +558,16 @@ const PipelineCredentials: CollectionConfig = {
     plain(
       {
         name: "sendPrefix",
-        label: "Word before the value",
+        label: "Words before the value",
         admin: {
           description:
-            "For example Bearer: the value follows after a space. Empty: only the value.",
+            "For example Bearer, or api-clients API-Key for Mzinga: the value follows after a space. Empty: only the value.",
         },
       },
       (value) =>
-        !value || /^[A-Za-z0-9_-]{1,50}$/.test(value) ? true : "Use one word.",
+        !value || /^[A-Za-z0-9_-]{1,50}( [A-Za-z0-9_-]{1,50})?$/.test(value)
+          ? true
+          : "Use one or two words.",
     ),
     plain({ name: "from", label: "From" }, (value) =>
       ValidateRecipients([value], true) === true
