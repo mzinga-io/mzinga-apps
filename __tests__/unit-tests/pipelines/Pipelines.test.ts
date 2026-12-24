@@ -102,6 +102,40 @@ describe("pipelines", () => {
     });
   });
 
+  it("titles the rows of the form with the step's name or the target", () => {
+    const { steps, publications }: any = CheckDefinition({
+      data: {
+        steps: [
+          { blockType: "jsonata", name: "Map", blockName: "old" },
+          {
+            blockType: "forEach",
+            name: "Each",
+            steps: [{ blockType: "http", name: "Look up", method: "GET" }],
+          },
+        ],
+        publications: [
+          { blockType: "mzinga", collectionSlug: "contacts" },
+          { blockType: "http", url: "https://crm.example.com/x" },
+          { blockType: "amqp", exchange: "orders" },
+          { blockType: "kafka", topic: "news" },
+          { blockType: "email", to: ["a@example.com", "b@example.com"] },
+          { blockType: "email" },
+        ],
+      },
+    } as any);
+    const titles = (blocks: any[]) => blocks.map((b) => b.blockName);
+    expect(titles(steps)).toEqual(["Map", "Each"]);
+    expect(titles(steps[1].steps)).toEqual(["Look up"]);
+    expect(titles(publications)).toEqual([
+      "contacts",
+      "crm.example.com/x",
+      "orders",
+      "news",
+      "a@example.com, b@example.com",
+      null,
+    ]);
+  });
+
   describe("flag", () => {
     const slugs = (value?: string) => {
       const before = process.env.KESTRA_ENABLED;

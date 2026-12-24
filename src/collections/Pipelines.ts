@@ -65,6 +65,7 @@ import {
   ValidatePublications,
   ValidateRecipients,
   ValidateTopic,
+  WithRowTitles,
 } from "../pipelines/PipelineModel";
 import {
   DEFAULT_TIMEZONE,
@@ -123,6 +124,11 @@ export const CheckDefinition: CollectionBeforeValidateHook = ({ data }) => {
   ];
   if (problems.length) {
     throw new ValidationError(problems);
+  }
+  for (const field of ["steps", "publications"]) {
+    if (data[field]) {
+      data[field] = WithRowTitles(data[field]);
+    }
   }
   return data.trigger
     ? { ...data, trigger: CleanTrigger(data.trigger) as any }
@@ -629,6 +635,7 @@ const steps: Block[] = [
         maxRows: MAX_ITEM_STEPS,
         blocks: actionSteps,
         admin: {
+          initCollapsed: true,
           description:
             "Run for each item, some items at the same time. The first gets the item.",
         },
@@ -982,6 +989,7 @@ const Pipelines: CollectionConfig = {
       maxRows: MAX_STEPS,
       blocks: steps,
       admin: {
+        initCollapsed: true,
         description:
           "Each step gets the result of the one before; the first gets the event or message.",
       },
@@ -994,6 +1002,7 @@ const Pipelines: CollectionConfig = {
       validate: ((value: unknown, { data }: any) =>
         ValidatePublications(value, data?.steps)) as any,
       admin: {
+        initCollapsed: true,
         description:
           "Where the result of the last step goes. Not needed when a step calls an API.",
       },

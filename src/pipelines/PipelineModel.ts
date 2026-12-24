@@ -263,6 +263,33 @@ export const FindUnknownBlocks = (pipeline: any): Problem[] => {
   ];
 };
 
+const titleOf = (block: any): string | undefined => {
+  switch (block?.blockType) {
+    case "mzinga":
+      return block.collectionSlug;
+    case "amqp":
+      return block.routingKey || block.exchange;
+    case "kafka":
+      return block.topic;
+    case "email":
+      return (Array.isArray(block.to) ? block.to : []).join(", ");
+    default:
+      return (
+        block?.name || String(block?.url ?? "").replace(/^https?:\/\//, "")
+      );
+  }
+};
+
+/** The form shows `blockName` on a collapsed row: the step's name, or where a target sends. */
+export const WithRowTitles = <T>(blocks: T): T =>
+  Array.isArray(blocks)
+    ? (blocks.map((block) => ({
+        ...block,
+        blockName: (titleOf(block) || "").slice(0, 120) || null,
+        ...(block?.steps ? { steps: WithRowTitles(block.steps) } : {}),
+      })) as T)
+    : blocks;
+
 /** A pipeline does something: it has a target, or a step that calls an API. */
 export const ValidatePublications = (
   value: unknown,
