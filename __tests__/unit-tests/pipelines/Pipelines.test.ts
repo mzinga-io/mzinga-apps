@@ -9,6 +9,7 @@ import Pipelines, {
 import {
   ArePipelinesEnabled,
   CleanTrigger,
+  FindUnknownBlocks,
   FindKestraExpressions,
   ValidateAcceptStatuses,
   ValidateAmqpName,
@@ -367,6 +368,35 @@ describe("pipelines", () => {
       expect(ValidateAcceptStatuses([500])).not.toBe(true);
       expect(ValidateAcceptStatuses([200])).not.toBe(true);
     });
+  });
+
+  it("repeats transformations and API calls for each item, not other lists", () => {
+    const steps: any = Pipelines.fields.find((f: any) => f.name === "steps");
+    const forEach = steps.blocks.find((b: any) => b.slug === "forEach");
+    const inner = forEach.fields.find((f: any) => f.name === "steps");
+    expect(inner.blocks.map((b: any) => b.slug)).toEqual(["jsonata", "http"]);
+    expect(inner).toMatchObject({ required: true, minRows: 1, maxRows: 10 });
+    const items = forEach.fields.find((f: any) => f.name === "items").validate;
+    expect(items(undefined)).toBe(true);
+    expect(items("a.")).toMatch(/JSONata/);
+  });
+
+  it("refuses steps it doesn't know, and a list inside a list", () => {
+    const http = { blockType: "http" };
+    expect(
+      FindUnknownBlocks({
+        steps: [
+          { blockType: "forEach", steps: [http, { blockType: "forEach" }] },
+          { blockType: "shell" },
+        ],
+        publications: [http, {}],
+      }).map((p) => p.field),
+    ).toEqual([
+      "steps.0.steps.1.blockType",
+      "steps.1.blockType",
+      "publications.1.blockType",
+    ]);
+    expect(FindUnknownBlocks({ steps: null })).toEqual([]);
   });
 
   it("checks JSONata syntax", () => {

@@ -31,7 +31,11 @@ import {
   CleanTrigger,
   EVENT_OPERATIONS,
   FindKestraExpressions,
+  FindUnknownBlocks,
   HTTP_METHODS,
+  ITEM_ERROR_CHOICES,
+  MAX_ITEMS,
+  MAX_ITEM_STEPS,
   MAX_PUBLICATIONS,
   MAX_STEPS,
   RESPONSE_FORMATS,
@@ -90,14 +94,14 @@ const serverEnv = (): Record<string, unknown> =>
 const idOf = (value: any): unknown =>
   value && typeof value === "object" && "id" in value ? value.id : value;
 
-/** Refuses Kestra expressions in every text of the definition (K17). */
+/** Refuses unknown steps, and Kestra expressions in every text (K17). */
 export const CheckDefinition: CollectionBeforeValidateHook = ({ data }) => {
   if (!data) {
     return data;
   }
   // Not part of the definition: the form sends back what it was shown.
   delete data.activation;
-  const problems = FindKestraExpressions(data);
+  const problems = [...FindUnknownBlocks(data), ...FindKestraExpressions(data)];
   if (problems.length) {
     throw new ValidationError(problems);
   }
@@ -387,7 +391,7 @@ function ValidateHttpUrl(value: unknown): true | string {
   return hash ? "No # in the URL." : true;
 }
 
-const steps: Block[] = [
+const actionSteps: Block[] = [
   {
     slug: "jsonata",
     interfaceName: "PipelineTransformStep",
@@ -430,6 +434,53 @@ const steps: Block[] = [
         admin: {
           description:
             "Statuses from 400 to 499 that don't stop the run, e.g. 404 when there may be no match.",
+        },
+      },
+    ],
+  },
+];
+
+const steps: Block[] = [
+  ...actionSteps,
+  {
+    slug: "forEach",
+    interfaceName: "PipelineForEachStep",
+    labels: { singular: "For each item", plural: "For each item" },
+    fields: [
+      { name: "name", type: "text", required: true, maxLength: 120 },
+      optionalJsonata(
+        "items",
+        "List (JSONata)",
+        `Optional. Returns the list, at most ${MAX_ITEMS} items, e.g. response.body.issues. Without it: all that this step gets.`,
+      ),
+      {
+        name: "steps",
+        type: "blocks",
+        required: true,
+        minRows: 1,
+        maxRows: MAX_ITEM_STEPS,
+        blocks: actionSteps,
+        admin: {
+          description:
+            "Run for each item, some items at the same time. The first gets the item.",
+        },
+      },
+      {
+        name: "onItemError",
+        label: "When an item fails",
+        type: "select",
+        required: true,
+        defaultValue: ITEM_ERROR_CHOICES[0],
+        options: [
+          { label: "Stop the run", value: "stop" },
+          { label: "Go on with the other items", value: "continue" },
+        ] satisfies {
+          label: string;
+          value: (typeof ITEM_ERROR_CHOICES)[number];
+        }[],
+        admin: {
+          description:
+            "The next step gets { input, results, failed }: what this step got, the result of each item in the order of the list, and the items that failed.",
         },
       },
     ],
