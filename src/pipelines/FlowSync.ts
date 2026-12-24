@@ -1,7 +1,6 @@
 import { createHash, randomBytes } from "crypto";
 import { hostname } from "os";
 import type { Payload } from "mzinga";
-import { UsesAdministrationCollection } from "../collections/Pipelines";
 import { MZingaLogger } from "../utils/MZingaLogger";
 import { PIPELINE_CREDENTIALS_SLUG } from "./CredentialModel";
 import type { CredentialDoc } from "./CredentialModel";
@@ -262,6 +261,9 @@ export class FlowSync {
       });
       return false;
     });
+    // Not at the top: it needs what Mzinga sets up when it starts.
+    const { UsesAdministrationCollection } =
+      await import("../collections/Pipelines");
     // Before their first run can exist.
     await this.state.MarkAdminOnly(
       pipelines.filter(UsesAdministrationCollection).map(({ id }) => id),
