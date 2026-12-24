@@ -275,6 +275,85 @@ describe("flow generator", () => {
     });
   });
 
+  describe("only when", () => {
+    const step = (x = {}) => ({
+      blockType: "jsonata",
+      name: "a",
+      expression: "1",
+      condition: "data.doc.x = 1",
+      ...x,
+    });
+
+    it("hands on what a step got when it doesn't run", () => {
+      const flow = generate({ steps: [step()] });
+      expect(task(flow, "step1_when").runIf).toContain("outputs.step1_if");
+      expect(task(flow, "step1").format).toBe(
+        "{{ outputs.step1_run.value ?? (inputs.event) }}",
+      );
+    });
+
+    it("applies to targets, and to steps in a list", () => {
+      const flow = generate({
+        steps: [{ blockType: "forEach", name: "e", steps: [step()] }],
+        publications: [toHttp({ condition: "x" }), toHttp()],
+      });
+      expect(task(flow, "step1_1_when")).toBeDefined();
+      expect(task(flow, "publish1_when").tasks.at(-2).id).toBe("publish1_call");
+      expect(task(flow, "publish2_when")).toBeUndefined();
+    });
+
+    it("keeps the warning of a list that may not run", () => {
+      const flow: any = generate({
+        steps: [
+          {
+            blockType: "forEach",
+            name: "e",
+            condition: "x",
+            onItemError: "continue",
+            steps: [step()],
+          },
+        ],
+      });
+      expect(flow.tasks.at(-1).runIf).toContain("outputs.step1_run_each.");
+    });
+  });
+
+  it("sends other content types and HTML mail", () => {
+    const flow = generate({
+      publications: [
+        toHttp({ contentType: "application/json-patch+json" }),
+        {
+          blockType: "email",
+          to: ["a@example.com"],
+          subject: "x",
+          format: "html",
+          credential: "mail",
+        },
+      ],
+    });
+    expect(task(flow, "publish1_call").contentType).toBe(
+      "application/json-patch+json",
+    );
+    expect(task(flow, "publish2")).toHaveProperty("htmlTextContent");
+    expect(task(flow, "publish2")).not.toHaveProperty("plainTextContent");
+  });
+
+  it("keeps to the limits of pace, also for a restored version", () => {
+    const flow = generate({
+      steps: [
+        {
+          blockType: "forEach",
+          name: "e",
+          atOnce: 99,
+          pauseSeconds: 999,
+          steps: [{ blockType: "jsonata", name: "a", expression: "1" }],
+        },
+      ],
+    });
+    expect(task(flow, "step1_each").concurrencyLimit).toBe(8);
+    expect(task(flow, "step1_pause").pauseDuration).toBe("PT60S");
+  });
+
   it("sends a key with API calls that change something", () => {
     const headers = (method: string) =>
       task(

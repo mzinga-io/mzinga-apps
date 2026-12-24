@@ -440,6 +440,25 @@ export const CredentialUses = (pipeline: any): CredentialUse[] => {
 };
 
 /** Why a credential can't be used there, or null. */
+/**
+ * Regular expression (JSONata) for the servers that a request may call with a
+ * full address: the one in its URL, and those of its credential.
+ */
+export const AllowedServers = (
+  url: string,
+  hosts: string[] | null | undefined,
+): string => {
+  const { protocol, host } = new URL(url);
+  const escape = (value: string) => value.replace(/[^a-z0-9:-]/gi, "\\$&");
+  const patterns = (hosts || []).map(
+    (pattern) =>
+      (pattern.startsWith("*.")
+        ? `[a-z0-9.-]+${escape(pattern.slice(1))}`
+        : escape(pattern)) + (/:\d+$/.test(pattern) ? "" : "(:[0-9]+)?"),
+  );
+  return `/^${protocol}\\/\\/(${[escape(host), ...patterns].join("|")})([\\/?]|$)/i`;
+};
+
 export const CredentialMismatch = (
   use: CredentialUse,
   credential: CredentialDoc,

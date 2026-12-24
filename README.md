@@ -1017,7 +1017,7 @@ A pipeline says what starts a run, how the data is transformed and where the res
 |---|---|
 | `trigger` | `event` (records created, updated or deleted in a collection), `schedule` (cron), `amqp` (queue), `kafka` (topic). Optional `condition`: a JSONata expression that must be true |
 | `steps` | Up to 20, one after the other: `jsonata` (a [JSONata](https://docs.jsonata.org) transformation), `http` (calls an API and passes the answer on) or `forEach` (runs steps [for each item of a list](#for-each-item-of-a-list)) |
-| `publications` | One to ten: `mzinga` (a collection with an [external ID](#bulk-upsert-by-external-id)), `http`, `amqp`, `kafka`, `email` |
+| `publications` | Up to ten, or none when a step calls an API: `mzinga` (a collection with an [external ID](#bulk-upsert-by-external-id)), `http`, `amqp`, `kafka`, `email` |
 | `onError` | Email addresses to notify |
 
 ```json
@@ -1043,8 +1043,12 @@ A pipeline says what starts a run, how the data is transformed and where the res
 }
 ```
 
-- **Variable requests:** `request` is JSONata that returns any of `path` (added to `url`), `query`, `headers` and `body`. Without it, the body is the result of the step before. The server is always the one in `url`. Characters that a URL can't have stop the run: use `$encodeUrlComponent(code)` in the path. In the same way, `message` sets `routingKey` and `body` (AMQP), `key` and `body` (Kafka) or `subject` and `body` (email).
+- **Variable requests:** `request` is JSONata that returns any of `path` (added to `url`), `query`, `headers` and `body`. Without it, the body is the result of the step before. The server is the one in `url`. Instead of `path`, the expression can return `url`: a full address from an earlier answer, such as the next page. It must be on the same server, or on one of the credential's servers. Characters that a URL can't have stop the run: use `$encodeUrlComponent(code)` in the path. In the same way, `message` sets `routingKey` and `body` (AMQP), `key` and `body` (Kafka) or `subject` and `body` (email).
 - **API call in a step:** the next step gets `{ "input": …, "response": { "status": …, "headers": …, "body": … } }`, so it can combine the answer with the data from before. Header names are in lower case. Statuses in `acceptStatuses` (400 to 499) don't stop the run.
+- **Webhooks:** to start a pipeline when another system calls, let its webhook create records of a custom entity, see [Receiving webhooks](#receiving-webhooks-from-other-systems), and use an `event` trigger on that entity.
+- **Only when:** steps and publications take a `condition`, JSONata that must be true. A step that doesn't run hands on what it got. [Create or update](#create-or-update) shows how to use it.
+- **Content type:** `contentType` of a request is `application/json` by default. JSON Patch, merge patch, forms (the body is an object), plain text and XML (the body is a text) are possible too.
+- **Email:** `format` is `text` or `html`. HTML is sent as it is: tags in the data come through too.
 - **Token from one API for the next:** a step can send what the step before received, also as `Authorization`: `{ "headers": { "Authorization": "Bearer " & response.body.token } }`, or `response.headers."x-auth-token"` when the token is in a header. A token used this way can be read in the data of the run.
 - **Lists:** `forEach` runs its own steps for each item, see [below](#for-each-item-of-a-list).
 - **Who:** `admin` and `pipelines-admin` work with every pipeline. A custom role with **Can define pipelines** sees, changes and deletes only the ones its users own. The owner is who created the pipeline; only `admin` and `pipelines-admin` can change it.
@@ -1072,8 +1076,26 @@ A pipeline says what starts a run, how the data is transformed and where the res
 - **Steps:** up to 10 `jsonata` and `http` steps, for eight items at a time. The first gets the item and nothing else: put into each item what its steps need, like `by` above.
 - **Result:** the next step gets `{ "input": …, "results": […], "failed": [{ "index": …, "item": … }] }`: what this step got, the results in the order of the list, and the items that failed.
 - **When an item fails:** `stop` (the default) ends the run, and nothing is published. Items that already ran stay done. `continue` goes on with the others; the run then ends with a warning, and nobody gets an email. In Kestra, each item has a run of its own; the log of the main run names the ones that failed.
+- **Pace:** `atOnce` (1 to 8) and `pauseSeconds` (up to 60, after each item) for servers that limit their calls. The pause can last a second or two longer.
 - **To write into Mzinga,** publish the list instead: one publication takes all records at once.
 - **Large events:** Kestra keeps a copy of the event with each item. A run stops when the event's size times the number of items is above 100 million characters.
+
+### Create or update
+
+Look up, then create or update, depending on the answer:
+
+```json
+"steps": [
+  { "blockType": "http", "name": "Look up", "url": "https://tracker.example.com/items", "method": "GET", "credential": "tracker",
+    "request": "{ \"query\": { \"key\": data.doc.code } }" },
+  { "blockType": "http", "name": "Create", "url": "https://tracker.example.com/items", "method": "POST", "credential": "tracker",
+    "condition": "$count(response.body.items) = 0",
+    "request": "{ \"body\": { \"key\": input.data.doc.code, \"title\": input.data.doc.title } }" },
+  { "blockType": "http", "name": "Update", "url": "https://tracker.example.com/items", "method": "PATCH", "credential": "tracker",
+    "condition": "$count(response.body.items) > 0",
+    "request": "{ \"path\": \"/\" & response.body.items[0].id, \"body\": { \"title\": input.data.doc.title } }" }
+]
+```
 
 ### How pipelines run
 
@@ -1217,6 +1239,8 @@ Things to know:
 - Header values are visible to whoever can edit the webhook in the tool: give the API client only the `integration` role and only the entities it writes.
 - Coming from 0.x, where integrations sent `Authorization: users API-Key <key>`: at the first start, Mzinga apps 2.0 copies each enabled user key to an API client `user:<email>` with the same roles and the same key, so only the header changes (see [API clients](#api-clients-application-credentials)).
 - Write access for `integration` comes only from the entity's `accessByRoles`; access rules can narrow it further.
+- **A tool that can't send a header:** let anyone create records, and nobody but admins read them, with `safeAccess` on the entity: `"create": "() => true"`, `"read": "({ req }) => Boolean(req.user?.roles?.includes('admin'))"`. Anyone who knows the address can then send records, so treat them as unverified: check the values that matter against the tool's own API before acting on them.
+- **Act on what arrives:** a [pipeline](#pipelines-in-development) with an `event` trigger on the entity starts for each webhook. Its `condition` picks the events that matter.
 
 ### GitLab (one document per event)
 

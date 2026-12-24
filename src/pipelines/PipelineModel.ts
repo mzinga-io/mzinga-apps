@@ -26,11 +26,29 @@ export type EventOperation = (typeof EVENT_OPERATIONS)[number];
 export const HTTP_METHODS = ["POST", "PUT", "PATCH", "DELETE"] as const;
 export const STEP_HTTP_METHODS = ["GET", ...HTTP_METHODS] as const;
 export const RESPONSE_FORMATS = ["json", "text"] as const;
+export const EMAIL_FORMATS = ["text", "html"] as const;
+const JSON_CONTENT_TYPES = [
+  "application/json",
+  "application/json-patch+json",
+  "application/merge-patch+json",
+] as const;
+export const FORM_CONTENT_TYPE = "application/x-www-form-urlencoded";
+export const CONTENT_TYPES = [
+  ...JSON_CONTENT_TYPES,
+  FORM_CONTENT_TYPE,
+  "text/plain",
+  "application/xml",
+] as const;
+export const IsJsonContentType = (type: string): boolean =>
+  (JSON_CONTENT_TYPES as readonly string[]).includes(type);
 
 export const MAX_STEPS = 20;
 /** Steps for each item of a list. */
 export const MAX_ITEM_STEPS = 10;
 export const MAX_ITEMS = 1_000;
+/** Items of a "for each" that run at the same time. */
+export const MAX_ITEMS_AT_ONCE = 8;
+export const MAX_PAUSE_SECONDS = 60;
 export const ITEM_ERROR_CHOICES = ["stop", "continue"] as const;
 export const MAX_PUBLICATIONS = 10;
 export const MAX_RECIPIENTS = 50;
@@ -53,63 +71,74 @@ export type PipelineHttpRequest = {
   url: string;
   headers?: { name: string; value: string }[] | null;
   credential?: string | null;
-  /** JSONata that returns `{ path, query, headers, body }`, all optional. */
+  /** JSONata that returns `{ path or url, query, headers, body }`, all optional. */
   request?: string | null;
+  /** Of the body; empty: JSON. */
+  contentType?: (typeof CONTENT_TYPES)[number] | null;
+};
+
+type Conditional = {
+  id?: string;
+  /** JSONata: runs only when this is true. */
+  condition?: string | null;
 };
 
 /** A step that does one thing; the only ones that "for each" can repeat. */
-export type PipelineActionStep = { id?: string; name: string } & (
-  | { blockType: "jsonata"; expression: string }
-  | ({
-      blockType: "http";
-      method: (typeof STEP_HTTP_METHODS)[number];
-      responseFormat: (typeof RESPONSE_FORMATS)[number];
-      acceptStatuses?: number[] | null;
-    } & PipelineHttpRequest)
-);
+export type PipelineActionStep = Conditional & { name: string } & (
+    | { blockType: "jsonata"; expression: string }
+    | ({
+        blockType: "http";
+        method: (typeof STEP_HTTP_METHODS)[number];
+        responseFormat: (typeof RESPONSE_FORMATS)[number];
+        acceptStatuses?: number[] | null;
+      } & PipelineHttpRequest)
+  );
 
-export type PipelineForEachStep = {
-  id?: string;
+export type PipelineForEachStep = Conditional & {
   name: string;
   blockType: "forEach";
   /** JSONata that returns the list; empty: all that the step gets. */
   items?: string | null;
   steps: PipelineActionStep[];
   onItemError?: (typeof ITEM_ERROR_CHOICES)[number] | null;
+  atOnce?: number | null;
+  pauseSeconds?: number | null;
 };
 
 export type PipelineStep = PipelineActionStep | PipelineForEachStep;
 
-export type PipelinePublication = { id?: string } & (
-  | { blockType: "mzinga"; collectionSlug: string }
-  | ({
-      blockType: "http";
-      method: (typeof HTTP_METHODS)[number];
-    } & PipelineHttpRequest)
-  | {
-      blockType: "amqp";
-      exchange?: string | null;
-      routingKey?: string | null;
-      /** JSONata that returns `{ routingKey, body }`. */
-      message?: string | null;
-      credential: string;
-    }
-  | {
-      blockType: "kafka";
-      topic: string;
-      /** JSONata that returns `{ key, body }`. */
-      message?: string | null;
-      credential: string;
-    }
-  | {
-      blockType: "email";
-      to: string[];
-      subject?: string | null;
-      /** JSONata that returns `{ subject, body }`. */
-      message?: string | null;
-      credential: string;
-    }
-);
+export type PipelinePublication = Conditional &
+  (
+    | { blockType: "mzinga"; collectionSlug: string }
+    | ({
+        blockType: "http";
+        method: (typeof HTTP_METHODS)[number];
+      } & PipelineHttpRequest)
+    | {
+        blockType: "amqp";
+        exchange?: string | null;
+        routingKey?: string | null;
+        /** JSONata that returns `{ routingKey, body }`. */
+        message?: string | null;
+        credential: string;
+      }
+    | {
+        blockType: "kafka";
+        topic: string;
+        /** JSONata that returns `{ key, body }`. */
+        message?: string | null;
+        credential: string;
+      }
+    | {
+        blockType: "email";
+        to: string[];
+        subject?: string | null;
+        format?: (typeof EMAIL_FORMATS)[number] | null;
+        /** JSONata that returns `{ subject, body }`. */
+        message?: string | null;
+        credential: string;
+      }
+  );
 
 export type Pipeline = {
   id: string;
@@ -119,7 +148,8 @@ export type Pipeline = {
   owner?: unknown;
   trigger: PipelineTrigger;
   steps?: PipelineStep[] | null;
-  publications: PipelinePublication[];
+  /** None is possible when the steps call an API. */
+  publications?: PipelinePublication[] | null;
   onError?: { emails?: string[] | null; credential?: string | null } | null;
 };
 
@@ -198,6 +228,24 @@ export const FindUnknownBlocks = (pipeline: any): Problem[] => {
     ...unknown("steps", pipeline?.steps, STEP_TYPES),
     ...unknown("publications", pipeline?.publications, PUBLICATION_TYPES),
   ];
+};
+
+/** A pipeline does something: it has a target, or a step that calls an API. */
+export const ValidatePublications = (
+  value: unknown,
+  steps: unknown,
+): true | string => {
+  // The form gives the number of rows.
+  const count = Array.isArray(value) ? value.length : Number(value) || 0;
+  if (count > MAX_PUBLICATIONS) {
+    return `Use at most ${MAX_PUBLICATIONS} targets.`;
+  }
+  const callsApi = (list: any): boolean =>
+    Array.isArray(list) &&
+    list.some((s) => s?.blockType === "http" || callsApi(s?.steps));
+  return count > 0 || callsApi(steps)
+    ? true
+    : "Add a target, or a step that calls an API.";
 };
 
 /** Syntax only: nothing is evaluated here. */
