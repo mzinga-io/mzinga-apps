@@ -1050,6 +1050,7 @@ A pipeline says what starts a run, how the data is transformed and where the res
 - **Content type:** `contentType` of a request is `application/json` by default. JSON Patch, merge patch, forms (the body is an object), plain text and XML (the body is a text) are possible too.
 - **Email:** `format` is `text` or `html`. HTML is sent as it is: tags in the data come through too.
 - **Token from one API for the next:** a step can send what the step before received, also as `Authorization`: `{ "headers": { "Authorization": "Bearer " & response.body.token } }`, or `response.headers."x-auth-token"` when the token is in a header. A token used this way can be read in the data of the run.
+- **All pages:** a step can read a list that comes in pages, see [below](#all-pages-of-a-list).
 - **Lists:** `forEach` runs its own steps for each item, see [below](#for-each-item-of-a-list).
 - **Who:** `admin` and `pipelines-admin` work with every pipeline. A custom role with **Can define pipelines** sees, changes and deletes only the ones its users own. The owner is who created the pipeline; only `admin` and `pipelines-admin` can change it.
 - **Collections:** only `admin` can use administration collections (such as users, roles, API clients, the audit log or communications) in a pipeline, and only `admin` can then change that pipeline or restore a version that uses one. `pipelines-admin` can still delete it. Every other collection is open to anyone who can define pipelines, so give the capability with that in mind.
@@ -1079,6 +1080,29 @@ A pipeline says what starts a run, how the data is transformed and where the res
 - **Pace:** `atOnce` (1 to 8) and `pauseSeconds` (up to 60, after each item) for servers that limit their calls. The pause can last a second or two longer.
 - **To write into Mzinga,** publish the list instead: one publication takes all records at once.
 - **Large events:** Kestra keeps a copy of the event with each item. A run stops when the event's size times the number of items is above 100 million characters.
+
+### All pages of a list
+
+`pages` of a GET or POST step says where the next page is. `response.body` is then one list with the items of all pages.
+
+```json
+{ "blockType": "http", "name": "All users", "url": "https://tenant.example.com/api/users?limit=100", "method": "GET", "credential": "mzinga",
+  "pages": { "type": "page", "parameter": "page", "items": "docs", "more": "hasNextPage" } }
+```
+
+| `type` | The next page is | Example |
+|---|---|---|
+| `link` | in the `Link` header | GitHub, GitLab: no other setting |
+| `address` | an address in the field `next` | Microsoft Graph: `"next": "@odata.nextLink", "items": "value"` |
+| `cursor` | a value in the field `next` or the header `nextHeader`, sent back as `parameter` | Jira: `"next": "nextPageToken", "parameter": "nextPageToken", "items": "issues"`. Azure DevOps: `"nextHeader": "x-ms-continuationtoken", "parameter": "continuationToken", "items": "value"` |
+| `page` | the next number in `parameter` | Mzinga: see above |
+| `offset` | the number of items to skip, in `parameter` | `"parameter": "startAt", "items": "values"` |
+
+- **The end** is an empty page, or no next address or cursor. `more` names a field that is true while there are more pages, `last` one that is true on the last page.
+- **`items`** is the field with the list. Without it, the answer itself is the list.
+- **`parameterIn: "body"`** puts the parameter into the JSON body of a POST, e.g. `"parameter": "variables.after"` for GraphQL.
+- **All or nothing:** the run fails when there are more than `maxPages` pages (100, at most 1,000) or more than 20 million characters, or when a later page is refused.
+- **Servers:** a next address must be on the step's own server, or on one of the credential's servers.
 
 ### Create or update
 

@@ -275,6 +275,152 @@ describe("flow generator", () => {
     });
   });
 
+  describe("all pages", () => {
+    const pagesTask = (pages: any, step: any = {}, extra: any[] = []) => {
+      const all = new Map([
+        ...credentials,
+        ...extra.map((c): any => [c.name, c]),
+      ]);
+      const flow: any = GenerateFlow(
+        {
+          id: "abc",
+          name: "Test",
+          enabled: true,
+          trigger: event,
+          steps: [
+            toHttp({
+              name: "Read",
+              method: "GET",
+              responseFormat: "json",
+              pages,
+              ...step,
+            }),
+          ],
+          publications: [],
+        } as any,
+        all,
+        settings,
+      );
+      return task(flow, "step1_call");
+    };
+
+    it("reads one answer without a type", () => {
+      for (const pages of [
+        undefined,
+        null,
+        {},
+        { type: null, maxPages: 100 },
+      ]) {
+        expect(pagesTask(pages).type).toBe(
+          "io.kestra.plugin.core.http.Request",
+        );
+      }
+    });
+
+    it("keeps settings of another type out", () => {
+      const call = pagesTask({
+        type: "link",
+        items: "docs",
+        next: "old",
+        parameter: "page",
+        parameterIn: "query",
+        first: 3,
+        more: "x",
+      });
+      expect(call).toMatchObject({
+        type: "io.mzinga.plugin.kestra.RequestPages",
+        method: "GET",
+        next: "LINK_HEADER",
+        items: "docs",
+        maxPages: 100,
+        servers: ["api.example.com:443"],
+      });
+      for (const name of [
+        "nextField",
+        "parameter",
+        "parameterIn",
+        "first",
+        "moreField",
+        "body",
+        "retry",
+      ]) {
+        expect(call).not.toHaveProperty(name);
+      }
+    });
+
+    it("passes the settings of a page number on, 0 included", () => {
+      expect(
+        pagesTask({
+          type: "page",
+          parameter: "p",
+          parameterIn: "query",
+          first: 0,
+          more: "hasNextPage",
+          last: "",
+          maxPages: 5,
+        }),
+      ).toMatchObject({
+        next: "PAGE_NUMBER",
+        parameter: "p",
+        parameterIn: "QUERY",
+        first: 0,
+        moreField: "hasNextPage",
+        maxPages: 5,
+      });
+    });
+
+    it("allows the credential's servers and signs in on every page", () => {
+      const call = pagesTask(
+        { type: "address", next: "@odata.nextLink" },
+        { credential: "crm" },
+      );
+      expect(call.servers).toEqual(["api.example.com:443", "api.example.com"]);
+      expect(call.options.auth).toMatchObject({ type: "BASIC" });
+
+      const inQuery = pagesTask({ type: "link" }, { credential: "key" }, [
+        {
+          name: "key",
+          type: "api-key",
+          hosts: host,
+          sendIn: "query",
+          sendName: "k",
+        },
+      ]);
+      expect(inQuery.secretQueryName).toBe("k");
+      expect(inQuery.logLevel).toBe("INFO");
+      expect(inQuery.secretQueryValue).toMatch(/^\{\{ secret\('.*'\) \}\}$/);
+      expect(inQuery.uri).not.toContain("secret");
+    });
+
+    it("keeps addresses with a key out of the logs", () => {
+      const key = {
+        name: "key",
+        type: "api-key",
+        hosts: host,
+        sendIn: "query",
+        sendName: "k",
+      };
+      expect(pagesTask(null, { credential: "key" }, [key]).logLevel).toBe(
+        "INFO",
+      );
+      expect(pagesTask(null, { credential: "crm" })).not.toHaveProperty(
+        "logLevel",
+      );
+    });
+
+    it("sends no idempotency key: each page is another request", () => {
+      const step = { method: "POST", request: '{"body": {}}' };
+      const pages = {
+        type: "cursor",
+        next: "c",
+        parameter: "c",
+        parameterIn: "body",
+      };
+      expect(pagesTask(pages, step).headers).not.toContain("idempotency-key");
+      expect(pagesTask(null, step).headers).toContain("idempotency-key");
+    });
+  });
+
   describe("only when", () => {
     const step = (x = {}) => ({
       blockType: "jsonata",

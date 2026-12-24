@@ -42,6 +42,19 @@ export const CONTENT_TYPES = [
 export const IsJsonContentType = (type: string): boolean =>
   (JSON_CONTENT_TYPES as readonly string[]).includes(type);
 
+/** How an API says where the next page of a list is. */
+export const PAGE_TYPES = [
+  "link",
+  "address",
+  "cursor",
+  "page",
+  "offset",
+] as const;
+export type PageType = (typeof PAGE_TYPES)[number];
+export const PAGE_PARAMETER_PLACES = ["query", "body"] as const;
+export const DEFAULT_MAX_PAGES = 100;
+export const MAX_PAGES = 1_000;
+
 export const MAX_STEPS = 20;
 /** Steps for each item of a list. */
 export const MAX_ITEM_STEPS = 10;
@@ -77,6 +90,25 @@ export type PipelineHttpRequest = {
   contentType?: (typeof CONTENT_TYPES)[number] | null;
 };
 
+/** Reads all pages of a list; without a type, only one answer. */
+export type PipelinePages = {
+  type?: PageType | null;
+  /** Field with the list; empty: the answer is the list. */
+  items?: string | null;
+  /** Field with the next address or cursor. */
+  next?: string | null;
+  /** Header with the next cursor, instead of a field. */
+  nextHeader?: string | null;
+  parameter?: string | null;
+  parameterIn?: (typeof PAGE_PARAMETER_PLACES)[number] | null;
+  first?: number | null;
+  /** Field that is true while there are more pages. */
+  more?: string | null;
+  /** Field that is true on the last page. */
+  last?: string | null;
+  maxPages?: number | null;
+};
+
 type Conditional = {
   id?: string;
   /** JSONata: runs only when this is true. */
@@ -91,6 +123,7 @@ export type PipelineActionStep = Conditional & { name: string } & (
         method: (typeof STEP_HTTP_METHODS)[number];
         responseFormat: (typeof RESPONSE_FORMATS)[number];
         acceptStatuses?: number[] | null;
+        pages?: PipelinePages | null;
       } & PipelineHttpRequest)
   );
 
@@ -280,6 +313,71 @@ export const ValidateAcceptStatuses = (value: unknown): true | string => {
     ? true
     : "Use statuses from 400 to 499.";
 };
+
+/** Which settings each way of paging has. */
+export const PAGE_FIELDS: Record<PageType, (keyof PipelinePages)[]> = {
+  link: [],
+  address: ["next"],
+  cursor: ["next", "nextHeader", "parameter", "parameterIn", "more", "last"],
+  page: ["parameter", "parameterIn", "first", "more", "last"],
+  offset: ["parameter", "parameterIn", "first", "more", "last"],
+};
+
+export const HasPageField = (pages: any, field: keyof PipelinePages): boolean =>
+  Boolean(PAGE_FIELDS[pages?.type as PageType]?.includes(field));
+
+/** Settings of a step that don't fit with reading all pages. */
+export const FindPageProblems = (pipeline: any): Problem[] => {
+  const find = (path: string, steps: any): Problem[] =>
+    (Array.isArray(steps) ? steps : []).flatMap((step, index) => {
+      const field = `${path}.${index}.pages.type`;
+      const inner = find(`${path}.${index}.steps`, step?.steps);
+      if (step?.blockType !== "http" || !step.pages?.type) {
+        return inner;
+      }
+      return [
+        ...(["GET", "POST"].includes(step.method || STEP_HTTP_METHODS[0])
+          ? []
+          : [{ field, message: "Only GET and POST can read all pages." }]),
+        ...(step.responseFormat === "text"
+          ? [{ field, message: "All pages need answers in JSON." }]
+          : []),
+        ...(step.pages.type !== "link" &&
+        step.pages.type !== "address" &&
+        step.pages.parameterIn === "body" &&
+        (step.method !== "POST" ||
+          !IsJsonContentType(step.contentType || CONTENT_TYPES[0]))
+          ? [
+              {
+                field,
+                message:
+                  "A parameter in the body needs POST and a body in JSON.",
+              },
+            ]
+          : []),
+        ...inner,
+      ];
+    });
+  return find("steps", pipeline?.steps);
+};
+
+export const ValidatePageNext = (value: unknown, pages: any): true | string => {
+  if (!HasPageField(pages, "next")) {
+    return true;
+  }
+  if (pages.type === "address") {
+    return value ? true : "This field is required.";
+  }
+  return Boolean(value) !== Boolean(pages.nextHeader)
+    ? true
+    : "The cursor is in a field or in a header: fill in one of them.";
+};
+
+export const ValidatePageParameter = (
+  value: unknown,
+  pages: any,
+): true | string =>
+  value || !HasPageField(pages, "parameter") ? true : "This field is required.";
 
 const CREDENTIAL_NAME = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
 

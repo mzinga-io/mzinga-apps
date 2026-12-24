@@ -30,18 +30,25 @@ import { CredentialProblems } from "../pipelines/PipelineCredentialCheck";
 import {
   CleanTrigger,
   CONTENT_TYPES,
+  DEFAULT_MAX_PAGES,
   EMAIL_FORMATS,
   EVENT_OPERATIONS,
   FindKestraExpressions,
+  FindPageProblems,
   FindUnknownBlocks,
+  HasPageField,
   HTTP_METHODS,
   ITEM_ERROR_CHOICES,
   MAX_ITEMS,
   MAX_ITEMS_AT_ONCE,
   MAX_ITEM_STEPS,
+  MAX_PAGES,
   MAX_PAUSE_SECONDS,
   MAX_PUBLICATIONS,
   MAX_STEPS,
+  PAGE_PARAMETER_PLACES,
+  PageType,
+  PipelinePages,
   RESPONSE_FORMATS,
   STEP_HTTP_METHODS,
   ValidateAcceptStatuses,
@@ -50,8 +57,11 @@ import {
   ValidateAmqpName,
   ValidateCredentialName,
   ValidateHeaderName,
+  ValidateHeaderNameSyntax,
   ValidateHeaderValue,
   ValidateJsonata,
+  ValidatePageNext,
+  ValidatePageParameter,
   ValidatePublications,
   ValidateRecipients,
   ValidateTopic,
@@ -99,14 +109,18 @@ const serverEnv = (): Record<string, unknown> =>
 const idOf = (value: any): unknown =>
   value && typeof value === "object" && "id" in value ? value.id : value;
 
-/** Refuses unknown steps, and Kestra expressions in every text (K17). */
+/** Refuses unknown steps, pages that can't be read, and Kestra expressions in every text (K17). */
 export const CheckDefinition: CollectionBeforeValidateHook = ({ data }) => {
   if (!data) {
     return data;
   }
   // Not part of the definition: the form sends back what it was shown.
   delete data.activation;
-  const problems = [...FindUnknownBlocks(data), ...FindKestraExpressions(data)];
+  const problems = [
+    ...FindUnknownBlocks(data),
+    ...FindKestraExpressions(data),
+    ...FindPageProblems(data),
+  ];
   if (problems.length) {
     throw new ValidationError(problems);
   }
@@ -418,6 +432,131 @@ function ValidateHttpUrl(value: unknown): true | string {
   return hash ? "No # in the URL." : true;
 }
 
+/** A setting of the pages that only some types have. */
+const pageField = (
+  name: keyof PipelinePages,
+  label: string,
+  description: string,
+  field: Record<string, unknown> = {},
+): Field =>
+  ({
+    name,
+    label,
+    type: "text",
+    maxLength: 200,
+    ...field,
+    admin: {
+      description,
+      condition: (_: unknown, pages: any) => HasPageField(pages, name),
+    },
+  }) as unknown as Field;
+
+const pagesField: Field = {
+  name: "pages",
+  label: "All pages of a list",
+  type: "group",
+  fields: [
+    {
+      name: "type",
+      label: "Next page",
+      type: "select",
+      options: [
+        { label: "Link header (GitHub, GitLab)", value: "link" },
+        { label: "Address in the answer (Microsoft)", value: "address" },
+        {
+          label: "Cursor from the answer (Jira, Azure DevOps)",
+          value: "cursor",
+        },
+        { label: "Page number (Mzinga)", value: "page" },
+        { label: "Offset: items to skip", value: "offset" },
+      ] satisfies { label: string; value: PageType }[],
+      admin: {
+        description:
+          "How the API says where the next page is. Empty: only one answer is read. With all pages, response.body is one list with the items of every page.",
+      },
+    },
+    {
+      name: "items",
+      label: "Field with the list",
+      type: "text",
+      maxLength: 200,
+      admin: {
+        description:
+          "E.g. docs, or data.issues for an inner field. Empty when the answer itself is the list.",
+        condition: (_, pages) => Boolean(pages?.type),
+      },
+    },
+    pageField(
+      "next",
+      "Field with the next address or cursor",
+      "E.g. nextPageToken or @odata.nextLink. The last page doesn't have it.",
+      {
+        validate: (value: unknown, { siblingData }: any) =>
+          ValidatePageNext(value, siblingData),
+      },
+    ),
+    pageField(
+      "nextHeader",
+      "Header with the next cursor",
+      "Instead of a field, e.g. x-ms-continuationtoken.",
+      {
+        validate: (value: unknown) =>
+          value ? ValidateHeaderNameSyntax(value) : true,
+      },
+    ),
+    pageField(
+      "parameter",
+      "Parameter",
+      "Its name in the request, e.g. page, startAt or nextPageToken.",
+      {
+        validate: (value: unknown, { siblingData }: any) =>
+          ValidatePageParameter(value, siblingData),
+      },
+    ),
+    pageField(
+      "parameterIn",
+      "Send the parameter in",
+      "The body must be a JSON object.",
+      {
+        type: "select",
+        maxLength: undefined,
+        defaultValue: PAGE_PARAMETER_PLACES[0],
+        options: [...PAGE_PARAMETER_PLACES],
+      },
+    ),
+    pageField(
+      "first",
+      "First number",
+      "Empty: 1 for a page number, 0 for an offset.",
+      { type: "number", maxLength: undefined, min: 0 },
+    ),
+    pageField(
+      "more",
+      "Field that is true while there are more pages",
+      "Optional, e.g. hasNextPage. Without it, an empty page or a missing cursor is the end.",
+    ),
+    pageField(
+      "last",
+      "Field that is true on the last page",
+      "Optional, e.g. isLast.",
+    ),
+    {
+      name: "maxPages",
+      label: "Most pages",
+      type: "number",
+      min: 1,
+      max: MAX_PAGES,
+      defaultValue: DEFAULT_MAX_PAGES,
+      admin: {
+        step: 1,
+        description:
+          "The run fails when there are more, so that no part of the list goes missing unseen.",
+        condition: (_, pages) => Boolean(pages?.type),
+      },
+    },
+  ],
+};
+
 const actionSteps: Block[] = [
   {
     slug: "jsonata",
@@ -465,6 +604,7 @@ const actionSteps: Block[] = [
             "Statuses from 400 to 499 that don't stop the run, e.g. 404 when there may be no match.",
         },
       },
+      pagesField,
     ],
   },
 ];

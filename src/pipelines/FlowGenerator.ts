@@ -7,17 +7,21 @@ import {
   SecretName,
 } from "./CredentialModel";
 import {
+  DEFAULT_MAX_PAGES,
   FindKestraExpressions,
   FindUnknownBlocks,
   FORM_CONTENT_TYPE,
+  HasPageField,
   IsJsonContentType,
   MAX_ITEMS,
   MAX_ITEMS_AT_ONCE,
   MAX_PAUSE_SECONDS,
+  PageType,
   Pipeline,
   PipelineActionStep,
   PipelineForEachStep,
   PipelineHttpRequest,
+  PipelinePages,
   PipelinePublication,
   PipelineStep,
   RESERVED_HEADERS,
@@ -83,6 +87,7 @@ const TYPE = {
   sequential: "io.kestra.plugin.core.flow.Sequential",
   schedule: "io.kestra.plugin.core.trigger.Schedule",
   upsert: "io.mzinga.plugin.kestra.Upsert",
+  pages: "io.mzinga.plugin.kestra.RequestPages",
   amqpIn: "io.kestra.plugin.amqp.RealtimeTrigger",
   amqpOut: "io.kestra.plugin.amqp.Publish",
   kafkaIn: "io.kestra.plugin.kafka.RealtimeTrigger",
@@ -196,6 +201,11 @@ const onlyWhen = (
 ];
 
 const HTTP_OPTIONS = { followRedirects: false };
+/**
+ * Kestra logs addresses at DEBUG, and hides a secret only where it is written
+ * as it was saved: not where the address has it encoded.
+ */
+const ADDRESS_WITH_KEY_LOG_LEVEL = "INFO";
 
 const signIn = (id: string, credential?: CredentialDoc): SignIn => {
   if (!credential) {
@@ -337,6 +347,42 @@ type Context = {
   received?: string;
 };
 
+const NEXT_PAGE: Record<PageType, string> = {
+  link: "LINK_HEADER",
+  address: "ADDRESS",
+  cursor: "CURSOR",
+  page: "PAGE_NUMBER",
+  offset: "OFFSET",
+};
+
+/** Properties of the task that reads all pages; settings of another type stay out. */
+const pageProperties = (
+  pages: PipelinePages & { type: PageType },
+  url: URL,
+  hosts: string[],
+): Record<string, unknown> => {
+  const used = <T>(field: keyof PipelinePages, value: T) =>
+    HasPageField(pages, field) && value !== ""
+      ? (value ?? undefined)
+      : undefined;
+  const port = url.port || (url.protocol === "https:" ? "443" : "80");
+  return Object.fromEntries(
+    Object.entries({
+      next: NEXT_PAGE[pages.type],
+      items: pages.items || undefined,
+      nextField: used("next", pages.next),
+      nextHeader: used("nextHeader", pages.nextHeader),
+      parameter: used("parameter", pages.parameter),
+      parameterIn: used("parameterIn", pages.parameterIn)?.toUpperCase(),
+      first: used("first", pages.first),
+      moreField: used("more", pages.more),
+      lastField: used("last", pages.last),
+      maxPages: pages.maxPages || DEFAULT_MAX_PAGES,
+      servers: [`${url.hostname}:${port}`, ...hosts],
+    }).filter(([, value]) => value !== undefined),
+  );
+};
+
 /** The request of a step or publication; its result is `outputs.<id>_call`. */
 const httpTasks = (
   id: string,
@@ -345,12 +391,14 @@ const httpTasks = (
   context: Context,
   accepted: number[] = [],
   idempotencyKey?: string,
+  pages?: PipelinePages | null,
 ): Task[] => {
   const credential = request.credential
     ? context.credentials.get(request.credential)
     : undefined;
   const auth = signIn(id, credential);
-  const { origin, pathname, search } = new URL(request.url);
+  const url = new URL(request.url);
+  const { origin, pathname, search } = url;
   const base = origin + (pathname === "/" ? "" : pathname.replace(/\/$/, ""));
   const taken = [
     ...RESERVED_HEADERS,
@@ -409,6 +457,43 @@ const httpTasks = (
   const query = auth.query
     ? `{{ outputs.${id}_request.value.uri contains "?" ? "&" : "?" }}${auth.query.name}={{ (${auth.query.expression}) | urlencode }}`
     : "";
+  const sentHeaders = ownHeaders
+    ? `outputs.${id}_request.value.headers | merge({${ownHeaders}})`
+    : `outputs.${id}_request.value.headers`;
+  const sentBody =
+    request.request || !isJson
+      ? `{{ outputs.${id}_request.value.hasBody ? outputs.${id}_request.value.body : '' }}`
+      : from;
+  if (pages?.type) {
+    return [
+      ...auth.tasks,
+      jsonata(`${id}_request`, from, prepare),
+      {
+        id: `${id}_call`,
+        type: TYPE.pages,
+        method: request.method,
+        uri: `{{ outputs.${id}_request.value.uri }}`,
+        headers: `{{ ${sentHeaders} | toJson }}`,
+        ...(sendsBody ? { contentType, body: sentBody } : {}),
+        ...pageProperties(
+          { ...pages, type: pages.type },
+          url,
+          credential?.hosts || [],
+        ),
+        // On every page; the address of the next one may not have it.
+        ...(auth.query
+          ? {
+              secretQueryName: auth.query.name,
+              secretQueryValue: `{{ ${auth.query.expression} }}`,
+              logLevel: ADDRESS_WITH_KEY_LOG_LEVEL,
+            }
+          : {}),
+        ...(auth.auth ? { options: { auth: auth.auth } } : {}),
+        // No retry: the task repeats a single page by itself.
+      },
+      refuse(id, `${id}_call`, url.host, accepted),
+    ];
+  }
   return [
     ...auth.tasks,
     jsonata(`${id}_request`, from, prepare),
@@ -417,18 +502,9 @@ const httpTasks = (
       type: TYPE.http,
       method: request.method,
       uri: `{{ outputs.${id}_request.value.uri }}${query}`,
-      headers: ownHeaders
-        ? `{{ outputs.${id}_request.value.headers | merge({${ownHeaders}}) }}`
-        : `{{ outputs.${id}_request.value.headers }}`,
-      ...(sendsBody
-        ? {
-            contentType,
-            body:
-              request.request || !isJson
-                ? `{{ outputs.${id}_request.value.hasBody ? outputs.${id}_request.value.body : '' }}`
-                : from,
-          }
-        : {}),
+      headers: `{{ ${sentHeaders} }}`,
+      ...(sendsBody ? { contentType, body: sentBody } : {}),
+      ...(auth.query ? { logLevel: ADDRESS_WITH_KEY_LOG_LEVEL } : {}),
       options: {
         ...HTTP_OPTIONS,
         allowedResponseCodes: finalStatuses(accepted),
@@ -436,7 +512,7 @@ const httpTasks = (
       },
       retry: RETRY,
     },
-    refuse(id, `${id}_call`, new URL(request.url).host, accepted),
+    refuse(id, `${id}_call`, url.host, accepted),
   ];
 };
 
@@ -463,9 +539,11 @@ const actionTasks = (
       from,
       context,
       step.acceptStatuses || [],
-      ["GET", "DELETE"].includes(step.method)
+      // The same key on each page would give the first page again.
+      ["GET", "DELETE"].includes(step.method) || step.pages?.type
         ? undefined
         : `(${context.eventKey}) ~ ":${id}"${item ? ` ~ ":" ~ ${item}` : ""}`,
+      step.pages,
     ),
     jsonata(
       id,
