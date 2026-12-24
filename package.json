@@ -88,7 +88,7 @@
     "escape-html": "^1.0.3",
     "express": "^5.3.0",
     "express-prom-bundle": "^9.0.0",
-    "glob": "^15.0.9",
+    "glob": "^15.0.10",
     "helmet": "^9.0.0",
     "http-status": "^2.1.0",
     "jsonata": "^2.3.3",
