@@ -26,6 +26,8 @@ import {
   StartPipelines,
   type PipelinesService,
 } from "./pipelines/StartPipelines";
+import { ArePipelinesEnabled } from "./pipelines/PipelineModel";
+import { KESTRA_UI_PATH } from "./pipelines/ui/KestraUiAccess";
 import { Outbox } from "./events/outbox/OutboxStore";
 import { StartOutbox } from "./events/outbox/StartOutbox";
 import { StartAudit } from "./audit/StartAudit";
@@ -111,6 +113,11 @@ const metricsMiddleware = promBundle({
   includeStatusCode: true,
   includeUp: true,
   customLabels: metricLabels,
+  // Kestra's addresses have the ID of a run: one label for all of them.
+  normalizePath: (req, options) =>
+    req.originalUrl.startsWith(`${KESTRA_UI_PATH}/`)
+      ? KESTRA_UI_PATH
+      : promBundle.normalizePath(req, options),
   promClient: {
     collectDefaultMetrics: {},
   },
@@ -121,6 +128,13 @@ if (metricsApp) {
   // Not on the public port: it may be reachable from outside.
   RegisterOutboxMetrics(register, () => Outbox.store, metricLabels);
   ServeMetrics(metricsApp, metricsPort);
+}
+// Kestra's pages for the pipelines. Before the body parsers: requests are passed on.
+let kestraUi: express.RequestHandler | null = null;
+if (ServeModes.ServesAdmin(serveMode)) {
+  app.use(KESTRA_UI_PATH, (req, res, next) =>
+    kestraUi ? kestraUi(req, res, next) : res.sendStatus(404),
+  );
 }
 privateApp.use(
   express.json({
@@ -377,6 +391,13 @@ const start = async () => {
   }
   if (ServeModes.ServesAdmin(serveMode)) {
     RegisterApiDocs(app, payload);
+    if (ArePipelinesEnabled(process.env)) {
+      // Not at the top: it reads the collections, which need Mzinga's configuration.
+      const { KestraServerFromEnv, KestraUiProxy } =
+        await import("./pipelines/ui/KestraUiProxy");
+      const kestra = KestraServerFromEnv(process.env);
+      kestraUi = kestra && KestraUiProxy(payload, kestra);
+    }
   }
   if (realtimeMode) {
     realtime = StartRealtime({

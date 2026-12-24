@@ -1,7 +1,12 @@
-import { useConfig, useDocumentInfo } from "mzinga/components/utilities";
+import {
+  useAuth,
+  useConfig,
+  useDocumentInfo,
+} from "mzinga/components/utilities";
 import React, { useEffect, useState } from "react";
 import { PIPELINES_SLUG } from "../../pipelines/PipelineModel";
 import type { Activation } from "../../pipelines/PipelineState";
+import { KestraUiAccess } from "../../pipelines/ui/KestraUiAccess";
 
 const REFRESH_MS = 3_000;
 
@@ -39,6 +44,7 @@ export const PipelineActivationCell: React.FC<{ cellData?: Activation }> = ({
 const PipelineActivationField: React.FC = () => {
   const config = useConfig();
   const { id } = useDocumentInfo();
+  const { user } = useAuth();
   const [activation, setActivation] = useState<Activation | null>(null);
   const url = `${config.serverURL}${config.routes.api}/${PIPELINES_SLUG}/${id}?depth=0`;
 
@@ -85,6 +91,19 @@ const PipelineActivationField: React.FC = () => {
               {activation.message}
             </p>
           )}
+          {["active", "disabled"].includes(activation?.status || "") &&
+            KestraUiAccess.CanOpen(user) && (
+              <p>
+                <a
+                  className="btn btn--style-secondary btn--size-small"
+                  href={`${config.serverURL}${KestraUiAccess.PipelinePath(id)}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  Open in Kestra
+                </a>
+              </p>
+            )}
         </>
       ) : (
         <p>A pipeline starts to work after you save it with Enabled on.</p>

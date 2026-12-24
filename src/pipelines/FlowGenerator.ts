@@ -29,6 +29,8 @@ export const SYSTEM_NAMESPACE = "mzinga.system";
 export const MZINGA_KEY_SECRET = "MZINGA_API_KEY";
 /** The input that has the event, for pipelines that start on Mzinga events. */
 export const EVENT_INPUT = "event";
+/** For a run by hand of a pipeline that listens to a queue or topic. */
+const MESSAGE_INPUT = "message";
 
 export type FlowSettings = {
   /** Mzinga as Kestra reaches it; from the configuration, never from a pipeline. */
@@ -36,6 +38,12 @@ export type FlowSettings = {
 };
 
 type Task = { id: string; type: string; [property: string]: unknown };
+type Input = {
+  id: string;
+  type: "JSON";
+  required?: boolean;
+  description: string;
+};
 export type Flow = {
   id: string;
   namespace: string;
@@ -43,7 +51,7 @@ export type Flow = {
   labels: Record<string, string>;
   disabled: boolean;
   concurrency: { limit: number; behavior: "QUEUE" };
-  inputs?: { id: string; type: "JSON" }[];
+  inputs?: Input[];
   tasks: Task[];
   triggers: Task[];
   errors?: Task[];
@@ -573,6 +581,13 @@ const publicationTasks = (
   }
 };
 
+const messageInput: Input = {
+  id: MESSAGE_INPUT,
+  type: "JSON",
+  required: false,
+  description: "To test by hand: a message as JSON.",
+};
+
 /**
  * What starts the flow, and what the first step gets. Events have no trigger in
  * Kestra: its realtime triggers hold a worker thread each, so Mzinga's outbox
@@ -581,14 +596,30 @@ const publicationTasks = (
 const triggerOf = (
   pipeline: Pipeline,
   credentials: Map<string, CredentialDoc>,
-): { triggers: Task[]; from: string } => {
+): { triggers: Task[]; from: string; inputs?: Input[] } => {
   const { trigger } = pipeline;
   switch (trigger.type) {
     case "event":
-      return { from: `{{ inputs.${EVENT_INPUT} | toJson }}`, triggers: [] };
+      return {
+        from: `{{ inputs.${EVENT_INPUT} | toJson }}`,
+        triggers: [],
+        inputs: [
+          {
+            id: EVENT_INPUT,
+            type: "JSON",
+            description: `To test by hand: an event as JSON. Copy one from the inputs of an earlier run, or start from this one: \`${JSON.stringify(
+              {
+                id: "test-1",
+                subject: `${trigger.collectionSlug}/1`,
+                data: { operation: trigger.operations?.[0], doc: { id: "1" } },
+              },
+            )}\``,
+          },
+        ],
+      };
     case "schedule":
       return {
-        from: "{{ {'scheduledAt': trigger.date} | toJson }}",
+        from: "{{ {'scheduledAt': trigger.date ?? execution.startDate} | toJson }}",
         triggers: [
           {
             id: "schedule",
@@ -602,7 +633,8 @@ const triggerOf = (
       };
     case "amqp":
       return {
-        from: "{{ trigger.data }}",
+        from: `{{ trigger.data ?? (inputs.${MESSAGE_INPUT} | toJson) }}`,
+        inputs: [messageInput],
         triggers: [
           {
             id: "amqp",
@@ -615,7 +647,8 @@ const triggerOf = (
       };
     case "kafka":
       return {
-        from: "{{ trigger.value }}",
+        from: `{{ trigger.value ?? (inputs.${MESSAGE_INPUT} | toJson) }}`,
+        inputs: [messageInput],
         triggers: [
           {
             id: "kafka",
@@ -677,7 +710,7 @@ export const GenerateFlow = (
   if (problems.length) {
     throw new Error(problems.map((p) => `${p.field}: ${p.message}`).join(" "));
   }
-  const { triggers, from: received } = triggerOf(pipeline, credentials);
+  const { triggers, from: received, inputs } = triggerOf(pipeline, credentials);
   const isEvent = pipeline.trigger.type === "event";
   const context: Context = {
     credentials,
@@ -737,16 +770,13 @@ export const GenerateFlow = (
   return {
     id: pipeline.id,
     namespace: FLOW_NAMESPACE,
-    description:
-      "Made by Mzinga from a pipeline. Changes here are overwritten.",
+    description: `${pipeline.name.replace(/\s+/g, " ")}. Made by Mzinga: change it there.`,
     labels: { pipeline: pipeline.id },
     disabled: pipeline.enabled !== true,
     concurrency: { limit: 10, behavior: "QUEUE" },
     tasks,
     triggers,
-    ...(isEvent
-      ? { inputs: [{ id: EVENT_INPUT, type: "JSON" as const }] }
-      : {}),
+    ...(inputs ? { inputs } : {}),
     ...(emails?.length
       ? {
           errors: [
