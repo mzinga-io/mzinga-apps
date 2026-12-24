@@ -29,13 +29,17 @@ import { MZingaLogger } from "../utils/MZingaLogger";
 import { CredentialProblems } from "../pipelines/PipelineCredentialCheck";
 import {
   CleanTrigger,
+  CONTENT_TYPES,
+  EMAIL_FORMATS,
   EVENT_OPERATIONS,
   FindKestraExpressions,
   FindUnknownBlocks,
   HTTP_METHODS,
   ITEM_ERROR_CHOICES,
   MAX_ITEMS,
+  MAX_ITEMS_AT_ONCE,
   MAX_ITEM_STEPS,
+  MAX_PAUSE_SECONDS,
   MAX_PUBLICATIONS,
   MAX_STEPS,
   RESPONSE_FORMATS,
@@ -48,6 +52,7 @@ import {
   ValidateHeaderName,
   ValidateHeaderValue,
   ValidateJsonata,
+  ValidatePublications,
   ValidateRecipients,
   ValidateTopic,
 } from "../pipelines/PipelineModel";
@@ -322,6 +327,17 @@ const optionalJsonata = (
   admin: { description, components: { Field: JsonataField } },
 });
 
+const stepCondition = optionalJsonata(
+  "condition",
+  "Only when (JSONata)",
+  "Optional. When this isn't true, the step doesn't run, and the next step gets what this one got.",
+);
+const targetCondition = optionalJsonata(
+  "condition",
+  "Only when (JSONata)",
+  "Optional. Sent only when this is true.",
+);
+
 const messageField = (description: string): Field =>
   optionalJsonata("message", "Message (JSONata)", description);
 
@@ -371,8 +387,19 @@ const requestFields = (methods: readonly string[]): Field[] => [
   optionalJsonata(
     "request",
     "Variable parts (JSONata)",
-    'Optional. Returns any of path (added to the URL), query, headers and body, e.g. { "path": "/" & code, "query": { "notify": true }, "body": $ }.',
+    'Optional. Returns any of path (added to the URL), query, headers and body, e.g. { "path": "/" & code, "query": { "notify": true }, "body": $ }. Instead of path, url takes a full address from an earlier answer.',
   ),
+  {
+    name: "contentType",
+    label: "Content type of the body",
+    type: "select",
+    defaultValue: CONTENT_TYPES[0],
+    options: [...CONTENT_TYPES],
+    admin: {
+      description:
+        "A form takes an object. Text and XML need a body that is a text.",
+    },
+  },
 ];
 
 /** The server is always fixed, so data can't send a credential elsewhere. */
@@ -398,6 +425,7 @@ const actionSteps: Block[] = [
     labels: { singular: "Transformation", plural: "Transformations" },
     fields: [
       { name: "name", type: "text", required: true, maxLength: 120 },
+      stepCondition,
       {
         name: "expression",
         label: "JSONata",
@@ -414,6 +442,7 @@ const actionSteps: Block[] = [
     labels: { singular: "API call", plural: "API calls" },
     fields: [
       { name: "name", type: "text", required: true, maxLength: 120 },
+      stepCondition,
       ...requestFields(STEP_HTTP_METHODS),
       {
         name: "responseFormat",
@@ -448,6 +477,7 @@ const steps: Block[] = [
     labels: { singular: "For each item", plural: "For each item" },
     fields: [
       { name: "name", type: "text", required: true, maxLength: 120 },
+      stepCondition,
       optionalJsonata(
         "items",
         "List (JSONata)",
@@ -483,100 +513,143 @@ const steps: Block[] = [
             "The next step gets { input, results, failed }: what this step got, the result of each item in the order of the list, and the items that failed.",
         },
       },
+      {
+        name: "atOnce",
+        label: "Items at the same time",
+        type: "number",
+        min: 1,
+        max: MAX_ITEMS_AT_ONCE,
+        defaultValue: MAX_ITEMS_AT_ONCE,
+        admin: {
+          step: 1,
+          description: "Fewer for a server that limits its calls.",
+        },
+      },
+      {
+        name: "pauseSeconds",
+        label: "Pause after each item (seconds)",
+        type: "number",
+        min: 0,
+        max: MAX_PAUSE_SECONDS,
+        defaultValue: 0,
+        admin: { step: 1 },
+      },
     ],
   },
 ];
 
-const publications: Block[] = [
-  {
-    slug: "mzinga",
-    interfaceName: "PipelineToMzinga",
-    labels: { singular: "Mzinga collection", plural: "Mzinga collections" },
-    fields: [
-      {
-        ...pipelineCollection(
-          "Creates or updates records by external ID. The result is one record or a list; each one needs the collection's external ID field.",
-        ),
-        validate: ValidateTargetCollection,
-      },
-    ],
-  },
-  {
-    slug: "http",
-    interfaceName: "PipelineToHttp",
-    labels: { singular: "HTTP request", plural: "HTTP requests" },
-    fields: requestFields(HTTP_METHODS),
-  },
-  {
-    slug: "amqp",
-    interfaceName: "PipelineToAmqp",
-    labels: { singular: "AMQP message", plural: "AMQP messages" },
-    fields: [
-      {
-        name: "exchange",
-        type: "text",
-        validate: ((value: unknown) => ValidateAmqpName(value, false)) as any,
-        admin: { description: "Empty: the default exchange." },
-      },
-      {
-        name: "routingKey",
-        type: "text",
-        validate: ((value: unknown, { siblingData }: any) =>
-          ValidateAmqpName(
-            value,
-            !siblingData?.exchange && !siblingData?.message,
-          )) as any,
-        admin: {
-          description: "With the default exchange: the name of the queue.",
+const publications: Block[] = (
+  [
+    {
+      slug: "mzinga",
+      interfaceName: "PipelineToMzinga",
+      labels: { singular: "Mzinga collection", plural: "Mzinga collections" },
+      fields: [
+        {
+          ...pipelineCollection(
+            "Creates or updates records by external ID. The result is one record or a list; each one needs the collection's external ID field.",
+          ),
+          validate: ValidateTargetCollection,
         },
-      },
-      messageField("Optional. Returns routingKey and body."),
-      credentialField("amqp", true),
-    ],
-  },
-  {
-    slug: "kafka",
-    interfaceName: "PipelineToKafka",
-    labels: { singular: "Kafka message", plural: "Kafka messages" },
-    fields: [
-      {
-        name: "topic",
-        type: "text",
-        required: true,
-        validate: ValidateTopic as any,
-      },
-      messageField("Optional. Returns key and body."),
-      credentialField("kafka", true),
-    ],
-  },
-  {
-    slug: "email",
-    interfaceName: "PipelineToEmail",
-    labels: { singular: "Email", plural: "Emails" },
-    fields: [
-      {
-        name: "to",
-        type: "text",
-        hasMany: true,
-        required: true,
-        validate: ((value: unknown) => ValidateRecipients(value, true)) as any,
-      },
-      {
-        name: "subject",
-        type: "text",
-        maxLength: 200,
-        validate: ((value: unknown, { siblingData }: any) =>
-          value || siblingData?.message
-            ? typeof value === "string" && value.length > 200
-              ? "Use at most 200 characters."
-              : true
-            : "A subject is required.") as any,
-      },
-      messageField("Optional. Returns subject and body."),
-      credentialField("smtp", true, "The mail server."),
-    ],
-  },
-];
+      ],
+    },
+    {
+      slug: "http",
+      interfaceName: "PipelineToHttp",
+      labels: { singular: "HTTP request", plural: "HTTP requests" },
+      fields: requestFields(HTTP_METHODS),
+    },
+    {
+      slug: "amqp",
+      interfaceName: "PipelineToAmqp",
+      labels: { singular: "AMQP message", plural: "AMQP messages" },
+      fields: [
+        {
+          name: "exchange",
+          type: "text",
+          validate: ((value: unknown) => ValidateAmqpName(value, false)) as any,
+          admin: { description: "Empty: the default exchange." },
+        },
+        {
+          name: "routingKey",
+          type: "text",
+          validate: ((value: unknown, { siblingData }: any) =>
+            ValidateAmqpName(
+              value,
+              !siblingData?.exchange && !siblingData?.message,
+            )) as any,
+          admin: {
+            description: "With the default exchange: the name of the queue.",
+          },
+        },
+        messageField("Optional. Returns routingKey and body."),
+        credentialField("amqp", true),
+      ],
+    },
+    {
+      slug: "kafka",
+      interfaceName: "PipelineToKafka",
+      labels: { singular: "Kafka message", plural: "Kafka messages" },
+      fields: [
+        {
+          name: "topic",
+          type: "text",
+          required: true,
+          validate: ValidateTopic as any,
+        },
+        messageField("Optional. Returns key and body."),
+        credentialField("kafka", true),
+      ],
+    },
+    {
+      slug: "email",
+      interfaceName: "PipelineToEmail",
+      labels: { singular: "Email", plural: "Emails" },
+      fields: [
+        {
+          name: "to",
+          type: "text",
+          hasMany: true,
+          required: true,
+          validate: ((value: unknown) =>
+            ValidateRecipients(value, true)) as any,
+        },
+        {
+          name: "subject",
+          type: "text",
+          maxLength: 200,
+          validate: ((value: unknown, { siblingData }: any) =>
+            value || siblingData?.message
+              ? typeof value === "string" && value.length > 200
+                ? "Use at most 200 characters."
+                : true
+              : "A subject is required.") as any,
+        },
+        {
+          name: "format",
+          type: "select",
+          defaultValue: EMAIL_FORMATS[0],
+          options: [
+            { label: "Text", value: "text" },
+            { label: "HTML", value: "html" },
+          ] satisfies {
+            label: string;
+            value: (typeof EMAIL_FORMATS)[number];
+          }[],
+          admin: {
+            description:
+              "HTML: the body is sent as it is, tags in the data included.",
+          },
+        },
+        messageField("Optional. Returns subject and body."),
+        credentialField("smtp", true, "The mail server."),
+      ],
+    },
+  ] satisfies Block[]
+).map((block) => ({
+  ...block,
+  fields: [targetCondition, ...block.fields],
+}));
 
 /**
  * Pipelines (KI1). `admin` and `pipelines-admin` work with all of them, custom
@@ -778,11 +851,14 @@ const Pipelines: CollectionConfig = {
     {
       name: "publications",
       type: "blocks",
-      required: true,
-      minRows: 1,
       maxRows: MAX_PUBLICATIONS,
       blocks: publications,
-      admin: { description: "Where the result of the last step goes." },
+      validate: ((value: unknown, { data }: any) =>
+        ValidatePublications(value, data?.steps)) as any,
+      admin: {
+        description:
+          "Where the result of the last step goes. Not needed when a step calls an API.",
+      },
     },
     {
       name: "onError",

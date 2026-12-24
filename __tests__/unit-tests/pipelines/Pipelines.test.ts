@@ -17,6 +17,7 @@ import {
   ValidateHeaderName,
   ValidateHeaderValue,
   ValidateJsonata,
+  ValidatePublications,
   ValidateRecipients,
   ValidateTopic,
 } from "../../../src/pipelines/PipelineModel";
@@ -397,6 +398,18 @@ describe("pipelines", () => {
       "publications.1.blockType",
     ]);
     expect(FindUnknownBlocks({ steps: null })).toEqual([]);
+  });
+
+  it("needs a target only when no step calls an API", () => {
+    const http = { blockType: "http" };
+    expect(ValidatePublications([], [])).not.toBe(true);
+    expect(ValidatePublications([], [{ blockType: "jsonata" }])).not.toBe(true);
+    expect(ValidatePublications(1, [])).toBe(true);
+    expect(ValidatePublications([], [http])).toBe(true);
+    expect(
+      ValidatePublications(null, [{ blockType: "forEach", steps: [http] }]),
+    ).toBe(true);
+    expect(ValidatePublications(Array(11).fill(http), [])).not.toBe(true);
   });
 
   it("checks JSONata syntax", () => {

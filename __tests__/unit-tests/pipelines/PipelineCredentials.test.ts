@@ -6,6 +6,7 @@ import PipelineCredentials, {
 } from "../../../src/collections/PipelineCredentials";
 import { CheckCredentials } from "../../../src/collections/Pipelines";
 import {
+  AllowedServers,
   CREDENTIAL_TYPES,
   CredentialMismatch,
   IsHostAllowed,
@@ -405,5 +406,45 @@ describe("pipeline credentials", () => {
     expect(type.options.map((o: any) => o.value)).toEqual([
       ...CREDENTIAL_TYPES,
     ]);
+  });
+});
+
+describe("full addresses", () => {
+  const allows = (url: string, hosts?: string[]) => {
+    const [, source] = AllowedServers(url, hosts).match(/^\/(.*)\/i$/)!;
+    const pattern = new RegExp(source, "i");
+    return (address: string) => pattern.test(address);
+  };
+
+  it("stay on the step's own server without a credential", () => {
+    const ok = allows("https://api.example.com/v1");
+    expect(ok("https://api.example.com/v2?page=2")).toBe(true);
+    expect(ok("https://api.example.com")).toBe(true);
+    for (const address of [
+      "http://api.example.com/",
+      "https://api.example.com:8443/",
+      "https://api.example.com.evil.org/",
+      "https://api.example.com@evil.org/",
+      "https://apixexample.com/",
+      "https://evil.org/https://api.example.com/",
+      "//api.example.com/",
+    ]) {
+      expect(ok(address)).toBe(false);
+    }
+  });
+
+  it("can go to the servers of the credential", () => {
+    const ok = allows("https://a.example.com/", [
+      "b.example.com",
+      "c.example.com:8443",
+      "*.files.example.com",
+    ]);
+    expect(ok("https://b.example.com/x")).toBe(true);
+    expect(ok("https://b.example.com:444/x")).toBe(true);
+    expect(ok("https://c.example.com:8443/x")).toBe(true);
+    expect(ok("https://c.example.com/x")).toBe(false);
+    expect(ok("https://eu.files.example.com/x")).toBe(true);
+    expect(ok("https://files.example.com/x")).toBe(false);
+    expect(ok("https://evil.org/.files.example.com/")).toBe(false);
   });
 });

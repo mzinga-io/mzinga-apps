@@ -1,4 +1,5 @@
 import {
+  AllowedServers,
   CredentialDoc,
   CredentialMismatch,
   CredentialUses,
@@ -8,7 +9,11 @@ import {
 import {
   FindKestraExpressions,
   FindUnknownBlocks,
+  FORM_CONTENT_TYPE,
+  IsJsonContentType,
   MAX_ITEMS,
+  MAX_ITEMS_AT_ONCE,
+  MAX_PAUSE_SECONDS,
   Pipeline,
   PipelineActionStep,
   PipelineForEachStep,
@@ -41,8 +46,6 @@ export const EVENT_LABEL = "event";
 /** For a run by hand of a pipeline that listens to a queue or topic. */
 const MESSAGE_INPUT = "message";
 
-/** Items of a "for each" that run at the same time. */
-const ITEMS_AT_ONCE = 8;
 /** Kestra keeps a copy of the event with each item: characters for all of them. */
 const MAX_COPIED = 100_000_000;
 
@@ -86,6 +89,8 @@ const TYPE = {
   kafkaOut: "io.kestra.plugin.kafka.Produce",
   mail: "io.kestra.plugin.email.MailSend",
   fail: "io.kestra.plugin.core.execution.Fail",
+  pause: "io.kestra.plugin.core.flow.Pause",
+  value: "io.kestra.plugin.core.debug.Return",
 };
 
 /** Outlasts a restart of Mzinga or of the target. */
@@ -173,6 +178,22 @@ type SignIn = {
   headers: Record<string, string>;
   query?: { name: string; expression: string };
 };
+
+/** Runs the tasks only when the JSONata is true. */
+const onlyWhen = (
+  id: string,
+  from: string,
+  condition: string,
+  tasks: Task[],
+): Task[] => [
+  jsonata(`${id}_if`, from, `(${condition}) = true`),
+  {
+    id: `${id}_when`,
+    type: TYPE.sequential,
+    runIf: `{{ (outputs.${id}_if.value ?? false) == true }}`,
+    tasks,
+  },
+];
 
 const HTTP_OPTIONS = { followRedirects: false };
 
@@ -343,26 +364,38 @@ const httpTasks = (
     ]),
   );
   const sendsBody = Boolean(request.request) || request.method !== "GET";
+  const contentType = request.contentType || "application/json";
+  const isJson = IsJsonContentType(contentType);
+  const body = isJson
+    ? asText("$r.body")
+    : `($type($r.body) = "string" or $not($exists($r.body)) ? $r.body : ${
+        contentType === FORM_CONTENT_TYPE
+          ? `$type($r.body) = "object" ? $join($each($r.body, function($v, $k) { $encodeUrlComponent($k) & "=" & $encodeUrlComponent($string($v)) }), "&") : $error("A form needs an object or a text as its body.")`
+          : `$error(${text(`With ${contentType}, the body must be a text.`)})`
+      })`;
   const prepare = `(
-  $r := ${request.request ? `(${request.request})` : "{}"};
+  $r := ${request.request ? `(${request.request})` : isJson ? "{}" : '{"body": $}'};
   ${REFUSE_EXPRESSIONS}
-  $path := $exists($r.path) ? $string($r.path) : "";
+  $isFull := $exists($r.url);
+  $path := $isFull ? $string($r.url) : $exists($r.path) ? $string($r.path) : "";
   $pairs := $r.query ? $each($r.query, function($v, $k) { $encodeUrlComponent($k) & "=" & $encodeUrlComponent($string($v)) }) : [];
-  $query := $join($append(${text(search ? [search.slice(1)] : [])}, $pairs), "&");
+  $query := $join($append($isFull ? [] : ${text(search ? [search.slice(1)] : [])}, $pairs), "&");
   $names := $r.headers ? $keys($r.headers) : [];
   $reserved := $names[$lowercase($) in ${text(taken)}];
   $sent := $merge($append([${text(fixed)}], $r.headers ? $each($r.headers, function($v, $k) { { $lowercase($k): $string($v) } }) : []));
   $checked := $each($sent, function($v, $k) { $refuse("Header " & $k, $k & $v) });
   $count($reserved) > 0 ? $error("Header " & $reserved[0] & " is set by Mzinga or by the credential.") :
-  ($path != "" and $substring($path, 0, 1) != "/") ? $error("The path must start with /.") :
+  ($isFull and $exists($r.path)) ? $error("Return url or path, not both.") :
+  ($isFull and $not($contains($path, ${AllowedServers(request.url, credential?.hosts)}))) ? $error("This step may not call the server of the address: " & $substring($path, 0, 200)) :
+  ($not($isFull) and $path != "" and $substring($path, 0, 1) != "/") ? $error("The path must start with /.") :
   $contains($path, "#") ? $error("No # in the path.") :
   $contains($path, ${NOT_IN_A_PATH}) ? $error("The path has characters that a URL can't have: use $encodeUrlComponent.") :
   {
-    "uri": $path & ($query != "" ? ($contains($path, "?") ? "&" : "?") & $query : ""),
+    "uri": ($isFull ? "" : ${text(base)}) & $path & ($query != "" ? ($contains($path, "?") ? "&" : "?") & $query : ""),
     "headers": $sent,
     "checked": $count($checked),
     "hasBody": $exists($r.body),
-    "body": ${asText("$r.body")}
+    "body": ${body}
   }
 )`;
   const own: Record<string, string> = {
@@ -383,16 +416,17 @@ const httpTasks = (
       id: `${id}_call`,
       type: TYPE.http,
       method: request.method,
-      uri: `${base}{{ outputs.${id}_request.value.uri }}${query}`,
+      uri: `{{ outputs.${id}_request.value.uri }}${query}`,
       headers: ownHeaders
         ? `{{ outputs.${id}_request.value.headers | merge({${ownHeaders}}) }}`
         : `{{ outputs.${id}_request.value.headers }}`,
       ...(sendsBody
         ? {
-            contentType: "application/json",
-            body: request.request
-              ? `{{ outputs.${id}_request.value.hasBody ? outputs.${id}_request.value.body : '' }}`
-              : from,
+            contentType,
+            body:
+              request.request || !isJson
+                ? `{{ outputs.${id}_request.value.hasBody ? outputs.${id}_request.value.body : '' }}`
+                : from,
           }
         : {}),
       options: {
@@ -457,9 +491,18 @@ const forEachTasks = (
   let itemFrom = "{{ item.value }}";
   step.steps.forEach((action, index) => {
     const own = `${id}_${index + 1}`;
-    steps.push(...actionTasks(action, own, itemFrom, context, "item.index"));
+    steps.push(...stepTasks(action, own, itemFrom, context, "item.index"));
     itemFrom = valueOf(own);
   });
+  const pause = Math.min(step.pauseSeconds || 0, MAX_PAUSE_SECONDS);
+  if (pause > 0) {
+    // Holds the item's place, but no worker thread.
+    steps.push({
+      id: `${id}_pause`,
+      type: TYPE.pause,
+      pauseDuration: `PT${pause}S`,
+    });
+  }
   const items = `outputs.${id}_list.value.items`;
   const isTooMuch = context.received
     ? `$n * {{ (${context.received}) | length }} > ${MAX_COPIED} ? $error("The event is too large for a list of " & $n & " items.") :`
@@ -481,7 +524,10 @@ const forEachTasks = (
       id: `${id}_each`,
       type: TYPE.loop,
       values: `{{ ${items} | toJson }}`,
-      concurrencyLimit: ITEMS_AT_ONCE,
+      concurrencyLimit: Math.min(
+        Math.ceil(step.atOnce || MAX_ITEMS_AT_ONCE),
+        MAX_ITEMS_AT_ONCE,
+      ),
       transmitFailed: step.onItemError !== "continue",
       // Without a text, the item failed.
       outputs: [
@@ -511,10 +557,25 @@ const stepTasks = (
   id: string,
   from: string,
   context: Context,
-): Task[] =>
-  step.blockType === "forEach"
-    ? forEachTasks(step, id, from, context)
-    : actionTasks(step, id, from, context);
+  item?: string,
+): Task[] => {
+  const tasks = (own: string) =>
+    step.blockType === "forEach"
+      ? forEachTasks(step, own, from, context)
+      : actionTasks(step, own, from, context, item);
+  if (!step.condition) {
+    return tasks(id);
+  }
+  // A step that doesn't run hands on what it got.
+  return [
+    ...onlyWhen(id, from, step.condition, tasks(`${id}_run`)),
+    {
+      id,
+      type: TYPE.value,
+      format: `{{ outputs.${id}_run.value ?? (${bare(from)}) }}`,
+    },
+  ];
+};
 
 /** The part of a message that JSONata sets, or the result as the body. */
 const messageTask = (
@@ -567,6 +628,7 @@ const mail = (
   to: string[],
   subject: string,
   content: string,
+  format: "text" | "html" = "text",
 ): Task => {
   const c = credential as any;
   return {
@@ -575,7 +637,7 @@ const mail = (
     from: c.from,
     to: to.join(","),
     subject,
-    plainTextContent: content,
+    [format === "html" ? "htmlTextContent" : "plainTextContent"]: content,
     host: c.host,
     port: c.port,
     transportStrategy: c.transportStrategy,
@@ -696,6 +758,7 @@ const publicationTasks = (
           publication.to,
           `{{ outputs.${id}_message.value.subject }}`,
           `{{ outputs.${id}_message.value.body }}`,
+          publication.format || "text",
         ),
       ];
   }
@@ -865,12 +928,16 @@ export const GenerateFlow = (
     tasks.push(...stepTasks(step, id, from, context));
     from = valueOf(id);
   });
-  const targets = pipeline.publications.map((publication, index) =>
-    publicationTasks(publication, `publish${index + 1}`, from, context),
-  );
+  const targets = (pipeline.publications || []).map((publication, index) => {
+    const id = `publish${index + 1}`;
+    const list = publicationTasks(publication, id, from, context);
+    return publication.condition
+      ? onlyWhen(id, from, publication.condition, list)
+      : list;
+  });
   if (targets.length === 1) {
     tasks.push(...targets[0]);
-  } else {
+  } else if (targets.length) {
     // Without allowFailure, the first target that fails ends the block: the
     // others don't get their next task. The run fails when all have finished.
     tasks.push(
@@ -895,11 +962,12 @@ export const GenerateFlow = (
   // Visible in the list of runs: items failed, and the rest went on.
   (pipeline.steps || []).forEach((step, index) => {
     if (step.blockType === "forEach" && step.onItemError === "continue") {
+      const loop = `step${index + 1}${step.condition ? "_run" : ""}_each`;
       tasks.push({
         id: `step${index + 1}_warning`,
         type: TYPE.exit,
         state: "WARNING",
-        runIf: `{{ (outputs.step${index + 1}_each.terminatedIterations.FAILED ?? 0) > 0 }}`,
+        runIf: `{{ (outputs.${loop}.terminatedIterations.FAILED ?? 0) > 0 }}`,
       });
     }
   });
