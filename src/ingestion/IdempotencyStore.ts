@@ -1,4 +1,5 @@
 import { createHash } from "crypto";
+import type { Payload } from "mzinga";
 
 /**
  * `Idempotency-Key` support for the ingestion API.
@@ -146,3 +147,27 @@ export class IdempotencyStore {
     await this.collection().deleteOne({ scope, key, status: "pending" });
   }
 }
+
+let shared: IdempotencyStore | null = null;
+
+/** The store in Mzinga's own database, one per process. */
+export const GetIdempotencyStore = (
+  payload: Payload,
+  env: Record<string, unknown> = process.env,
+): IdempotencyStore => {
+  if (!shared) {
+    const ttl = Number(env.INGESTION_IDEMPOTENCY_TTL_HOURS);
+    shared = new IdempotencyStore(
+      () =>
+        (
+          payload.db as unknown as {
+            connection: {
+              db: { collection: (name: string) => IdempotencyCollection };
+            };
+          }
+        ).connection.db.collection(IDEMPOTENCY_COLLECTION),
+      Number.isFinite(ttl) && ttl > 0 ? ttl : DEFAULT_TTL_HOURS,
+    );
+  }
+  return shared;
+};
