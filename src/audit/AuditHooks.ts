@@ -9,6 +9,7 @@ import {
   RecordAudit,
 } from "./AuditLog";
 import type { AuditChange } from "./AuditLog";
+import { AreReadsAudited, CreateAfterRead } from "./AuditReads";
 import { AuditActions, CreateAfterAuthEvent } from "./AuthEvents";
 
 export type AuditSettings = {
@@ -272,6 +273,12 @@ export const AttachAuditHooks = <T extends CollectionConfig>(
       hooks.afterDelete,
       CreateAfterDelete(slug, settings),
     );
+    if (AreReadsAudited()) {
+      hooks.afterOperation = appendOnce(
+        hooks.afterOperation,
+        CreateAfterRead(slug),
+      );
+    }
     if (collection.auth) {
       hooks.beforeChange = appendOnce(hooks.beforeChange, (args: any) =>
         NotePassword(args),

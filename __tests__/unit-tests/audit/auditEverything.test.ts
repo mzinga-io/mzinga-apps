@@ -238,6 +238,79 @@ describe("account events (AO7)", () => {
   });
 });
 
+describe("reads (AO9)", () => {
+  const OLD = process.env.AUDIT_LOG_READS;
+  afterEach(() => {
+    if (OLD === undefined) delete process.env.AUDIT_LOG_READS;
+    else process.env.AUDIT_LOG_READS = OLD;
+  });
+  const read = async (
+    args: any,
+    result: any,
+    user: any = EDITOR,
+    api?: string,
+  ) => {
+    process.env.AUDIT_LOG_READS = "true";
+    const { created, hooks, req } = setup({ slug: "stories" }, user, api);
+    const operation = args.id ? "findByID" : "find";
+    expect(
+      await hooks.afterOperation[0]({
+        args: { req, ...args },
+        operation,
+        req,
+        result,
+      }),
+    ).toBe(result);
+    return created;
+  };
+  const LIST = { docs: [{ id: "s1", title: "X" }], totalDocs: 7 };
+
+  it("aren't recorded unless asked for", () => {
+    delete process.env.AUDIT_LOG_READS;
+    expect(setup({ slug: "stories" }).hooks.afterOperation).toBeUndefined();
+    process.env.AUDIT_LOG_READS = "false";
+    expect(setup({ slug: "stories" }).hooks.afterOperation).toBeUndefined();
+  });
+
+  it("say what was read, without values", async () => {
+    const where = {
+      or: { 0: { and: [{ email: { equals: "a@example.com" } }] } },
+      title: { like: "Private" },
+    };
+    const [list] = await read({ where }, LIST);
+    expect(list).toMatchObject({
+      action: "read",
+      administration: false,
+      collectionSlug: "stories",
+      details: {
+        returned: 1,
+        total: 7,
+        filter: ["email", "title"],
+        ids: ["s1"],
+      },
+    });
+    expect(JSON.stringify(list)).not.toMatch(/a@example|Private/);
+    const [one] = await read({ id: "s1" }, { id: "s1", title: "X" });
+    expect(one.documentId).toBe("s1");
+  });
+
+  it("include the Management API, which reads for the caller through the Local API", async () => {
+    expect(
+      await read({ overrideAccess: false }, LIST, EDITOR, "local"),
+    ).toHaveLength(1);
+  });
+
+  it("leave out visitors, Mzinga itself and related records", async () => {
+    expect(await read({}, LIST, null)).toHaveLength(0);
+    const own = { id: "s1", collection: "stories" };
+    expect(await read({ id: "s1" }, { id: "s1" }, own)).toHaveLength(0);
+    expect(await read({ overrideAccess: true }, LIST)).toHaveLength(0);
+    expect(
+      await read({ currentDepth: 1, overrideAccess: false }, LIST),
+    ).toHaveLength(0);
+  });
+});
+
 describe("lines on standard output (AO8)", () => {
   const ENV = { AUDIT_LOG_STDOUT: "true", TENANT: "demo" };
   const entry = {

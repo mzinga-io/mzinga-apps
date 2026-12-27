@@ -14,6 +14,7 @@ type Where = { or?: { and?: Condition[] }[]; and?: Condition[] };
 /** Every action, grouped as shown in the filter. */
 export const AUDIT_ACTION_GROUPS: { label: string; actions: string[] }[] = [
   { label: "Changes", actions: ["create", "update", "delete", "restore"] },
+  { label: "Reads (when recorded)", actions: ["read"] },
   {
     label: "Accounts",
     actions: [
