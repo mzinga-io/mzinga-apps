@@ -154,7 +154,13 @@ if (ServeModes.ServesAdmin(serveMode)) {
   const monacoDir = path.resolve(__dirname, "../node_modules/monaco-editor");
   app.use("/monaco-editor", MonacoLanguageFiles(monacoDir));
   app.use("/monaco-editor", express.static(monacoDir));
-  app.use(`/${envConfigFileName}`, express.static(envConfigPath));
+  app.use(
+    `/${envConfigFileName}`,
+    express.static(envConfigPath, {
+      cacheControl: false,
+      setHeaders: (res) => res.setHeader("Cache-Control", "no-store"),
+    }),
+  );
 }
 if (ServeModes.ServesHttpApi(serveMode)) {
   app.use("/assets", express.static(path.resolve(__dirname, "../assets")));
