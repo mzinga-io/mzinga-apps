@@ -160,6 +160,7 @@ describe("audit log: values and diffs", () => {
       collectionSlug: "roles",
       documentId: "7",
       outcome: "success",
+      administration: true,
       actor: { type: "api-client", id: "c1", label: "erp" },
       origin: "apiclient:erp",
       correlationId: "corr-1",
@@ -296,41 +297,26 @@ describe("audit log: hooks on administration collections", () => {
     });
   });
 
-  it("records only role changes on users", async () => {
-    const payload = fakePayload();
-    const afterChange = CreateAfterChange("users", ["roles"]);
-    await afterChange({
-      operation: "update",
-      doc: { id: "u2", email: "b", roles: ["editor"] },
-      previousDoc: { id: "u2", email: "a", roles: ["editor"] },
-      req: reqWith(payload),
-    });
-    await afterChange({
-      operation: "update",
-      doc: { id: "u2", roles: ["admin"] },
-      previousDoc: { id: "u2", roles: ["editor"] },
-      req: reqWith(payload),
-    });
-    expect(payload.created).toHaveLength(1);
-    expect(payload.created[0].data.changes).toEqual([
-      { field: "roles", from: ["editor"], to: ["admin"] },
-    ]);
-  });
-
-  it("attaches once, to administration collections only", () => {
+  it("attaches once, to every collection but the technical ones", () => {
     const collections: any[] = [
       { slug: "roles", hooks: { afterChange: [() => null] } },
       { slug: "stories" },
+      { slug: "users", auth: {} },
       { slug: AUDIT_LOG_SLUG },
-      { slug: "collections" },
+      { slug: "payload-preferences" },
+      { slug: "admin-instances" },
     ];
     AttachAuditHooks(collections);
     AttachAuditHooks(collections);
     expect(collections[0].hooks.afterChange).toHaveLength(2);
     expect(collections[0].hooks.afterDelete).toHaveLength(1);
-    expect(collections[1].hooks).toBeUndefined();
-    expect(collections[2].hooks).toBeUndefined();
-    expect(collections[3].hooks.afterChange).toHaveLength(1);
+    expect(collections[1].hooks.afterChange).toHaveLength(1);
+    expect(collections[1].hooks.afterAuthEvent).toBeUndefined();
+    expect(collections[2].hooks.afterAuthEvent).toHaveLength(1);
+    expect(collections[2].hooks.beforeChange).toHaveLength(1);
+    for (const technical of collections.slice(3)) {
+      expect(technical.hooks).toBeUndefined();
+    }
   });
 });
 
@@ -513,6 +499,7 @@ describe("audit log collection", () => {
     expect(payload.created).toHaveLength(2);
     expect(payload.created[0].data).toEqual({
       action: "restart-instance",
+      administration: true,
       outcome: "success",
       actor: { type: "user", id: "64b7f0c2a1b2c3d4e5f607aa" },
       origin: "user:64b7f0c2a1b2c3d4e5f607aa",
@@ -675,7 +662,7 @@ describe("management API: audit log", () => {
       overrideAccess: false,
     });
     expect(args.where).toEqual({
-      action: { equals: "update" },
+      action: { in: ["update"] },
       "actor.id": { equals: "u1" },
       outcome: { equals: "success" },
       createdAt: { greater_than_equal: "2026-12-01T00:00:00.000Z" },

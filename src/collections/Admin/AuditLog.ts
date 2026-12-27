@@ -1,6 +1,8 @@
 import type { CollectionConfig } from "mzinga/types";
 import { Forbidden } from "mzinga/errors";
 import { AUDIT_LOG_SLUG, AUDIT_WRITE_CONTEXT } from "../../audit/AuditLog";
+import AuditLogFilters from "../../components/AuditLogFilters";
+import AuditActorCell from "../../components/fields/AuditActorCell";
 import { AccessUtils, Roles } from "../../utils/AccessUtils";
 
 const canRead = ({ req }) =>
@@ -31,6 +33,7 @@ const AuditLog: CollectionConfig = {
   },
   admin: {
     group: "Admin",
+    components: { BeforeListTable: [AuditLogFilters] },
     useAsTitle: "action",
     defaultColumns: [
       "createdAt",
@@ -41,7 +44,7 @@ const AuditLog: CollectionConfig = {
       "outcome",
     ],
     description:
-      "Changes to administration collections and operations, recorded by Mzinga. Entries can't be changed or deleted.",
+      "Changes to every collection, logins and operations, recorded by Mzinga. Entries can't be changed or deleted.",
   },
   timestamps: true,
   hooks: {
@@ -76,6 +79,12 @@ const AuditLog: CollectionConfig = {
     },
     { name: "documentId", type: "text", index: true, admin: readOnly },
     {
+      name: "administration",
+      type: "checkbox",
+      index: true,
+      admin: readOnly,
+    },
+    {
       name: "outcome",
       type: "select",
       defaultValue: "success",
@@ -85,7 +94,7 @@ const AuditLog: CollectionConfig = {
     {
       name: "actor",
       type: "group",
-      admin: readOnly,
+      admin: { ...readOnly, components: { Cell: AuditActorCell } },
       fields: [
         {
           name: "type",

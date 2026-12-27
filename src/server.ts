@@ -311,6 +311,11 @@ const start = async () => {
             : ""
         }`,
       );
+      if (!realtimeMode) {
+        // First: every change writes to the audit log, and fails while its
+        // indexes are being created. Never throws.
+        await StartAudit(payload);
+      }
       try {
         await RolesRegistry.Start(payload, process.env as any);
       } catch (error) {
@@ -346,8 +351,6 @@ const start = async () => {
         // admin-operations), once, before the subscriptions load. Waits for
         // the ones another instance is running. Never throws.
         await StartLegacyMigrations(payload);
-        // Never throws: TTL index of the audit log.
-        await StartAudit(payload);
       }
       try {
         await eventSubscriptionsSync.Start(payload);

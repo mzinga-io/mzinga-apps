@@ -2,6 +2,7 @@ import type { Payload } from "mzinga";
 import { ResolveEventContext } from "../events/EventContext";
 import { MZingaLogger } from "../utils/MZingaLogger";
 import { TransactionSession } from "../utils/TransactionUtils";
+import { StreamAudit } from "./AuditStream";
 
 /**
  * Append-only audit log (decision AO1). Entries are written only by Mzinga's
@@ -33,6 +34,11 @@ export type AuditEntry = {
   collection?: string;
   documentId?: string;
   outcome?: AuditOutcome;
+  /**
+   * An administration action (AO7): the default, because operations and
+   * changes to administration collections are. False for content and logins.
+   */
+  administration?: boolean;
   summary?: string;
   changes?: AuditChange[];
   details?: Record<string, unknown>;
@@ -51,13 +57,19 @@ export const REDACTED = "[redacted]";
 const SECRET_FIELD =
   /(secret|password|passwd|token|apikey|api_key|^key$|hash|salt|credential|signing|private)/i;
 export const IsSecretField = (name: string) => SECRET_FIELD.test(name);
+/** A yes or no is a setting, never a secret (`apiKeySelfService`, `enableAPIKey`). */
+const HoldsSecret = (name: string, value: unknown) =>
+  typeof value !== "boolean" && IsSecretField(name);
 
 const MAX_VALUE_LENGTH = 300;
 const IGNORED_FIELDS = new Set(["updatedAt", "createdAt", "id", "_id", "__v"]);
 
-export const ActorOf = (user: Caller | undefined): AuditActor => {
+export const ActorOf = (
+  user: Caller | undefined,
+  anonymous = false,
+): AuditActor => {
   if (!user) {
-    return { type: "system" };
+    return { type: anonymous ? "anonymous" : "system" };
   }
   const id = user.id !== undefined ? String(user.id) : undefined;
   if (user.collection === "api-clients") {
@@ -74,7 +86,7 @@ export const RecordedValue = (field: string, value: unknown): unknown => {
   if (value === undefined) {
     return undefined;
   }
-  if (IsSecretField(field)) {
+  if (HoldsSecret(field, value)) {
     return REDACTED;
   }
   const normalized = Normalize(value);
@@ -108,7 +120,7 @@ const Normalize = (value: unknown, redact = true): unknown => {
     return Object.fromEntries(
       Object.entries(object).map(([k, v]) => [
         k,
-        redact && IsSecretField(k) ? REDACTED : Normalize(v, redact),
+        redact && HoldsSecret(k, v) ? REDACTED : Normalize(v, redact),
       ]),
     );
   }
@@ -194,7 +206,12 @@ export const BuildEntry = (entry: AuditEntry, options: RecordOptions) => {
       ? { documentId: String(entry.documentId) }
       : {}),
     outcome: entry.outcome || "success",
-    actor: ActorOf(user),
+    administration: entry.administration ?? true,
+    // Without a user, a request is anonymous; the Local API is Mzinga itself.
+    actor: ActorOf(
+      user,
+      Boolean(options.req) && options.req.payloadAPI !== "local",
+    ),
     origin: eventContext.origin,
     ...(eventContext.correlationId
       ? { correlationId: eventContext.correlationId }
@@ -224,17 +241,19 @@ export const RecordAudit = async (
     return;
   }
   const inTransaction = Boolean(await TransactionSession(options.req));
+  const data = BuildEntry(entry, options);
+  let stored: Record<string, unknown> = data;
   try {
-    await payload.create({
+    stored = (await payload.create({
       collection: AUDIT_LOG_SLUG,
-      data: BuildEntry(entry, options),
+      data,
       overrideAccess: true,
       depth: 0,
       // A child of the change's request: same transaction, but the Local API
       // sets context and locale on the child, not on the caller's request.
       ...(options.req ? { req: Object.create(options.req) } : {}),
       context: { [AUDIT_WRITE_CONTEXT]: true },
-    } as any);
+    } as any)) as unknown as Record<string, unknown>;
   } catch (error) {
     MZingaLogger.Instance?.error(
       `[AUDIT] Could not record ${entry.action} on ${entry.collection || "-"}/${entry.documentId || "-"}: ${(error as Error)?.message}`,
@@ -243,4 +262,6 @@ export const RecordAudit = async (
       throw error;
     }
   }
+  // Also when the entry couldn't be stored: the change was made.
+  await StreamAudit(stored || data, options.req, options.env);
 };

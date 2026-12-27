@@ -6,20 +6,46 @@ import { AUDIT_LOG_SLUG, AUDIT_WRITE_CONTEXT, ExpiresAt } from "./AuditLog";
 // collections or configs (they pull in admin components that require .scss).
 const ADMIN_OPERATIONS_SLUG = "admin-operations";
 
-/** Startup: TTL index on `expiresAt`. */
+/**
+ * Entries written before apps 2.4 have no `administration` flag; all of them
+ * are administration entries. Safe to re-run: during an update, an older
+ * instance can still write some.
+ */
+const MarkOldEntries = (collection: any) =>
+  collection?.updateMany(
+    { administration: { $exists: false } },
+    { $set: { administration: true } },
+  );
+
+/**
+ * Startup, before anything writes: waits for the indexes of the collection,
+ * adds the TTL index on `expiresAt` and marks older entries. MongoDB refuses a
+ * transaction that writes to a collection while its indexes are created, and
+ * every change writes an entry.
+ */
 export const StartAudit = async (payload: Payload) => {
   if (!payload?.collections?.[AUDIT_LOG_SLUG]) {
     return;
   }
   try {
     const model = (payload.db as any)?.collections?.[AUDIT_LOG_SLUG];
+    await model?.init?.();
     await model?.collection?.createIndex(
       { expiresAt: 1 },
       { name: "audit_ttl", expireAfterSeconds: 0 },
     );
   } catch (error) {
     MZingaLogger.Instance?.warn(
-      `[AUDIT] Could not create the TTL index: ${(error as Error)?.message}`,
+      `[AUDIT] Could not create the indexes: ${(error as Error)?.message}`,
+    );
+  }
+  try {
+    await MarkOldEntries(
+      (payload.db as any)?.collections?.[AUDIT_LOG_SLUG]?.collection,
+    );
+  } catch (error) {
+    MZingaLogger.Instance?.warn(
+      `[AUDIT] Could not mark older entries: ${(error as Error)?.message}`,
     );
   }
 };
@@ -86,6 +112,7 @@ export const ImportAdminOperations = async (
       collection: AUDIT_LOG_SLUG,
       data: {
         action: op.operation || "unknown",
+        administration: true,
         outcome: "success",
         actor: userId ? { type: "user", id: userId } : { type: "system" },
         origin: userId ? `user:${userId}` : "system",
