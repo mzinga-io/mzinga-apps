@@ -16,7 +16,12 @@ import {
   WriteAuditFilters,
 } from "../../../src/audit/AuditFilters";
 import { AttachAuditHooks } from "../../../src/audit/AuditHooks";
-import { AUDIT_LOG_SLUG, RecordAudit } from "../../../src/audit/AuditLog";
+import {
+  AUDIT_LOG_SLUG,
+  REDACTED,
+  RecordAudit,
+  RecordedValue,
+} from "../../../src/audit/AuditLog";
 import {
   AuditLine,
   IsAuditStreamOn,
@@ -235,6 +240,16 @@ describe("account events (AO7)", () => {
     } finally {
       jest.useRealTimers();
     }
+  });
+});
+
+describe("settings with a secret-like name", () => {
+  it("show yes or no, and never a secret", () => {
+    expect(RecordedValue("apiKeySelfService", true)).toBe(true);
+    expect(
+      RecordedValue("rows", [{ enableAPIKey: false, apiKey: "k" }]),
+    ).toEqual([{ enableAPIKey: false, apiKey: REDACTED }]);
+    expect(RecordedValue("apiKey", "k")).toBe(REDACTED);
   });
 });
 

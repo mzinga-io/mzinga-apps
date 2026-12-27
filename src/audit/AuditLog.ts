@@ -57,6 +57,9 @@ export const REDACTED = "[redacted]";
 const SECRET_FIELD =
   /(secret|password|passwd|token|apikey|api_key|^key$|hash|salt|credential|signing|private)/i;
 export const IsSecretField = (name: string) => SECRET_FIELD.test(name);
+/** A yes or no is a setting, never a secret (`apiKeySelfService`, `enableAPIKey`). */
+const HoldsSecret = (name: string, value: unknown) =>
+  typeof value !== "boolean" && IsSecretField(name);
 
 const MAX_VALUE_LENGTH = 300;
 const IGNORED_FIELDS = new Set(["updatedAt", "createdAt", "id", "_id", "__v"]);
@@ -83,7 +86,7 @@ export const RecordedValue = (field: string, value: unknown): unknown => {
   if (value === undefined) {
     return undefined;
   }
-  if (IsSecretField(field)) {
+  if (HoldsSecret(field, value)) {
     return REDACTED;
   }
   const normalized = Normalize(value);
@@ -117,7 +120,7 @@ const Normalize = (value: unknown, redact = true): unknown => {
     return Object.fromEntries(
       Object.entries(object).map(([k, v]) => [
         k,
-        redact && IsSecretField(k) ? REDACTED : Normalize(v, redact),
+        redact && HoldsSecret(k, v) ? REDACTED : Normalize(v, redact),
       ]),
     );
   }
