@@ -1312,6 +1312,15 @@ In the backoffice, the pipeline form offers only the credentials that fit each p
 - **Queues and topics:** each enabled pipeline that starts from an AMQP queue or a Kafka topic keeps two of Kestra's worker threads. Above the limit, the pipeline gets an `error` with the reason: raise `kestra.workerThreads` in the chart.
 - **Old runs** are removed after 30 days.
 
+#### Try an expression
+
+Under each JSONata field of the form:
+
+- **Try it** shows the result for sample data that you enter, or for the data of the last run. Kestra does the work, so the result is the one of a real run. It calls nothing, works before saving, and keeps no data. An expression may take ten seconds here.
+- **Help for JSONata** opens a page with explanations and samples: `/assets/help/jsonata.html` on the backoffice.
+
+Through the API: `POST /api/pipelines/preview` with `{ "expression": "…", "data": … }`, for everyone who may create pipelines. The answer is `{ "ok": true, "result": …, "isEmpty": false }` or `{ "ok": false, "message": "…" }`.
+
 #### Runs
 
 The pipeline form lists its runs under **Runs**, newest first, for everyone who may see the pipeline: owners with a custom role included.

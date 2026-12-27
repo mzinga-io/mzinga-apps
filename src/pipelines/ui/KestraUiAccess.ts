@@ -3,6 +3,8 @@
  * used in the admin UI: keep it free of Node imports.
  */
 export const KESTRA_UI_PATH = "/kestra";
+/** The help page for JSONata. */
+export const JSONATA_HELP_PATH = "/assets/help/jsonata.html";
 
 /** Must match FLOW_NAMESPACE, which can't be imported in the browser. */
 const NAMESPACE = "mzinga.pipelines";

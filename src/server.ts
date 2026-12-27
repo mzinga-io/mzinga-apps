@@ -27,6 +27,8 @@ import {
   type PipelinesService,
 } from "./pipelines/StartPipelines";
 import { ArePipelinesEnabled } from "./pipelines/PipelineModel";
+import { JsonataHelpPage } from "./pipelines/help/JsonataHelpPage";
+import { JSONATA_HELP_PATH } from "./pipelines/ui/KestraUiAccess";
 import { KESTRA_UI_PATH } from "./pipelines/ui/KestraUiAccess";
 import { Outbox } from "./events/outbox/OutboxStore";
 import { StartOutbox } from "./events/outbox/StartOutbox";
@@ -154,6 +156,9 @@ if (ServeModes.ServesAdmin(serveMode)) {
   const monacoDir = path.resolve(__dirname, "../node_modules/monaco-editor");
   app.use("/monaco-editor", MonacoLanguageFiles(monacoDir));
   app.use("/monaco-editor", express.static(monacoDir));
+  if (ArePipelinesEnabled(process.env)) {
+    app.get(JSONATA_HELP_PATH, JsonataHelpPage());
+  }
   app.use(
     `/${envConfigFileName}`,
     express.static(envConfigPath, {

@@ -158,7 +158,13 @@ describe("flow sync", () => {
           ["b", true],
         ],
       ],
-      ["mzinga.system", [["cleanup", false]]],
+      [
+        "mzinga.system",
+        [
+          ["cleanup", false],
+          ["preview", false],
+        ],
+      ],
     ]);
     expect(t.activation(on).status).toBe("active");
     expect(t.activation(off).status).toBe("disabled");

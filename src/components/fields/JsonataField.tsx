@@ -7,6 +7,7 @@ import {
 import { CodeEditor } from "mzinga/dist/admin/components/elements/CodeEditor";
 import React, { useCallback } from "react";
 import { ValidateJsonata } from "../../pipelines/PipelineModel";
+import JsonataTryIt from "./JsonataTryIt";
 
 type Props = {
   path?: string;
@@ -63,6 +64,7 @@ const JsonataField: React.FC<Props> = (props) => {
         </p>
       )}
       <FieldDescription value={value} description={admin?.description} />
+      <JsonataTryIt path={path} expression={value} />
     </div>
   );
 };
