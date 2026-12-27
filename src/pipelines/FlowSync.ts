@@ -8,6 +8,7 @@ import {
   CleanupFlow,
   FLOW_NAMESPACE,
   GenerateFlow,
+  PreviewFlow,
   SYSTEM_NAMESPACE,
 } from "./FlowGenerator";
 import type { Flow } from "./FlowGenerator";
@@ -234,8 +235,9 @@ export class FlowSync {
     ]);
     const { flows, states } = BuildFlows(pipelines, credentials, this.settings);
     const cleanup = CleanupFlow(this.settings.retentionDays);
+    const system = [cleanup, PreviewFlow()];
     const applied = createHash("sha256")
-      .update(JSON.stringify([flows, cleanup]))
+      .update(JSON.stringify([flows, system]))
       .digest("hex");
     const isRecent =
       this.now().getTime() - new Date(kestra.appliedAt || 0).getTime() <
@@ -270,7 +272,7 @@ export class FlowSync {
       current,
     );
     await this.client.Apply(FLOW_NAMESPACE, valid);
-    await this.client.Apply(SYSTEM_NAMESPACE, [cleanup]);
+    await this.client.Apply(SYSTEM_NAMESPACE, system);
     await this.state.SaveFlows(states, current);
     MZingaLogger.Instance?.info(
       `[PIPELINES] Kestra has ${valid.length} flow(s); ${states.filter((s) => s.status === "error").length} pipeline(s) with an error`,

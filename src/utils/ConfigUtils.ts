@@ -42,6 +42,7 @@ import {
   ArePipelinesEnabled,
   PIPELINES_SLUG,
 } from "../pipelines/PipelineModel";
+import { PIPELINE_PREVIEW_ENDPOINT } from "../pipelines/PipelinePreview";
 import { PIPELINE_RUN_ENDPOINTS } from "../pipelines/PipelineRunEndpoints";
 import { GetIngestionSettings } from "../ingestion/IngestionSettings";
 import { SaveFileEndpoint } from "../ingestion/SaveFileEndpoint";
@@ -674,6 +675,7 @@ export class ConfigUtils {
       Array.isArray(PIPELINE_RUN_ENDPOINTS)
     ) {
       collection.endpoints = [
+        PIPELINE_PREVIEW_ENDPOINT,
         ...PIPELINE_RUN_ENDPOINTS,
         ...(Array.isArray(collection.endpoints) ? collection.endpoints : []),
       ];

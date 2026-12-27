@@ -1370,6 +1370,38 @@ export const GenerateFlow = (
   };
 };
 
+export const PREVIEW_FLOW = "preview";
+/** A few at a time: an endless expression holds a worker thread until its time is over. */
+const PREVIEWS_AT_ONCE = 4;
+
+/**
+ * Evaluates an expression on sample data. Both are inputs, which Kestra puts
+ * in as they are: it doesn't look for its own expressions in them.
+ */
+export const PreviewFlow = (): Flow => ({
+  id: PREVIEW_FLOW,
+  namespace: SYSTEM_NAMESPACE,
+  description: "Made by Mzinga: tries a transformation on sample data.",
+  labels: {},
+  disabled: false,
+  concurrency: { limit: PREVIEWS_AT_ONCE, behavior: "QUEUE" },
+  inputs: ["expression", "data"].map((id) => ({
+    id,
+    type: "STRING",
+    description: "",
+  })),
+  tasks: [
+    {
+      id: "result",
+      type: TYPE.jsonata,
+      from: "{{ inputs.data }}",
+      expression: "{{ inputs.expression }}",
+      timeout: "PT10S",
+    },
+  ],
+  triggers: [],
+});
+
 /** Removes old runs every night: Kestra keeps everything otherwise. */
 export const CleanupFlow = (days: number): Flow => ({
   id: "cleanup",

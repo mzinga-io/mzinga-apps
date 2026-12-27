@@ -1,4 +1,10 @@
-import { EVENT_INPUT, EVENT_LABEL, FLOW_NAMESPACE } from "./FlowGenerator";
+import {
+  EVENT_INPUT,
+  EVENT_LABEL,
+  FLOW_NAMESPACE,
+  PREVIEW_FLOW,
+  SYSTEM_NAMESPACE,
+} from "./FlowGenerator";
 import type { Flow } from "./FlowGenerator";
 
 const API = "/api/v1/main";
@@ -306,6 +312,25 @@ export class KestraClient {
       { method: "POST" },
     );
     return JSON.parse(text).id;
+  }
+
+  /** Waits for the end. The result is `{ v }` as text. */
+  async Preview(expression: string, data: string): Promise<KestraRun> {
+    const body = new FormData();
+    body.append("expression", `$string({"v": (${expression}\n)})`);
+    body.append("data", data);
+    const { text } = await this.Request(
+      `/executions/${SYSTEM_NAMESPACE}/${PREVIEW_FLOW}?wait=true`,
+      { method: "POST", body },
+    );
+    return JSON.parse(text);
+  }
+
+  async DeleteRun(runId: string): Promise<void> {
+    await this.Request(
+      `/executions/${encodeURIComponent(runId)}?deleteLogs=true&deleteMetrics=true&deleteStorage=true`,
+      { method: "DELETE" },
+    );
   }
 
   async Kill(runId: string): Promise<void> {
