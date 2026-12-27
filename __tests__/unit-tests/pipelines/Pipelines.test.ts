@@ -475,6 +475,7 @@ describe("pipelines", () => {
     expect(inner.blocks.map((b: any) => b.slug)).toEqual([
       "jsonata",
       "http",
+      "connector",
       "ai",
     ]);
     expect(inner).toMatchObject({ required: true, minRows: 1, maxRows: 10 });
