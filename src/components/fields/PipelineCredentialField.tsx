@@ -15,6 +15,7 @@ import {
   IsHttpCredential,
   PIPELINE_CREDENTIALS_SLUG,
 } from "../../pipelines/CredentialModel";
+import { ConnectorUrl } from "../../pipelines/connectors";
 
 type Props = {
   path?: string;
@@ -68,8 +69,12 @@ const PipelineCredentialField: React.FC<Props> = (props) => {
   const triggerType = useFormFields(
     ([fields]) => fields[sibling("type")]?.value as string,
   );
-  const url = useFormFields(
-    ([fields]) => fields[sibling("url")]?.value as string,
+  // Of a work tool, the default address when none is given.
+  const url = useFormFields(([fields]) =>
+    ConnectorUrl({
+      system: fields[sibling("system")]?.value,
+      url: fields[sibling("url")]?.value,
+    }),
   );
   const kind = custom?.kind === "trigger" ? triggerType : custom?.kind;
   const list = `${config.serverURL}${config.routes.api}/${PIPELINE_CREDENTIALS_SLUG}?limit=0&pagination=false&depth=0&sort=name`;

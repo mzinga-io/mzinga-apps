@@ -1080,6 +1080,38 @@ A pipeline says what starts a run, how the data is transformed and where the res
 - **Loops:** requests of a pipeline that starts on an event carry `X-Mzinga-Hops` and `X-Correlation-Id`. When they change something in Mzinga that starts the pipeline again, it stops at `HOOKS_MAX_HOPS`. A loop through RabbitMQ or Kafka isn't noticed: don't let a pipeline publish to what starts it.
 - **Versions:** the last 50 are kept. Restoring one brings back the definition; the owner and `enabled` stay as they are.
 
+### Work tools
+
+The step and the target **Work tool** hold ready-made operations. Choose the system and the operation, name a credential and fill in the fields; each value is a fixed text or JSONata.
+
+| System | Operations | Credential |
+| --- | --- | --- |
+| Jira Cloud | Find (JQL), read, create and change issues; comments; transitions | `basic`: email address and API token |
+| Azure DevOps Services | Find (WIQL), read, create and change work items; comments; pull requests, their comments and status | `basic` with a personal access token as the password, or `oauth2` with Microsoft Entra |
+| GitLab | Issues, merge requests and their comments | `bearer`: access token |
+| GitHub | Issues, search, comments, pull requests, reviews | `bearer`: fine-grained token |
+| Slack | Send messages; read channels, messages and threads | `bearer`: bot token |
+| Microsoft Teams: read | Channels, messages, replies, through Microsoft Graph | `oauth2` with Microsoft Entra |
+| Microsoft Teams: send | A message to one channel, through a workflow of that channel | `api-key`, sent as the query parameter `sig` |
+
+```json
+{
+  "blockType": "connector",
+  "name": "Create issue",
+  "system": "jira",
+  "operation": "createIssue",
+  "url": "https://example.atlassian.net",
+  "credential": "jira-main",
+  "values": { "project": "ABC", "type": "Task", "summary": { "jsonata": "data.doc.title" } }
+}
+```
+
+- **The next step** gets the same as after an API call: `{ input, response: { status, headers, body } }`. Lists are read with all their pages, and `body` is then the list.
+- **The same rules** as for an API call apply: allowed servers, repeats, and secrets only in credentials. Data in an address stays inside its part of the path.
+- **Teams:** Microsoft lets only a signed-in person send through Graph, so a pipeline sends to a workflow with the trigger "When a Teams webhook request is received". Its address holds a secret: leave out `&sig=…` and put the value in the credential.
+- **Azure DevOps:** "Find work items" returns IDs only, and "Read work items" takes at most 200 of them. The comments use a preview version of Microsoft's API.
+- **Something missing?** Use an API call. New operations are descriptions in `src/pipelines/connectors`.
+
 ### For each item of a list
 
 ```json

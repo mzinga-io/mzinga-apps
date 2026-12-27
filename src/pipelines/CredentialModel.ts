@@ -1,3 +1,4 @@
+import { ConnectorUrl } from "./connectors";
 import {
   FindKestraExpressions,
   Problem,
@@ -520,6 +521,11 @@ export type CredentialUse = {
   model?: string | null;
 };
 
+const USED_AS: Record<string, CredentialUse["kind"]> = {
+  connector: "http",
+  email: "smtp",
+};
+
 type MaybeUse = Omit<CredentialUse, "name"> & { name?: string | null };
 
 /** Of steps or publications, the steps of a "for each" included. */
@@ -528,8 +534,8 @@ const usesOf = (path: string, blocks: any): MaybeUse[] =>
     {
       field: `${path}.${index}.credential`,
       name: block?.credential,
-      kind: block?.blockType === "email" ? "smtp" : block?.blockType,
-      url: block?.url,
+      kind: USED_AS[block?.blockType] || block?.blockType,
+      url: block?.blockType === "connector" ? ConnectorUrl(block) : block?.url,
       ...(block?.blockType === "ai" ? { model: block.model } : {}),
     },
     ...usesOf(`${path}.${index}.steps`, block?.steps),

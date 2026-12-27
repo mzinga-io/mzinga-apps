@@ -17,6 +17,8 @@ import PipelineActivationField, {
 } from "../components/fields/PipelineActivationField";
 import PipelineCredentialField from "../components/fields/PipelineCredentialField";
 import PipelineInputHelpField from "../components/fields/PipelineInputHelpField";
+import PipelineOperationField from "../components/fields/PipelineOperationField";
+import PipelineValuesField from "../components/fields/PipelineValuesField";
 import { CheckUrlPolicy } from "../events/subscriptions/SubscriptionModel";
 import {
   CollectionSlugField,
@@ -26,6 +28,13 @@ import { GetIngestionSettings } from "../ingestion/IngestionSettings";
 import { PIPELINE_CREDENTIALS_SLUG } from "../pipelines/CredentialModel";
 import { ActivationOf, PipelineState } from "../pipelines/PipelineState";
 import { MZingaLogger } from "../utils/MZingaLogger";
+import {
+  CONNECTORS,
+  ConnectorOf,
+  FindConnectorProblems,
+  FindValueProblems,
+  OperationOf,
+} from "../pipelines/connectors";
 import { CredentialProblems } from "../pipelines/PipelineCredentialCheck";
 import {
   AI_TASKS,
@@ -130,6 +139,7 @@ export const CheckDefinition: CollectionBeforeValidateHook = ({ data }) => {
     ...FindUnknownBlocks(data),
     ...FindKestraExpressions(data),
     ...FindPageProblems(data),
+    ...FindConnectorProblems(data),
   ];
   if (problems.length) {
     throw new ValidationError(problems);
@@ -570,6 +580,52 @@ const pagesField: Field = {
   ],
 };
 
+/** An operation of a work tool: the same for a step and for a target. */
+const connectorFields: Field[] = [
+  {
+    name: "system",
+    type: "select",
+    required: true,
+    options: Object.entries(CONNECTORS).map(([value, { label }]) => ({
+      label,
+      value,
+    })),
+  },
+  {
+    name: "operation",
+    type: "text",
+    required: true,
+    validate: ((value: unknown, { siblingData }: any) =>
+      OperationOf({ system: siblingData?.system, operation: value })
+        ? true
+        : "Choose an operation.") as any,
+    admin: { components: { Field: PipelineOperationField } },
+  },
+  {
+    name: "url",
+    label: "Address",
+    type: "text",
+    validate: ((value: unknown, { siblingData }: any) =>
+      !value && ConnectorOf(siblingData)?.defaultUrl
+        ? true
+        : ValidateHttpUrl(value)) as any,
+  },
+  credentialField("http", false, "How to sign in to the system."),
+  {
+    name: "values",
+    type: "json",
+    validate: ((value: unknown, { siblingData }: any) => {
+      const problems = FindValueProblems({ ...siblingData, values: value });
+      return problems.length ? problems.join(" ") : true;
+    }) as any,
+    admin: {
+      description:
+        'For each field of the operation a text, or { "jsonata": "…" }.',
+      components: { Field: PipelineValuesField },
+    },
+  },
+];
+
 const actionSteps: Block[] = [
   {
     slug: "jsonata",
@@ -618,6 +674,26 @@ const actionSteps: Block[] = [
         },
       },
       pagesField,
+    ],
+  },
+  {
+    slug: "connector",
+    interfaceName: "PipelineConnectorStep",
+    labels: { singular: "Work tool", plural: "Work tools" },
+    fields: [
+      { name: "name", type: "text", required: true, maxLength: 120 },
+      stepCondition,
+      ...connectorFields,
+      {
+        name: "acceptStatuses",
+        type: "number",
+        hasMany: true,
+        validate: ValidateAcceptStatuses as any,
+        admin: {
+          description:
+            "Statuses from 400 to 499 that don't stop the run, e.g. 404 when there may be no match. The next step gets { input, response: { status, headers, body } }.",
+        },
+      },
     ],
   },
   {
@@ -825,6 +901,12 @@ const publications: Block[] = (
       interfaceName: "PipelineToHttp",
       labels: { singular: "HTTP request", plural: "HTTP requests" },
       fields: requestFields(HTTP_METHODS),
+    },
+    {
+      slug: "connector",
+      interfaceName: "PipelineToWorkTool",
+      labels: { singular: "Work tool", plural: "Work tools" },
+      fields: connectorFields,
     },
     {
       slug: "amqp",

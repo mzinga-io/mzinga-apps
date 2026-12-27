@@ -1,3 +1,4 @@
+import { ConnectorRequest, FindConnectorProblems } from "./connectors";
 import {
   AiProvider,
   AllowedServers,
@@ -26,6 +27,7 @@ import {
   PipelineAi,
   PipelineForEachStep,
   PipelineHttpRequest,
+  PipelineHttpStep,
   PipelinePages,
   PipelinePublication,
   PipelineStep,
@@ -190,7 +192,7 @@ const refuse = (
   ...jsonata(
     `${id}_check`,
     showAnswer
-      ? `{{ {'code': outputs.${call}.code, 'body': outputs.${call}.body} | toJson }}`
+      ? `{{ {'code': outputs.${call}.code, 'body': outputs.${call}.body ?? ''} | toJson }}`
       : `{{ {'code': outputs.${call}.code} | toJson }}`,
     `$error(${text(`${who} answered HTTP `)} & $string(code)${
       showAnswer
@@ -701,24 +703,20 @@ const aiTasks = (
   );
 };
 
-const actionTasks = (
-  step: PipelineActionStep,
+/** An API call; the next step gets what this one got, and the answer. */
+const httpStepTasks = (
+  step: PipelineHttpStep,
   id: string,
   from: string,
   context: Context,
-  /** Expression, without {{ }}, that tells apart the items of a list. */
   item?: string,
+  failure?: { who: string; expression: string },
 ): Task[] => {
-  if (step.blockType === "jsonata") {
-    return [jsonata(id, from, asText(step.expression))];
-  }
-  if (step.blockType === "ai") {
-    return aiTasks(step, id, from, context);
-  }
   const call = `outputs.${id}_call`;
   const body =
     step.responseFormat === "json"
-      ? `{{ ${call}.body is empty ? 'null' : ${call}.body }}`
+      ? // An answer without content, such as 204, has no body at all.
+        `{{ (${call}.body ?? '') is empty ? 'null' : ${call}.body }}`
       : `{{ (${call}.body ?? '') | toJson }}`;
   return [
     ...httpTasks(
@@ -733,6 +731,16 @@ const actionTasks = (
         : `(${context.eventKey}) ~ ":${id}"${item ? ` ~ ":" ~ ${item}` : ""}`,
       step.pages,
     ),
+    // Some systems answer 200 to what they refuse.
+    ...(failure
+      ? [
+          jsonata(
+            `${id}_answer`,
+            `{"body": ${body}}`,
+            `($why := (${failure.expression}); $exists($why) ? $error(${text(`${failure.who} refused the request: `)} & $why) : true)`,
+          ),
+        ]
+      : []),
     jsonata(
       id,
       `{"input": ${from}, "response": {"status": {{ ${call}.code }}, "headers": {{ ${call}.headers | toJson }}, "body": ${body}}}`,
@@ -741,6 +749,28 @@ const actionTasks = (
       ),
     ),
   ];
+};
+
+const actionTasks = (
+  action: PipelineActionStep,
+  id: string,
+  from: string,
+  context: Context,
+  /** Expression, without {{ }}, that tells apart the items of a list. */
+  item?: string,
+): Task[] => {
+  if (action.blockType === "connector") {
+    const { failure, ...request } = ConnectorRequest(action);
+    return httpStepTasks(request, id, from, context, item, failure);
+  }
+  const step = action;
+  if (step.blockType === "jsonata") {
+    return [jsonata(id, from, asText(step.expression))];
+  }
+  if (step.blockType === "ai") {
+    return aiTasks(step, id, from, context);
+  }
+  return httpStepTasks(step, id, from, context, item);
 };
 
 /**
@@ -966,6 +996,8 @@ const publicationTasks = (
         [],
         publication.method === "DELETE" ? undefined : key,
       );
+    case "connector":
+      return actionTasks({ ...publication, name: "" }, id, from, context);
     case "amqp":
       return [
         messageTask(
@@ -1148,6 +1180,7 @@ export const GenerateFlow = (
   const used = CredentialUses(pipeline);
   const problems = [
     ...FindUnknownBlocks(pipeline),
+    ...FindConnectorProblems(pipeline),
     ...FindKestraExpressions(pipeline),
     ...used.flatMap((use) => {
       const credential = credentials.get(use.name);

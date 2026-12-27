@@ -134,17 +134,36 @@ export type PipelineAi = {
   maxTokens?: number | null;
 };
 
+/** An operation of a work tool, as a step or as a target. */
+export type PipelineConnectorCall = {
+  blockType: "connector";
+  name?: string | null;
+  system: string;
+  operation: string;
+  /** Empty: the default address of the system. */
+  url?: string | null;
+  credential?: string | null;
+  /** By field: a text, or `{ jsonata }`. */
+  values?: Record<string, string | { jsonata: string }> | null;
+  acceptStatuses?: number[] | null;
+};
+
+type HttpStep = {
+  blockType: "http";
+  method: (typeof STEP_HTTP_METHODS)[number];
+  responseFormat: (typeof RESPONSE_FORMATS)[number];
+  acceptStatuses?: number[] | null;
+  pages?: PipelinePages | null;
+} & PipelineHttpRequest;
+
+export type PipelineHttpStep = Conditional & { name: string } & HttpStep;
+
 /** A step that does one thing; the only ones that "for each" can repeat. */
 export type PipelineActionStep = Conditional & { name: string } & (
     | { blockType: "jsonata"; expression: string }
-    | ({
-        blockType: "http";
-        method: (typeof STEP_HTTP_METHODS)[number];
-        responseFormat: (typeof RESPONSE_FORMATS)[number];
-        acceptStatuses?: number[] | null;
-        pages?: PipelinePages | null;
-      } & PipelineHttpRequest)
+    | HttpStep
     | ({ blockType: "ai" } & PipelineAi)
+    | Omit<PipelineConnectorCall, "name">
   );
 
 export type PipelineForEachStep = Conditional & {
@@ -167,6 +186,7 @@ export type PipelinePublication = Conditional &
         blockType: "http";
         method: (typeof HTTP_METHODS)[number];
       } & PipelineHttpRequest)
+    | PipelineConnectorCall
     | {
         blockType: "amqp";
         exchange?: string | null;
@@ -271,9 +291,16 @@ export const FixedUrlProblem = (url: string): string | null =>
       ? EXPRESSION_REFUSED
       : null;
 
-const ITEM_STEP_TYPES = ["jsonata", "http", "ai"];
+const ITEM_STEP_TYPES = ["jsonata", "http", "connector", "ai"];
 const STEP_TYPES = [...ITEM_STEP_TYPES, "forEach"];
-const PUBLICATION_TYPES = ["mzinga", "http", "amqp", "kafka", "email"];
+const PUBLICATION_TYPES = [
+  "mzinga",
+  "http",
+  "connector",
+  "amqp",
+  "kafka",
+  "email",
+];
 
 /** Mzinga would save a block of an unknown type as an empty one. */
 export const FindUnknownBlocks = (pipeline: any): Problem[] => {
@@ -302,6 +329,8 @@ const titleOf = (block: any): string | undefined => {
       return block.routingKey || block.exchange;
     case "kafka":
       return block.topic;
+    case "connector":
+      return block.name || `${block.system}: ${block.operation}`;
     case "email":
       return (Array.isArray(block.to) ? block.to : []).join(", ");
     default:
@@ -333,7 +362,9 @@ export const ValidatePublications = (
   }
   const callsApi = (list: any): boolean =>
     Array.isArray(list) &&
-    list.some((s) => s?.blockType === "http" || callsApi(s?.steps));
+    list.some(
+      (s) => ["http", "connector"].includes(s?.blockType) || callsApi(s?.steps),
+    );
   return count > 0 || callsApi(steps)
     ? true
     : "Add a target, or a step that calls an API.";
