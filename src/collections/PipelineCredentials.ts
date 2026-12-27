@@ -20,6 +20,7 @@ import {
   CredentialType,
   HasAiAddress,
   NeedsAdminForAddress,
+  NeedsAdminForStorage,
   NewInternalServers,
   PIPELINE_CREDENTIALS_SLUG,
   SecretNamesOf,
@@ -28,7 +29,9 @@ import {
   ValidateAiAddress,
   ValidateAiModels,
   ValidateBootstrapServers,
+  ValidateBuckets,
   ValidateHosts,
+  ValidateRegion,
   ValidateSendName,
   ValidateServer,
   ValidateTokenPath,
@@ -119,6 +122,15 @@ export const TakeCredentialSecrets: CollectionBeforeValidateHook = ({
                   field: "address",
                   message:
                     "Only an admin can set the server of an AI credential, because it may be an internal one.",
+                },
+              ]
+            : []),
+          ...(NeedsAdminForStorage(taken.data, existing)
+            ? [
+                {
+                  field: "storageAddress",
+                  message:
+                    "Only an admin can set another server for S3, because it may be an internal one.",
                 },
               ]
             : []),
@@ -324,6 +336,22 @@ const aiProvider = (value: unknown): true | string => {
     : valid;
 };
 
+/** The tenant's list of allowed servers counts for the clouds' own ones too. */
+const cloudServers = ({ type, region, ...data }: any): true | string => {
+  const [storage, ai] = {
+    aws: [
+      `s3.${region}.amazonaws.com`,
+      `bedrock-runtime.${region}.amazonaws.com`,
+    ],
+    google: ["storage.googleapis.com", `${region}-aiplatform.googleapis.com`],
+    alibaba: [`oss-${region}.aliyuncs.com`],
+  }[type as "aws" | "google" | "alibaba"];
+  return allowedServers(() => true)([
+    ...(data.buckets?.length && !data.storageAddress ? [storage] : []),
+    ...(data.models?.length && region && ai ? [ai] : []),
+  ]);
+};
+
 /** Taken out by TakeCredentialSecrets, so the database never has a value. */
 const secret = (
   name: string,
@@ -446,6 +474,10 @@ const PipelineCredentials: CollectionConfig = {
         kafka: "Kafka connection",
         smtp: "Mail server",
         ai: "AI provider",
+        aws: "Amazon Web Services: S3, Bedrock",
+        google: "Google Cloud: Cloud Storage, Vertex AI",
+        "azure-storage": "Azure Blob Storage",
+        alibaba: "Alibaba Cloud: OSS",
       } satisfies Record<CredentialType, string>),
       admin: { description: "It can't be changed later." },
     },
@@ -490,10 +522,90 @@ const PipelineCredentials: CollectionConfig = {
         hasMany: true,
         admin: {
           description:
-            "The models that pipelines may use, as the provider writes them. With Azure: the names of the deployments. The first is used when a step names none.",
+            "The models that pipelines may use, as the provider writes them. With Azure: the names of the deployments. With Bedrock: IDs of models or inference profiles. The first is used when a step names none.",
         },
       },
-      ValidateAiModels,
+      (value, data) =>
+        ["aws", "google"].includes(data?.type) && !value?.length
+          ? true
+          : ValidateAiModels(value),
+    ),
+    plain({ name: "accountName", label: "Storage account" }, (value) => {
+      const valid = typeof value === "string" && /^[a-z0-9]{3,24}$/.test(value);
+      return valid
+        ? allowedServers(() => true)(`${value}.blob.core.windows.net`)
+        : "Use the name of the storage account: 3 to 24 small letters and digits.";
+    }),
+    plain(
+      {
+        name: "storageAccess",
+        label: "Sign in with",
+        type: "select",
+        defaultValue: "key",
+        options: options({ key: "Account key", sas: "SAS token" }),
+        admin: {
+          description:
+            "An account key opens everything in the storage account. A SAS token can be limited to one container and to a time.",
+        },
+      },
+      oneOf("key", "sas"),
+    ),
+    plain({ name: "accessKeyId", label: "Access key ID" }, (value) =>
+      typeof value === "string" && /^[A-Za-z0-9._-]{3,128}$/.test(value)
+        ? true
+        : "Use the ID of the access key.",
+    ),
+    secret("secretAccessKey", "Secret access key", "aws", "alibaba"),
+    secret(
+      "serviceAccount",
+      "Key file of the service account (JSON)",
+      "google",
+    ),
+    plain({
+      name: "projectId",
+      label: "Project",
+      admin: { readOnly: true, description: "From the key file." },
+    }),
+    plain({
+      name: "clientEmail",
+      label: "Service account",
+      admin: { readOnly: true, description: "From the key file." },
+    }),
+    plain(
+      {
+        name: "region",
+        admin: {
+          description:
+            "Of the buckets and models, e.g. eu-west-1 (AWS), europe-west1 (Google) or eu-central-1 (Alibaba). Google needs it only for Vertex AI.",
+        },
+      },
+      (value, data) => {
+        const valid =
+          data?.type === "google" && !value ? true : ValidateRegion(value);
+        return valid === true ? cloudServers(data) : valid;
+      },
+    ),
+    plain(
+      {
+        name: "storageAddress",
+        label: "Address of another S3 server",
+        admin: {
+          description:
+            "Optional. For storage that works like S3, e.g. https://s3.example.com. Only an admin can set it.",
+        },
+      },
+      (value) => (value ? signInUrl(value) : true),
+    ),
+    plain(
+      {
+        name: "buckets",
+        label: "Buckets or containers",
+        hasMany: true,
+        admin: {
+          description: "The only ones that pipelines may use.",
+        },
+      },
+      ValidateBuckets,
     ),
     plain(
       {
@@ -630,6 +742,7 @@ const PipelineCredentials: CollectionConfig = {
         : required(value),
     ),
     secret("password", "Password", "basic", "amqp", "kafka", "smtp"),
+    secret("storageKey", "Account key or SAS token", "azure-storage"),
     secret("token", "Token", "bearer"),
     secret("apiKey", "Key", "api-key", "ai"),
     secretList(

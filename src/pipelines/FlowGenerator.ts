@@ -16,6 +16,11 @@ import {
   OneFile,
 } from "./FileTasks";
 import {
+  awsConnection,
+  googleConnection,
+  storageStepTasks,
+} from "./StorageTasks";
+import {
   asText,
   bare,
   FLOW_NAMESPACE,
@@ -562,6 +567,14 @@ const aiProvider = (credential: CredentialDoc, model?: string | null) => {
   const provider = c.provider as AiProvider;
   const hasKey = (credential.storedSecrets || []).includes("apiKey");
   const address = c.address && String(c.address).replace(/\/+$/, "");
+  if (credential.type === "google") {
+    return {
+      type: "io.kestra.plugin.ai.provider.GoogleVertexAI",
+      modelName: model || c.models?.[0],
+      location: c.region,
+      ...googleConnection(credential),
+    };
+  }
   return {
     type: `io.kestra.plugin.ai.provider.${AI_PLUGIN[provider]}`,
     modelName: model || c.models?.[0],
@@ -620,10 +633,30 @@ const aiTasks = (
     },
   };
   // Some models write JSON between ``` marks.
-  const json = `(${call}.extractedJson ?? '') | replace({'^\\s*\\x60{3}[a-z]*\\s*': '', '\\s*\\x60{3}\\s*$': ''}, regexp=true)`;
+  const credential = context.credentials.get(step.credential);
+  // Bedrock has a task of its own: with the AI plugin there is no region.
+  const isBedrock = credential.type === "aws";
+  const out = isBedrock
+    ? {
+        ask: "content",
+        classify: "content",
+        extract: "content",
+        reason: `(${call}.stopReason ?? '') == 'max_tokens'`,
+        model: `${call}.modelId`,
+        tokens: `(${call}.inputTokens ?? 0) + (${call}.outputTokens ?? 0)`,
+      }
+    : {
+        ask: "textOutput",
+        classify: "classification",
+        extract: "extractedJson",
+        reason: `(${call}.finishReason ?? '') == 'LENGTH'`,
+        model: `${call}.modelName`,
+        tokens: `${call}.tokenUsage.totalTokenCount ?? 0`,
+      };
+  const json = `(${call}.${out.extract} ?? '') | replace({'^\\s*\\x60{3}[a-z]*\\s*': '', '\\s*\\x60{3}\\s*$': ''}, regexp=true)`;
   const answer = {
-    ask: `${call}.textOutput`,
-    classify: `${call}.classification`,
+    ask: `${call}.${out.ask}`,
+    classify: `${call}.${out.classify}`,
     extract: `fromJson(${json})`,
   }[step.task];
   const checked = {
@@ -655,31 +688,42 @@ const aiTasks = (
     ),
     {
       id: `${id}_call`,
-      type: TYPE[step.task],
-      provider: aiProvider(
-        context.credentials.get(step.credential),
-        step.model,
-      ),
-      ...tasks[step.task],
-      configuration: { maxToken: step.maxTokens || DEFAULT_AI_TOKENS },
+      ...(isBedrock
+        ? {
+            type: TYPE.bedrock,
+            ...awsConnection(credential),
+            modelId: step.model || (credential.models as string[])?.[0],
+            system:
+              step.task === "ask"
+                ? step.instructions
+                : (tasks[step.task] as any).systemMessage,
+            messages: [{ role: "user", content: data }],
+            inferenceConfig: { maxTokens: step.maxTokens || DEFAULT_AI_TOKENS },
+          }
+        : {
+            type: TYPE[step.task],
+            provider: aiProvider(credential, step.model),
+            ...tasks[step.task],
+            configuration: { maxToken: step.maxTokens || DEFAULT_AI_TOKENS },
+          }),
       timeout: AI_TIMEOUT,
       retry: AI_RETRY,
     },
     jsonata(
       `${id}_check`,
-      `{{ {'reason': (${call}.finishReason ?? '')} | toJson }}`,
+      "{}",
       `$error("The answer of the AI was cut off: allow a longer one.")`,
     ),
     jsonata(
       id,
-      `{"input": ${from}, "answer": {{ ${answer} | toJson }}, "model": {{ (${call}.modelName ?? '') | toJson }}, "tokens": {{ ${call}.tokenUsage.totalTokenCount ?? 0 }}}`,
+      `{"input": ${from}, "answer": {{ ${answer} | toJson }}, "model": {{ (${out.model} ?? '') | toJson }}, "tokens": {{ ${out.tokens} }}}`,
       asText(
         `$input := input; $checked := ${checked}; $model := model; $tokens := tokens; ${object('"input": $input, "answer": $checked, "model": $model, "tokens": $tokens')}`,
       ),
     ),
   ].map((task) =>
     task.id === `${id}_check`
-      ? { ...task, runIf: `{{ (${call}.finishReason ?? '') == 'LENGTH' }}` }
+      ? { ...task, runIf: `{{ ${out.reason} }}` }
       : task,
   );
 };
@@ -768,6 +812,15 @@ const actionTasks = (
       key: stepKey(id, context, item),
       correlation: context.correlation,
     });
+  }
+  if (step.blockType === "storage") {
+    return storageStepTasks(
+      step,
+      id,
+      from,
+      context.credentials.get(step.credential),
+      context.pipelineId,
+    );
   }
   return httpStepTasks(step, id, from, context, item);
 };

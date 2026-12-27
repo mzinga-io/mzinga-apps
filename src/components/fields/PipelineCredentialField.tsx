@@ -12,7 +12,7 @@ import {
   CredentialDoc,
   CredentialMismatch,
   CredentialUse,
-  IsHttpCredential,
+  FitsUse,
   PIPELINE_CREDENTIALS_SLUG,
 } from "../../pipelines/CredentialModel";
 import { ConnectorUrl } from "../../pipelines/connectors";
@@ -43,9 +43,6 @@ const load = (url: string): Promise<CredentialDoc[]> => {
   return shared;
 };
 
-const kindOf = (credential: CredentialDoc): string =>
-  IsHttpCredential(credential.type) ? "http" : credential.type;
-
 /**
  * Chooses a pipeline credential that fits: the right kind and, for a request,
  * one that may be sent to its server. The stored value is the name.
@@ -75,6 +72,9 @@ const PipelineCredentialField: React.FC<Props> = (props) => {
       system: fields[sibling("system")]?.value,
       url: fields[sibling("url")]?.value,
     }),
+  );
+  const bucket = useFormFields(
+    ([fields]) => fields[sibling("bucket")]?.value as string,
   );
   const kind = custom?.kind === "trigger" ? triggerType : custom?.kind;
   const list = `${config.serverURL}${config.routes.api}/${PIPELINE_CREDENTIALS_SLUG}?limit=0&pagination=false&depth=0&sort=name`;
@@ -107,10 +107,16 @@ const PipelineCredentialField: React.FC<Props> = (props) => {
   const { options, warning } = useMemo(() => {
     const problem = (credential: CredentialDoc) =>
       CredentialMismatch(
-        { name: credential.name, kind, url, field: name } as CredentialUse,
+        {
+          name: credential.name,
+          kind,
+          url,
+          bucket,
+          field: name,
+        } as CredentialUse,
         credential,
       );
-    const right = (credentials || []).filter((c) => kindOf(c) === kind);
+    const right = (credentials || []).filter((c) => FitsUse(c.type, kind));
     // Before the URL is there, every credential could fit.
     const fitting = right.filter(
       (c) => (kind === "http" && !url) || !problem(c),
@@ -130,10 +136,14 @@ const PipelineCredentialField: React.FC<Props> = (props) => {
             : !right.length
               ? "There is no credential of this kind yet."
               : !fitting.length
-                ? "No credential may be sent to this server. Add the server to a credential, or make a new one."
+                ? kind === "storage"
+                  ? "No credential allows this bucket. Add it to a credential, or make a new one."
+                  : kind === "http"
+                    ? "No credential may be sent to this server. Add the server to a credential, or make a new one."
+                    : "No credential names models. Add them to a credential, or make a new one."
                 : null,
     };
-  }, [credentials, custom?.optional, kind, name, url, value]);
+  }, [bucket, credentials, custom?.optional, kind, name, url, value]);
 
   return (
     <div

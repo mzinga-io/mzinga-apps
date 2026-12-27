@@ -1036,8 +1036,8 @@ A pipeline says what starts a run, how the data is transformed and where the res
 | Part | Choices |
 |---|---|
 | `trigger` | `event` (records created, updated or deleted in a collection), `schedule` (cron), `amqp` (queue), `kafka` (topic). Optional `condition`: a JSONata expression that must be true |
-| `steps` | Up to 20, one after the other: `jsonata` (a [JSONata](https://docs.jsonata.org) transformation), `http` (calls an API and passes the answer on), `connector` (a [work tool](#work-tools)), `ai` (asks an [AI model](#ai-steps)), `file` (works with [files](#files-in-pipelines)) or `forEach` (runs steps [for each item of a list](#for-each-item-of-a-list)) |
-| `publications` | Up to ten, or none when a step calls an API or saves a file: `mzinga` (a collection with an [external ID](#bulk-upsert-by-external-id)), `http`, `amqp`, `kafka`, `email` |
+| `steps` | Up to 20, one after the other: `jsonata` (a [JSONata](https://docs.jsonata.org) transformation), `http` (calls an API and passes the answer on), `connector` (a [work tool](#work-tools)), `ai` (asks an [AI model](#ai-steps)), `file` (works with [files](#files-in-pipelines)), `storage` (files in the [storage of a cloud](#cloud-storage)) or `forEach` (runs steps [for each item of a list](#for-each-item-of-a-list)) |
+| `publications` | Up to ten, or none when a step calls an API, saves a file or changes one in a cloud: `mzinga` (a collection with an [external ID](#bulk-upsert-by-external-id)), `http`, `amqp`, `kafka`, `email` |
 | `onError` | Email addresses to notify |
 
 ```json
@@ -1151,6 +1151,40 @@ The next step always gets `input` too: what this step got.
 - **Rights:** the API client **Kestra pipelines** needs a role that may read or write the collection, also for private files. The types of files that the collection accepts apply.
 - **Limits:** 100 MB for a file, 5 MB for content that is read, 1,000 files in a zip file. Mzinga itself accepts files up to `UPLOADS_FILE_SIZE_BYTES`, 5 MB by default.
 
+### Cloud storage
+
+The step **Cloud storage** works with files in Amazon S3, Google Cloud Storage, Azure Blob Storage and Alibaba Cloud OSS. The type of its credential says which one it is.
+
+| `task` | What | The next step gets |
+| --- | --- | --- |
+| `list` | The files whose names start with `prefix`, folders included | `found`: a list of `{ name, size, modified }` |
+| `read` | Takes the file `key` | `file`, as in [Files in pipelines](#files-in-pipelines) |
+| `write` | Writes `file` under the name `key`. A file with the same name is replaced | `stored`: `{ bucket, name }` |
+| `delete` | Deletes the file `key` | `deleted`: its name |
+
+Every CSV file in a folder becomes documents of a collection:
+
+```json
+{
+  "steps": [
+    { "blockType": "storage", "name": "Look for files", "task": "list", "credential": "aws-reports", "bucket": "example-reports", "prefix": "\"incoming/\"" },
+    { "blockType": "forEach", "name": "Each file", "items": "found", "steps": [
+      { "blockType": "storage", "name": "Take it", "task": "read", "credential": "aws-reports", "bucket": "example-reports" },
+      { "blockType": "file", "name": "Read it", "task": "read", "readFormat": "csv" }
+    ] },
+    { "blockType": "jsonata", "name": "All rows", "expression": "[results.content]" }
+  ],
+  "publications": [{ "blockType": "mzinga", "collectionSlug": "orders" }]
+}
+```
+
+- **Names:** `key`, `prefix` and `file` are JSONata. Without `key`, `write` uses the name of the file; `read` and `delete` use `name`, which each item of `found` has.
+- **Long lists:** the step fails when it finds 1,000 files or more, instead of returning a part of them. Name a longer `prefix` then.
+- **Google:** names with a plus sign are refused, because Kestra would use a file with a space in its place.
+- **Errors** are repeated up to five times, for about a minute, also when a file doesn't exist. An attempt may take ten minutes.
+- **Size:** there is no limit for a file that is read. It goes through the disk of Kestra, so use `size` in a condition when files can be very large.
+- **Credentials:** see [below](#pipeline-credentials). They name the buckets that pipelines may use.
+
 ### For each item of a list
 
 ```json
@@ -1251,6 +1285,7 @@ The credential has the type `ai`: the provider, its key and the `models` that pi
 | `openai`, `gemini`, `anthropic`, `mistral` | none                                                                                     |
 | `azure-openai`                             | the endpoint of the resource; `models` are the names of the deployments                  |
 | `ollama`                                   | e.g. `http://ollama.example.com:11434`; no key                                           |
+| Amazon Bedrock, Google Vertex AI | a credential of type `aws` or `google` with `models` and a `region`, instead of one of type `ai` |
 | `compatible`                               | any server with an OpenAI-compatible API, such as vLLM, up to `/v1`; the key is optional |
 
 Only `admin` can set the address for `ollama` and `compatible`: it may be an internal server, and Kestra's block on internal addresses doesn't cover AI calls. `HOOKS_ALLOWED_URL_PATTERNS` counts for all providers.
@@ -1313,6 +1348,11 @@ The **Pipeline credentials** collection (`/api/pipeline-credentials`) holds what
 | `oauth2` | OAuth 2.0 client credentials: every run asks `tokenUrl` for a token |
 | `login` | A login request: every run sends `loginFields` to `loginUrl` and uses the token from the answer |
 | `amqp`, `kafka`, `smtp` | The connection to a broker or mail server |
+| `ai` | The key of an [AI provider](#ai-steps) |
+| `aws` | An access key, for S3 and Bedrock |
+| `google` | The key file of a service account, for Cloud Storage and Vertex AI |
+| `azure-storage` | The key of a storage account, or a SAS token |
+| `alibaba` | An access key, for OSS |
 
 For an API that gives a new token for a user name and password:
 
@@ -1340,6 +1380,8 @@ Pipelines then only name it: `"credential": "orders-api"`. With `"tokenIn": "hea
 - **Secret values are never stored in the database and never returned.** They go to the Kubernetes Secret that Kestra reads. `storedSecrets` says which ones have a value. Leave a secret out of an update to keep it.
 - **Saving a secret restarts Kestra**, which takes about a minute. Other changes don't.
 - **Servers:** a credential is only sent to its `hosts` (`api.example.com`, or `*.example.com` for the names below it); a pipeline that names another server is refused. Adding a server, or changing where a token is requested or which broker is used, needs the secrets again.
+- **Clouds:** `buckets` and `models` are the only ones that pipelines may use; an `aws` or `google` credential needs at least one of the two. Give the key no more rights than that. With `storageAddress`, an `aws` credential works with another server that speaks S3, such as MinIO; only `admin` can set it.
+- **Google:** from the key file, Mzinga keeps only what signing in needs, and always signs in at Google. Files for other kinds of accounts are refused.
 - **Internal servers:** only `admin` can name an internal server for `amqp`, `kafka` and `smtp`: a private address, a name without a domain, or one that ends with `.local`, `.internal` or `.svc`. Kestra's block on internal addresses covers HTTP only; the network policy of the Helm chart protects the rest.
 - `HOOKS_ALLOWED_URL_PATTERNS` counts for every server of a credential, brokers and mail servers included.
 - `name` and `type` can't be changed. A credential that a pipeline uses can't be deleted (`409`).

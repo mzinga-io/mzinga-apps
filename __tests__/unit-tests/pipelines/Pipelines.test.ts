@@ -478,6 +478,7 @@ describe("pipelines", () => {
       "connector",
       "ai",
       "file",
+      "storage",
     ]);
     expect(inner).toMatchObject({ required: true, minRows: 1, maxRows: 10 });
     const items = forEach.fields.find((f: any) => f.name === "items").validate;
