@@ -25,7 +25,10 @@ import {
   ValidateCollectionSlug,
 } from "../fields/CollectionSlugField";
 import { GetIngestionSettings } from "../ingestion/IngestionSettings";
-import { PIPELINE_CREDENTIALS_SLUG } from "../pipelines/CredentialModel";
+import {
+  PIPELINE_CREDENTIALS_SLUG,
+  ValidateBucket,
+} from "../pipelines/CredentialModel";
 import { ActivationOf, PipelineState } from "../pipelines/PipelineState";
 import { MZingaLogger } from "../utils/MZingaLogger";
 import {
@@ -39,6 +42,7 @@ import { CredentialProblems } from "../pipelines/PipelineCredentialCheck";
 import {
   AI_TASKS,
   AiTask,
+  StorageTask,
   CleanTrigger,
   CONTENT_TYPES,
   CREATE_FORMATS,
@@ -365,7 +369,7 @@ const forTrigger =
 
 /** `kind`: the credentials offered; "trigger" follows the trigger's type. */
 const credentialField = (
-  kind: "http" | "amqp" | "kafka" | "smtp" | "ai" | "trigger",
+  kind: "http" | "amqp" | "kafka" | "smtp" | "ai" | "storage" | "trigger",
   required: boolean,
   description?: string,
   field: Partial<TextField> = {},
@@ -957,7 +961,11 @@ const actionSteps: Block[] = [
             "The next step gets { input, answer, model, tokens }: what this step got, and the answer as a text, a class or an object with the fields.",
         },
       },
-      credentialField("ai", true, "The provider. The text is sent there."),
+      credentialField(
+        "ai",
+        true,
+        "The provider. The text is sent there. For Amazon Bedrock and Google Vertex AI, a credential of that cloud with models.",
+      ),
       {
         name: "model",
         type: "text",
@@ -1055,6 +1063,75 @@ const actionSteps: Block[] = [
       { name: "name", type: "text", required: true, maxLength: 120 },
       stepCondition,
       ...fileFields,
+    ],
+  },
+  {
+    slug: "storage",
+    interfaceName: "PipelineStorageStep",
+    labels: { singular: "Cloud storage", plural: "Cloud storage" },
+    fields: [
+      { name: "name", type: "text", required: true, maxLength: 120 },
+      stepCondition,
+      {
+        name: "task",
+        label: "What to do",
+        type: "select",
+        required: true,
+        defaultValue: "read",
+        options: [
+          { label: "List files", value: "list" },
+          { label: "Read a file", value: "read" },
+          { label: "Write a file", value: "write" },
+          { label: "Delete a file", value: "delete" },
+        ] satisfies { label: string; value: StorageTask }[],
+        admin: {
+          description:
+            "The next step gets input, which is what this step got, and: found, a list of { name, size, modified }; file; stored; or deleted.",
+        },
+      },
+      credentialField(
+        "storage",
+        true,
+        "Of Amazon S3, Google Cloud, Azure or Alibaba Cloud: it says which one is used.",
+      ),
+      {
+        name: "bucket",
+        label: "Bucket or container",
+        type: "text",
+        required: true,
+        validate: ValidateBucket as any,
+        admin: { description: "One that the credential allows." },
+      },
+      {
+        ...optionalJsonata(
+          "prefix",
+          "Names start with (JSONata)",
+          'Optional. E.g. "invoices/2026/". Empty: every file. The step fails when there are more than 1,000.',
+        ),
+        admin: {
+          description:
+            'Optional. E.g. "invoices/2026/". Empty: every file. The step fails when there are more than 1,000.',
+          components: { Field: JsonataField },
+          condition: (_, step) => step?.task === "list",
+        },
+      } as Field,
+      {
+        ...optionalJsonata("file", "File (JSONata)", ""),
+        admin: {
+          description: "Empty: file, from the step before.",
+          components: { Field: JsonataField },
+          condition: (_, step) => step?.task === "write",
+        },
+      } as Field,
+      {
+        ...optionalJsonata("key", "Name in the storage (JSONata)", ""),
+        admin: {
+          description:
+            'With its folders, e.g. "reports/" & file.name. Empty: to write, the name of the file; otherwise name, as in each item of found. Writing replaces a file with the same name.',
+          components: { Field: JsonataField },
+          condition: (_, step) => step?.task !== "list",
+        },
+      } as Field,
     ],
   },
 ];

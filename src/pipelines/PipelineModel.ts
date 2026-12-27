@@ -78,6 +78,10 @@ export const FILE_TASKS = [
   "zip",
   "unzip",
 ] as const;
+/** What a step does in the storage of a cloud. */
+export const STORAGE_TASKS = ["list", "read", "write", "delete"] as const;
+export type StorageTask = (typeof STORAGE_TASKS)[number];
+export const MAX_FOUND = 1_000;
 export type FileTask = (typeof FILE_TASKS)[number];
 /** What a step can create, by the end of the file name. */
 export const CREATE_FORMATS = [
@@ -207,6 +211,21 @@ export type PipelineFile = {
   data?: string | null;
 };
 
+/** Files in S3, Azure Blob Storage, Google Cloud Storage or Alibaba OSS. */
+export type PipelineStorage = {
+  task: StorageTask;
+  /** Says which cloud it is. */
+  credential: string;
+  /** Bucket or container. */
+  bucket: string;
+  /** JSONata, read, write, delete: the name there, with its folders. */
+  key?: string | null;
+  /** JSONata, list: how the names start. */
+  prefix?: string | null;
+  /** JSONata, write: the file; empty: `file`. */
+  file?: string | null;
+};
+
 /** An operation of a work tool, as a step or as a target. */
 export type PipelineConnectorCall = {
   blockType: "connector";
@@ -237,6 +256,7 @@ export type PipelineActionStep = Conditional & { name: string } & (
     | HttpStep
     | ({ blockType: "ai" } & PipelineAi)
     | ({ blockType: "file" } & PipelineFile)
+    | ({ blockType: "storage" } & PipelineStorage)
     | Omit<PipelineConnectorCall, "name">
   );
 
@@ -367,7 +387,14 @@ export const FixedUrlProblem = (url: string): string | null =>
       ? EXPRESSION_REFUSED
       : null;
 
-const ITEM_STEP_TYPES = ["jsonata", "http", "connector", "ai", "file"];
+const ITEM_STEP_TYPES = [
+  "jsonata",
+  "http",
+  "connector",
+  "ai",
+  "file",
+  "storage",
+];
 const STEP_TYPES = [...ITEM_STEP_TYPES, "forEach"];
 const PUBLICATION_TYPES = [
   "mzinga",
@@ -442,6 +469,7 @@ export const ValidatePublications = (
       (s) =>
         ["http", "connector"].includes(s?.blockType) ||
         (s?.blockType === "file" && s.task === "save") ||
+        (s?.blockType === "storage" && ["write", "delete"].includes(s.task)) ||
         callsApi(s?.steps),
     );
   return count > 0 || callsApi(steps)
