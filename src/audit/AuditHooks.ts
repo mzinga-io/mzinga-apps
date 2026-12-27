@@ -8,10 +8,22 @@ import {
   Diff,
   RecordAudit,
 } from "./AuditLog";
+import type { AuditChange } from "./AuditLog";
+import { AuditActions, CreateAfterAuthEvent } from "./AuthEvents";
 
 export type AuditSettings = {
-  /** Fields to record; every field when missing. */
+  /** Fields to record; every field when missing. A change to others only gives no entry. */
   only?: string[];
+  /**
+   * Fields recorded with their values; every field when missing. The others
+   * are recorded by name: content can hold personal data, and an entry can't
+   * be corrected or erased.
+   */
+  values?: string[];
+  /** Fields that don't count as a change: Mzinga writes them by itself. */
+  ignore?: string[];
+  /** Whether a change is an administration action (AO7). */
+  administration?: (operation: string, changes: AuditChange[]) => boolean;
   /** Details added to the entry, from the document before and after the change. */
   details?: (before: any, after: any) => Record<string, unknown> | undefined;
 };
@@ -40,10 +52,21 @@ const DefinitionDetails = (before: any, after: any) => {
   return definitionChanges.length ? { definitionChanges } : undefined;
 };
 
-/**
- * Administration collections whose changes are recorded (decision AO1). For
- * `users` only role assignments are recorded.
- */
+/** Written by a login, a failed login or a password reset, never by a person. */
+const ACCOUNT_STATE_FIELDS = [
+  "hash",
+  "lockUntil",
+  "loginAttempts",
+  "oidcLastSync",
+  "resetPasswordExpiration",
+  "resetPasswordToken",
+  "salt",
+  "_verificationToken",
+];
+
+const ACCOUNT_RIGHTS_FIELDS = new Set(["roles", "apiKey", "enableAPIKey"]);
+
+/** Administration collections (decision AO1): recorded with values. */
 export const AuditedCollections = (): Record<string, AuditSettings> => ({
   [Slugs.Roles]: {},
   [Slugs.ApiClients]: {},
@@ -53,13 +76,51 @@ export const AuditedCollections = (): Record<string, AuditSettings> => ({
   [Slugs.Pipelines]: {},
   // Secret values are taken out before any hook that sees the document.
   [Slugs.PipelineCredentials]: {},
+  // The scheduler stores the time of each run.
+  [Slugs.ScheduledTasks]: { ignore: ["lastExecution"] },
   [Slugs.GetCollections()]: {},
   [Slugs.CustomEntities]: {
     only: DEFINITION_FIELDS,
     details: DefinitionDetails,
   },
-  [Slugs.Users]: { only: ["roles"] },
+  // Accounts and their rights are administration, a new phone number isn't.
+  [Slugs.Users]: {
+    values: ["roles", "enableAPIKey"],
+    administration: (operation, changes) =>
+      operation !== "update" ||
+      changes.some(({ field }) => ACCOUNT_RIGHTS_FIELDS.has(field)),
+  },
 });
+
+/** Every other collection (decision AO7). `_status` says that it was published. */
+const CONTENT: AuditSettings = {
+  values: ["_status"],
+  administration: () => false,
+};
+
+/** Mzinga's own technical records, and the audit log itself. */
+export const NOT_AUDITED = new Set<string>([
+  AUDIT_LOG_SLUG,
+  "admin-instances",
+  "payload-migrations",
+  "payload-preferences",
+]);
+
+export const SettingsOf = (collection: {
+  auth?: unknown;
+  slug: string;
+}): AuditSettings | undefined => {
+  if (NOT_AUDITED.has(collection.slug)) {
+    return undefined;
+  }
+  const settings = AuditedCollections()[collection.slug] || CONTENT;
+  return collection.auth
+    ? {
+        ...settings,
+        ignore: [...(settings.ignore || []), ...ACCOUNT_STATE_FIELDS],
+      }
+    : settings;
+};
 
 const MARK = Symbol.for("mzinga.audit");
 
@@ -74,43 +135,93 @@ const MergeDetails = (
   return given || own ? { ...own, ...given } : undefined;
 };
 
+/** The changes as recorded: without ignored fields, values only where wanted. */
+const Changes = (before: any, after: any, settings: AuditSettings) =>
+  Diff(before, after, settings.only)
+    .filter(({ field }) => !settings.ignore?.includes(field))
+    .map((change) =>
+      !settings.values || settings.values.includes(change.field)
+        ? change
+        : { field: change.field },
+    );
+
+/** Key in the request context: ids of the accounts whose password changes. */
+const PASSWORDS_CONTEXT = "mzingaAuditPasswords";
+
+/**
+ * Core takes the password out of the data before the hooks that run after the
+ * change, so it is noted here.
+ */
+export const NotePassword = ({ data, operation, originalDoc, req }: any) => {
+  if (
+    operation === "update" &&
+    typeof data?.password === "string" &&
+    data.password &&
+    req
+  ) {
+    req.context = req.context || {};
+    const ids: Set<string> = (req.context[PASSWORDS_CONTEXT] =
+      req.context[PASSWORDS_CONTEXT] || new Set<string>());
+    ids.add(`${originalDoc?.id}`);
+  }
+  return data;
+};
+
+const RecordPassword = async (slug: string, args: any) => {
+  const { doc, req } = args;
+  const ids: Set<string> | undefined = req?.context?.[PASSWORDS_CONTEXT];
+  if (!ids?.delete(`${doc?.id}`)) {
+    return;
+  }
+  const own =
+    req.user?.collection === slug && String(req.user.id) === String(doc.id);
+  await RecordAudit(
+    req.payload,
+    {
+      action: AuditActions.PasswordChanged,
+      collection: slug,
+      documentId: doc.id,
+      // Setting someone else's password is administration.
+      administration: !own,
+    },
+    { req, context: args.context },
+  );
+};
+
 export const CreateAfterChange =
-  (slug: string, only?: string[], details?: AuditSettings["details"]) =>
+  (slug: string, settings: AuditSettings = {}) =>
   async (args: any) => {
     const { doc, previousDoc, operation, req } = args;
-    const changes =
-      operation === "create"
-        ? Diff(undefined, doc, only)
-        : Diff(previousDoc, doc, only);
-    if (only && !changes.length && !fromContext(args, AUDIT_ACTION_CONTEXT)) {
-      return doc;
+    const before = operation === "create" ? undefined : previousDoc;
+    const changes = Changes(before, doc, settings);
+    const named = fromContext(args, AUDIT_ACTION_CONTEXT);
+    if (changes.length || named || (operation === "create" && !settings.only)) {
+      const administration =
+        Boolean(named) ||
+        (settings.administration?.(operation, changes) ?? true);
+      await RecordAudit(
+        req?.payload,
+        {
+          action: named || operation,
+          collection: slug,
+          documentId: doc?.id,
+          administration,
+          // The fields of new content say nothing that the record doesn't.
+          changes:
+            operation === "create" && settings.values
+              ? changes.filter((change) => "to" in change)
+              : changes,
+          details: MergeDetails(args, settings.details?.(before, doc)),
+        },
+        { req, context: args.context },
+      );
     }
-    if (
-      operation === "update" &&
-      !changes.length &&
-      !fromContext(args, AUDIT_ACTION_CONTEXT)
-    ) {
-      return doc;
-    }
-    await RecordAudit(
-      req?.payload,
-      {
-        action: fromContext(args, AUDIT_ACTION_CONTEXT) || operation,
-        collection: slug,
-        documentId: doc?.id,
-        changes,
-        details: MergeDetails(
-          args,
-          details?.(operation === "create" ? undefined : previousDoc, doc),
-        ),
-      },
-      { req, context: args.context },
-    );
+    await RecordPassword(slug, args);
     return doc;
   };
 
 export const CreateAfterDelete =
-  (slug: string, only?: string[], details?: AuditSettings["details"]) =>
+  (slug: string, settings: AuditSettings = {}) =>
   async (args: any) => {
     const { doc, id, req } = args;
     await RecordAudit(
@@ -119,8 +230,11 @@ export const CreateAfterDelete =
         action: "delete",
         collection: slug,
         documentId: doc?.id ?? id,
-        changes: only ? Diff(doc, undefined, only) : undefined,
-        details: MergeDetails(args, details?.(doc, undefined)),
+        administration: settings.administration?.("delete", []) ?? true,
+        changes: settings.only
+          ? Diff(doc, undefined, settings.only)
+          : undefined,
+        details: MergeDetails(args, settings.details?.(doc, undefined)),
       },
       { req, context: args.context },
     );
@@ -128,36 +242,45 @@ export const CreateAfterDelete =
 
 const appendOnce = (list: unknown, hook: any) => {
   const hooks = Array.isArray(list) ? list : [];
-  return hooks.some((h) => h?.[MARK]) ? hooks : [...hooks, hook];
+  return hooks.some((h) => h?.[MARK])
+    ? hooks
+    : [...hooks, Object.assign(hook, { [MARK]: true })];
 };
 
-/** Adds the audit hooks to the administration collections of the built config. */
+/**
+ * Adds the audit hooks to every collection of the built config, except
+ * Mzinga's own technical records (decision AO7).
+ */
 export const AttachAuditHooks = <T extends CollectionConfig>(
   collections: T[],
 ): T[] => {
-  const audited = AuditedCollections();
   for (const collection of collections) {
-    const settings = audited[collection.slug];
-    if (!settings || collection.slug === AUDIT_LOG_SLUG) {
+    const settings = SettingsOf(collection);
+    if (!settings) {
       continue;
     }
-    const afterChange = Object.assign(
-      CreateAfterChange(collection.slug, settings.only, settings.details),
-      { [MARK]: true },
+    const { slug } = collection;
+    const hooks = (collection.hooks = collection.hooks || {}) as Record<
+      string,
+      unknown
+    >;
+    hooks.afterChange = appendOnce(
+      hooks.afterChange,
+      CreateAfterChange(slug, settings),
     );
-    const afterDelete = Object.assign(
-      CreateAfterDelete(collection.slug, settings.only, settings.details),
-      { [MARK]: true },
+    hooks.afterDelete = appendOnce(
+      hooks.afterDelete,
+      CreateAfterDelete(slug, settings),
     );
-    collection.hooks = collection.hooks || {};
-    collection.hooks.afterChange = appendOnce(
-      collection.hooks.afterChange,
-      afterChange,
-    );
-    collection.hooks.afterDelete = appendOnce(
-      collection.hooks.afterDelete,
-      afterDelete,
-    );
+    if (collection.auth) {
+      hooks.beforeChange = appendOnce(hooks.beforeChange, (args: any) =>
+        NotePassword(args),
+      );
+      hooks.afterAuthEvent = appendOnce(
+        hooks.afterAuthEvent,
+        CreateAfterAuthEvent(),
+      );
+    }
   }
   return collections;
 };

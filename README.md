@@ -277,13 +277,31 @@ A role without capabilities grants nothing on its own: use it in custom entity `
 
 ### Audit log
 
-Mzinga records changes to administration collections and operations in the **Audit log** collection (Admin group, `audit-log`). Nobody can create, change or delete entries through the API, GraphQL or the backoffice, admins included: only Mzinga writes them.
+Mzinga records changes to every collection, logins and operations in the **Audit log** collection (Admin group, `audit-log`). Nobody can create, change or delete entries through the API, GraphQL or the backoffice, admins included: only Mzinga writes them.
 
-- **Recorded:** creates, updates and deletes of roles, API clients, access rules, event subscriptions, DB indexes, pipelines and custom entity definitions; role changes on users; instance restarts; signing secret rotations, test events, delivery replays and reads of delivery bodies.
-- **Each entry:** time, action, collection and document ID, outcome, actor (user, API client or system), origin and correlation ID (from `X-Correlation-Id`, or the trace ID), the changed fields with their old and new values, and details. Secrets (keys, passwords, tokens, signing secrets) are always shown as `[redacted]`. Long values are cut at 300 characters; for custom entity definitions, `details.definitionChanges` lists what changed field by field, and a deletion keeps the whole definition in `details.definition`.
-- **Reading:** admins and roles with **Can read the audit log**, in the backoffice or with `GET /api/management/v1/audit-log` (filters `action`, `collection`, `documentId`, `actor`, `outcome`, `correlationId`, `since`, `until`; newest first) and `GET /api/management/v1/audit-log/:id`. To stream entries to a SIEM, subscribe to the `audit-log` collection like any other.
+- **Changes:** creates, updates and deletes in every collection, custom entities included. Not recorded: Mzinga's own technical records (view preferences, running instances, delivery queue), saves that change nothing, and reads.
+- **Accounts:** `login`, `login-failed`, `logout`, `password-changed`, `password-reset-requested`, `password-reset`, `account-unlocked`, for passwords and single sign-on. Calls with an API key or a bearer token aren't logins; the changes they make are recorded with their name.
+- **Failed logins** name the account only when it exists: the text typed is never recorded. Each instance records up to 60 a minute, then one `login-failed-skipped` entry with the number left out.
+- **Operations:** instance restarts, signing secret rotations, test events, delivery replays, reads of delivery bodies, and pipeline runs started by hand.
+- **Each entry:** time, action, collection and document ID, outcome, actor (user, API client, system or anonymous), origin and correlation ID (from `X-Correlation-Id`, or the trace ID), what changed, and details.
+- **Values:** old and new values are recorded for administration collections, and for `roles` on users. For content, only the names of the changed fields are, because content can hold personal data and an entry can't be corrected. Secrets (keys, passwords, tokens, signing secrets) are always shown as `[redacted]`. Long values are cut at 300 characters; for custom entity definitions, `details.definitionChanges` lists what changed field by field, and a deletion keeps the whole definition in `details.definition`.
+- **Administration entries** (`administration: true`): changes to administration collections, operations, and on users new and deleted accounts, roles, API keys and passwords set by someone else. Entries written before Mzinga apps 2.4 are all administration entries.
+- **Reading:** admins and roles with **Can read the audit log**, in the backoffice, with filters by collection, by type of operation and for administration only. Or with `GET /api/management/v1/audit-log` (filters `action` and `collection`, each with one or more values separated by commas, `administration`, `documentId`, `actor`, `outcome`, `correlationId`, `since`, `until`; newest first) and `GET /api/management/v1/audit-log/:id`.
 - **Retention:** `AUDIT_LOG_RETENTION_DAYS` (default 365; `0` keeps entries forever). It applies to entries written after the change.
 - **Admin operations:** the `admin-operations` collection was removed in Mzinga apps 2.0. Its records are copied into the audit log once at startup (see [Upgrading from 0.x](#upgrading-from-0x)).
+
+#### Sending it to a SIEM
+
+With `AUDIT_LOG_STDOUT=true` (off by default; chart value `auditLog.stdout`), Mzinga also writes each entry to standard output, as one JSON object on one line. A log aggregator collects them with the other logs; `"type": "mzinga.audit"` tells them apart.
+
+```json
+{"type":"mzinga.audit","version":1,"id":"[ID]","time":"2026-12-27T10:00:00.000Z","tenant":"demo","action":"login","collection":"users","documentId":"[ID]","outcome":"success","administration":false,"actor":{"type":"user","id":"[ID]","label":"user@example.com"},"origin":"user:[ID]","details":{"method":"password"}}
+```
+
+- **After the commit:** a change that is rolled back gives no line. If a pod is killed at that moment, the line can be missing while the entry is in the database, which is the complete record.
+- **At most 16 KB:** container runtimes split longer lines. A longer entry is written without `changes` and `details`, with `"truncated": true`; its `id` leads to the full entry.
+- **Independent of `PAYLOAD_LOG_LEVEL`.**
+- **Personal data:** lines hold names or email addresses of users. Consider it for access to the aggregator and its retention.
 
 ### Restarting an instance
 
