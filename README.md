@@ -1036,8 +1036,8 @@ A pipeline says what starts a run, how the data is transformed and where the res
 | Part | Choices |
 |---|---|
 | `trigger` | `event` (records created, updated or deleted in a collection), `schedule` (cron), `amqp` (queue), `kafka` (topic). Optional `condition`: a JSONata expression that must be true |
-| `steps` | Up to 20, one after the other: `jsonata` (a [JSONata](https://docs.jsonata.org) transformation), `http` (calls an API and passes the answer on), `ai` (asks an [AI model](#ai-steps)) or `forEach` (runs steps [for each item of a list](#for-each-item-of-a-list)) |
-| `publications` | Up to ten, or none when a step calls an API: `mzinga` (a collection with an [external ID](#bulk-upsert-by-external-id)), `http`, `amqp`, `kafka`, `email` |
+| `steps` | Up to 20, one after the other: `jsonata` (a [JSONata](https://docs.jsonata.org) transformation), `http` (calls an API and passes the answer on), `connector` (a [work tool](#work-tools)), `ai` (asks an [AI model](#ai-steps)), `file` (works with [files](#files-in-pipelines)) or `forEach` (runs steps [for each item of a list](#for-each-item-of-a-list)) |
+| `publications` | Up to ten, or none when a step calls an API or saves a file: `mzinga` (a collection with an [external ID](#bulk-upsert-by-external-id)), `http`, `amqp`, `kafka`, `email` |
 | `onError` | Email addresses to notify |
 
 ```json
@@ -1067,8 +1067,8 @@ A pipeline says what starts a run, how the data is transformed and where the res
 - **API call in a step:** the next step gets `{ "input": …, "response": { "status": …, "headers": …, "body": … } }`, so it can combine the answer with the data from before. Header names are in lower case. Statuses in `acceptStatuses` (400 to 499) don't stop the run.
 - **Webhooks:** to start a pipeline when another system calls, let its webhook create records of a custom entity, see [Receiving webhooks](#receiving-webhooks-from-other-systems), and use an `event` trigger on that entity.
 - **Only when:** steps and publications take a `condition`, JSONata that must be true. A step that doesn't run hands on what it got. [Create or update](#create-or-update) shows how to use it.
-- **Content type:** `contentType` of a request is `application/json` by default. JSON Patch, merge patch, forms (the body is an object), plain text and XML (the body is a text) are possible too.
-- **Email:** `format` is `text` or `html`. HTML is sent as it is: tags in the data come through too.
+- **Content type:** `contentType` of a request is `application/json` by default. JSON Patch, merge patch, forms (the body is an object), plain text and XML (the body is a text) are possible too, and so are [files](#files-in-pipelines).
+- **Email:** `format` is `text` or `html`. HTML is sent as it is: tags in the data come through too. `attachments` is JSONata that returns [files](#files-in-pipelines).
 - **Token from one API for the next:** a step can send what the step before received, also as `Authorization`: `{ "headers": { "Authorization": "Bearer " & response.body.token } }`, or `response.headers."x-auth-token"` when the token is in a header. A token used this way can be read in the data of the run.
 - **All pages:** a step can read a list that comes in pages, see [below](#all-pages-of-a-list).
 - **Lists:** `forEach` runs its own steps for each item, see [below](#for-each-item-of-a-list).
@@ -1112,6 +1112,45 @@ The step and the target **Work tool** hold ready-made operations. Choose the sys
 - **Azure DevOps:** "Find work items" returns IDs only, and "Read work items" takes at most 200 of them. The comments use a preview version of Microsoft's API.
 - **Something missing?** Use an API call. New operations are descriptions in `src/pipelines/connectors`.
 
+### Files in pipelines
+
+The step **File** does one thing with a file. `task` says what:
+
+| `task` | What | The next step gets |
+| --- | --- | --- |
+| `load` | Takes the file of a Mzinga document: the one of the event, or the ID in `document` | `file`, `document` |
+| `create` | Makes a file from the data. `createFormat`: `csv`, `xlsx`, `json`, `xml`, `parquet`, `txt`, `md` or `html` | `file` |
+| `read` | Reads the content. `readFormat`: `csv`, `xlsx`, `json`, `xml`, `parquet`, `text` or `base64` | `content` |
+| `save` | Saves the file as a new document of `collectionSlug`, or as the new file of the one in `document` | `saved` |
+| `markdown` | Turns Markdown into HTML, for example the answer of an AI step for an email | `html` |
+| `zip`, `unzip` | Puts files in a zip file, takes them out of one | `file`; `files` |
+
+The next step always gets `input` too: what this step got.
+
+```json
+{
+  "trigger": { "type": "schedule", "schedule": "0 7 * * 1", "timezone": "Europe/Rome" },
+  "steps": [
+    { "blockType": "http", "name": "Read the orders", "url": "https://shop.example.com/orders", "method": "GET", "credential": "shop" },
+    { "blockType": "file", "name": "Make the table", "task": "create", "createFormat": "xlsx",
+      "content": "response.body.items", "fileName": "\"orders-\" & $substring($now(), 0, 10)" },
+    { "blockType": "file", "name": "Keep it", "task": "save", "collectionSlug": "files",
+      "data": "{ \"title\": file.name, \"isPrivate\": true }" }
+  ],
+  "publications": [
+    { "blockType": "email", "credential": "mail", "to": ["sales@example.com"], "subject": "Orders of the week", "attachments": "input.file" }
+  ]
+}
+```
+
+- **A file** is `{ "uri", "name", "type", "size" }`: a pointer. The content stays in Kestra's storage and is deleted with the run. A pipeline can use only its own files.
+- **Which file:** `file` of the step before, or the JSONata in `file`, such as `input.file`. `zip` takes a list from `files`.
+- **Tables** (CSV, Excel, Parquet, XML) are made from a list of objects: each one is a row, and columns can differ between them. When a table is read, its first row has the names. Values from CSV are texts.
+- **API calls:** with `contentType` `multipart/form-data`, a field of the body can be a file, or a list of them: `{ "body": { "title": "Report", "file": file } }`. With `file`, the body is the file itself. With `responseFormat` `file`, the answer is `response.file`.
+- **Saving once:** a repeated attempt doesn't save the file again. Pipelines use `POST /api/<collection>/save-file` for this, which exists only while pipelines are on. **Replay** of an event doesn't save it again either.
+- **Rights:** the API client **Kestra pipelines** needs a role that may read or write the collection, also for private files. The types of files that the collection accepts apply.
+- **Limits:** 100 MB for a file, 5 MB for content that is read, 1,000 files in a zip file. Mzinga itself accepts files up to `UPLOADS_FILE_SIZE_BYTES`, 5 MB by default.
+
 ### For each item of a list
 
 ```json
@@ -1128,7 +1167,7 @@ The step and the target **Work tool** hold ready-made operations. Choose the sys
 ```
 
 - **List:** `items` is JSONata that returns at most 1,000 items. Without it, the list is all that the step gets. A single value counts as a list of one, nothing as an empty list.
-- **Steps:** up to 10 `jsonata`, `http` and `ai` steps, for eight items at a time. The first gets the item and nothing else: put into each item what its steps need, like `by` above.
+- **Steps:** up to 10 steps of every other type, for eight items at a time. The first gets the item and nothing else: put into each item what its steps need, like `by` above.
 - **Result:** the next step gets `{ "input": …, "results": […], "failed": [{ "index": …, "item": … }] }`: what this step got, the results in the order of the list, and the items that failed.
 - **When an item fails:** `stop` (the default) ends the run, and nothing is published. Items that already ran stay done. `continue` goes on with the others; the run then ends with a warning, and nobody gets an email. In Kestra, each item has a run of its own; the log of the main run names the ones that failed.
 - **Pace:** `atOnce` (1 to 8) and `pauseSeconds` (up to 60, after each item) for servers that limit their calls. The pause can last a second or two longer.

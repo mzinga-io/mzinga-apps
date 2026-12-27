@@ -228,6 +228,8 @@ const config = {
     postMiddleware: [APIKeyUtils.RequireEnabledAPIKey],
   },
   upload: {
+    // Browsers send file names in UTF-8; without this, "è" becomes "Ã¨".
+    defParamCharset: "utf8",
     limits: {
       fileSize: Env.UPLOADS_FILE_SIZE_BYTES || 5000000,
     },

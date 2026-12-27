@@ -41,10 +41,14 @@ import {
   AiTask,
   CleanTrigger,
   CONTENT_TYPES,
+  CREATE_FORMATS,
   DEFAULT_AI_TOKENS,
   DEFAULT_MAX_PAGES,
   EMAIL_FORMATS,
+  ENCODINGS,
   EVENT_OPERATIONS,
+  FILE_CONTENT_TYPE,
+  FileTask,
   FindKestraExpressions,
   FixedUrlProblem,
   FindPageProblems,
@@ -62,10 +66,13 @@ import {
   MAX_PAUSE_SECONDS,
   MAX_PUBLICATIONS,
   MAX_STEPS,
+  MULTIPART_CONTENT_TYPE,
   PAGE_PARAMETER_PLACES,
   PageType,
   PipelinePages,
+  READ_FORMATS,
   RESPONSE_FORMATS,
+  SEPARATORS,
   STEP_HTTP_METHODS,
   ValidateAcceptStatuses,
   ValidateAiClasses,
@@ -239,10 +246,16 @@ const ADMIN_ONLY = "Only admins can use this collection in a pipeline.";
 const canUseAdministration = (user: ValidateArgs["user"]): boolean =>
   !user || Boolean(user.roles?.includes(Roles.Admin));
 
-export const UsesAdministrationCollection = (pipeline: any): boolean =>
-  [pipeline?.trigger, ...(pipeline?.publications || [])].some((part) =>
-    ADMINISTRATION_COLLECTIONS.includes(part?.collectionSlug),
-  );
+export const UsesAdministrationCollection = (pipeline: any): boolean => {
+  const uses = (part: any): boolean =>
+    ADMINISTRATION_COLLECTIONS.includes(part?.collectionSlug) ||
+    (part?.steps || []).some(uses);
+  return [
+    pipeline?.trigger,
+    ...(pipeline?.steps || []),
+    ...(pipeline?.publications || []),
+  ].some(uses);
+};
 
 export const ValidatePipelineCollection = (
   value: unknown,
@@ -312,6 +325,32 @@ export const ValidateTargetCollection = (
     ? true
     : `"${value}" can't be written to by external ID: set custom.externalIdField in its definition.`;
 };
+
+/** Only while the step does one of these things. */
+const fileTaskIs =
+  (...tasks: FileTask[]) =>
+  (_: unknown, siblingData: any) =>
+    tasks.includes(siblingData?.task);
+
+const ValidateFileCollection = (
+  value: unknown,
+  args?: ValidateArgs,
+): string | true => {
+  if (!["load", "save"].includes(args?.siblingData?.task)) {
+    return true;
+  }
+  const valid = ValidatePipelineCollection(value, args);
+  const config = args?.payload?.collections?.[value as string]?.config;
+  return valid === true && config && !config.upload
+    ? `"${value}" has no files.`
+    : valid;
+};
+
+/** Required, but only for some tasks and formats. */
+const neededWhen =
+  (needed: (siblingData: any) => boolean, message: string) =>
+  (value: unknown, { siblingData }: any): true | string =>
+    value || !needed(siblingData) ? true : message;
 
 const triggerIs =
   (...types: string[]) =>
@@ -433,10 +472,18 @@ const requestFields = (methods: readonly string[]): Field[] => [
     label: "Content type of the body",
     type: "select",
     defaultValue: CONTENT_TYPES[0],
-    options: [...CONTENT_TYPES],
+    options: CONTENT_TYPES.map((value) => ({
+      value,
+      label:
+        value === FILE_CONTENT_TYPE
+          ? "A file: the body is the file itself"
+          : value === MULTIPART_CONTENT_TYPE
+            ? `${value}: a form with files`
+            : value,
+    })),
     admin: {
       description:
-        "A form takes an object. Text and XML need a body that is a text.",
+        'A form takes an object. Text and XML need a body that is a text. For files, body is a file, or an object such as { "title": "Report", "file": file }; without variable parts, the file of the step before.',
     },
   },
 ];
@@ -626,6 +673,197 @@ const connectorFields: Field[] = [
   },
 ];
 
+const onlyFor = (field: Field, ...tasks: FileTask[]): Field =>
+  ({
+    ...field,
+    admin: { ...(field as any).admin, condition: fileTaskIs(...tasks) },
+  }) as Field;
+
+const FILE_LABELS: Record<string, string> = {
+  csv: "CSV",
+  xlsx: "Excel",
+  json: "JSON",
+  xml: "XML",
+  parquet: "Parquet",
+  txt: "Text",
+  md: "Markdown",
+  html: "HTML",
+  text: "Text",
+  base64: "Any file, as Base64",
+};
+
+/** What a step does with a file: each task has its own fields. */
+const fileFields: Field[] = [
+  {
+    name: "task",
+    label: "What to do",
+    type: "select",
+    required: true,
+    defaultValue: "load",
+    options: [
+      { label: "Take a file from Mzinga", value: "load" },
+      { label: "Create a file from the data", value: "create" },
+      { label: "Read the content of a file", value: "read" },
+      { label: "Save a file to Mzinga", value: "save" },
+      { label: "Markdown to HTML", value: "markdown" },
+      { label: "Put files in a zip file", value: "zip" },
+      { label: "Take files out of a zip file", value: "unzip" },
+    ] satisfies { label: string; value: FileTask }[],
+    admin: {
+      description:
+        "The next step gets input, which is what this step got, and: file when one was taken, created or zipped (with document when it is from Mzinga); content when it was read; saved; html; or files. A file is { uri, name, type, size }. Files are deleted with the run.",
+    },
+  },
+  onlyFor(
+    {
+      ...pipelineCollection(
+        "A collection with files. The API client of the pipelines needs a role that may read or write them.",
+      ),
+      required: false,
+      index: false,
+      validate: ValidateFileCollection,
+      custom: { adminOnly: ADMINISTRATION_COLLECTIONS, withFiles: true },
+    },
+    "load",
+    "save",
+  ),
+  onlyFor(
+    optionalJsonata(
+      "document",
+      "Document (JSONata)",
+      "The ID of the document. To take a file, empty means data.doc.id: the document of the event. To save a file, empty means a new document; with an ID, that document gets the new file.",
+    ),
+    "load",
+    "save",
+  ),
+  onlyFor(
+    optionalJsonata(
+      "file",
+      "File (JSONata)",
+      "Empty: file, from the step before. E.g. input.file for the one before that, or response.file for the answer of an API.",
+    ),
+    "read",
+    "save",
+    "unzip",
+  ),
+  onlyFor(
+    optionalJsonata(
+      "files",
+      "Files (JSONata)",
+      "Empty: files. E.g. [file, input.file], or results.file after a step for each item.",
+    ),
+    "zip",
+  ),
+  onlyFor(
+    {
+      name: "createFormat",
+      label: "Format",
+      type: "select",
+      defaultValue: CREATE_FORMATS[0],
+      options: CREATE_FORMATS.map((value) => ({
+        value,
+        label: FILE_LABELS[value],
+      })),
+      validate: neededWhen(
+        (step) => step?.task === "create",
+        "This field is required.",
+      ) as any,
+      admin: {
+        description:
+          "CSV, Excel, Parquet and XML need a list of objects: each one is a row, and its fields are the columns.",
+      },
+    },
+    "create",
+  ),
+  onlyFor(
+    {
+      name: "readFormat",
+      label: "Format",
+      type: "select",
+      defaultValue: READ_FORMATS[0],
+      options: READ_FORMATS.map((value) => ({
+        value,
+        label: FILE_LABELS[value],
+      })),
+      validate: neededWhen(
+        (step) => step?.task === "read",
+        "This field is required.",
+      ) as any,
+      admin: {
+        description:
+          "CSV, Excel, Parquet and XML give a list, for example for a step for each item. The first row of a table has the names of the columns. At most 5 MB of content.",
+      },
+    },
+    "read",
+  ),
+  onlyFor(
+    optionalJsonata(
+      "content",
+      "Content (JSONata)",
+      "Optional. What goes in, e.g. response.body.items. Empty: all that this step gets. Markdown must be a text, e.g. answer after an AI step.",
+    ),
+    "create",
+    "markdown",
+  ),
+  onlyFor(
+    optionalJsonata(
+      "fileName",
+      "File name (JSONata)",
+      'E.g. "orders-" & $substring($now(), 0, 10). The end, such as .csv, is added. Empty: file.',
+    ),
+    "create",
+    "zip",
+  ),
+  {
+    name: "separator",
+    type: "select",
+    defaultValue: "comma",
+    options: [
+      { label: "Comma", value: "comma" },
+      { label: "Semicolon", value: "semicolon" },
+      { label: "Tab", value: "tab" },
+      { label: "Vertical bar", value: "pipe" },
+    ] satisfies { label: string; value: keyof typeof SEPARATORS }[],
+    admin: {
+      condition: (_, step) =>
+        (step?.task === "create" && step.createFormat === "csv") ||
+        (step?.task === "read" && step.readFormat === "csv"),
+    },
+  },
+  {
+    name: "encoding",
+    type: "select",
+    defaultValue: ENCODINGS[0],
+    options: [
+      { label: "UTF-8", value: "utf-8" },
+      { label: "Windows-1252 (older Excel)", value: "windows-1252" },
+    ] satisfies { label: string; value: (typeof ENCODINGS)[number] }[],
+    admin: {
+      condition: (_, step) =>
+        step?.task === "read" &&
+        ["csv", "text", "json"].includes(step.readFormat),
+    },
+  },
+  {
+    name: "sheet",
+    type: "text",
+    maxLength: 31,
+    admin: {
+      description: "Optional. The name of the sheet. Empty: the first one.",
+      condition: (_, step) =>
+        step?.task === "read" && step.readFormat === "xlsx",
+    },
+  },
+  onlyFor(
+    optionalJsonata(
+      "data",
+      "Other fields (JSONata)",
+      'Optional. The fields of the document, e.g. { "title": "Report", "isPrivate": true }. Empty: only title, with the name of the file.',
+    ),
+    "save",
+  ),
+];
+
 const actionSteps: Block[] = [
   {
     slug: "jsonata",
@@ -660,7 +898,7 @@ const actionSteps: Block[] = [
         options: [...RESPONSE_FORMATS],
         admin: {
           description:
-            "The next step gets { input, response: { status, headers, body } }: what this step got, and the answer. Header names are in lower case.",
+            "The next step gets { input, response: { status, headers, body } }: what this step got, and the answer. Header names are in lower case. As a file, the answer is response.file instead of body.",
         },
       },
       {
@@ -807,6 +1045,16 @@ const actionSteps: Block[] = [
             "A token is about four letters. The run fails when the answer is cut off.",
         },
       },
+    ],
+  },
+  {
+    slug: "file",
+    interfaceName: "PipelineFileStep",
+    labels: { singular: "File", plural: "Files" },
+    fields: [
+      { name: "name", type: "text", required: true, maxLength: 120 },
+      stepCondition,
+      ...fileFields,
     ],
   },
 ];
@@ -991,6 +1239,11 @@ const publications: Block[] = (
           },
         },
         messageField("Optional. Returns subject and body."),
+        optionalJsonata(
+          "attachments",
+          "Attachments (JSONata)",
+          "Optional. Returns a file or a list of files, e.g. file.",
+        ),
         credentialField("smtp", true, "The mail server."),
       ],
     },
