@@ -1312,7 +1312,29 @@ In the backoffice, the pipeline form offers only the credentials that fit each p
 - **Queues and topics:** each enabled pipeline that starts from an AMQP queue or a Kafka topic keeps two of Kestra's worker threads. Above the limit, the pipeline gets an `error` with the reason: raise `kestra.workerThreads` in the chart.
 - **Old runs** are removed after 30 days.
 
-#### Test a pipeline and look at its runs
+#### Runs
+
+The pipeline form lists its runs under **Runs**, newest first, for everyone who may see the pipeline: owners with a custom role included.
+
+- **Details:** each step and target with its state, its result and what went wrong. Failed items of a "for each" step have their number.
+- **Run now:** starts a real run by hand, with an event or message that you enter. Kestra doesn't run a disabled pipeline.
+- **Run again:** the same data with the pipeline as it is now. When the run of an event failed and the pipeline hasn't changed, it is a retry: targets that already have the event don't get it twice. Otherwise all targets get the data again.
+- **Stop:** a call that is under way ends first.
+- **Who:** seeing runs needs the right to read the pipeline; starting, repeating and stopping them the right to change it. When a pipeline uses, or used in an earlier version, an administration collection, only admins see its runs.
+- **Recorded:** runs started, repeated or stopped are in the audit log. The results show the data that went through, personal data included.
+
+The same through the API, also with an API key:
+
+| Request | What |
+|---|---|
+| `GET /api/pipelines/:id/runs` | The runs. `page`, `limit` (10, at most 100), `state`: `waiting`, `running`, `succeeded`, `warning`, `failed` or `stopped` |
+| `GET /api/pipelines/:id/runs/:run` | One run with its steps and messages |
+| `GET /api/pipelines/:id/runs/:run/data/:step` | What started it (`start`) or the result of a step (`step1`, `step2`…), up to 1 MB |
+| `POST /api/pipelines/:id/runs` | Starts a run. Body: `{ "data": … }`, the event or message; nothing for a schedule |
+| `POST /api/pipelines/:id/runs/:run/repeat` | Runs it again; the answer has the `id` of the new run |
+| `POST /api/pipelines/:id/runs/:run/stop` | Stops it |
+
+#### Kestra's own pages
 
 **Open in Kestra**, next to **Enabled**, opens the pipeline in Kestra's own pages. They come through the backoffice, at `/kestra` on the same host name and with the same login: Kestra has no address of its own.
 

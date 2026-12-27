@@ -81,7 +81,7 @@ export const EVENT_INPUT = "event";
 /** ID of the event, on the runs that Mzinga starts. Runs by hand must not have it. */
 export const EVENT_LABEL = "event";
 /** For a run by hand of a pipeline that listens to a queue or topic. */
-const MESSAGE_INPUT = "message";
+export const MESSAGE_INPUT = "message";
 
 /** Kestra keeps a copy of the event with each item: characters for all of them. */
 const MAX_COPIED = 100_000_000;

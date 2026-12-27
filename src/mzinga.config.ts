@@ -204,6 +204,8 @@ const config = {
             // asks GET /api/admin/custom-collections.
             [path.resolve(__dirname, "customizations/ServerCustomCollections")]:
               false,
+            // Asks Kestra about runs: server only.
+            [path.resolve(__dirname, "pipelines/PipelineRunEndpoints")]: false,
             payload: path.resolve("./node_modules/mzinga"),
           },
         },

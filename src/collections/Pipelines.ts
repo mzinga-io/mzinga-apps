@@ -18,6 +18,7 @@ import PipelineActivationField, {
 import PipelineCredentialField from "../components/fields/PipelineCredentialField";
 import PipelineInputHelpField from "../components/fields/PipelineInputHelpField";
 import PipelineOperationField from "../components/fields/PipelineOperationField";
+import PipelineRunsField from "../components/fields/PipelineRunsField";
 import PipelineValuesField from "../components/fields/PipelineValuesField";
 import { CheckUrlPolicy } from "../events/subscriptions/SubscriptionModel";
 import {
@@ -1567,6 +1568,11 @@ const Pipelines: CollectionConfig = {
           },
         ),
       ],
+    },
+    {
+      name: "runs",
+      type: "ui",
+      admin: { components: { Field: PipelineRunsField } },
     },
   ],
 };
