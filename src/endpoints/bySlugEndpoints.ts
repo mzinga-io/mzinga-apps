@@ -25,9 +25,12 @@ export const bySlugEndpoints = [
       } = req;
       const { slug } = params;
       const { locale } = req.query;
+      // As the caller: same rules, fields and linked records as `GET /api/<collection>`.
       const result = await payload.find({
         collection: collectionSlug,
         locale,
+        overrideAccess: false,
+        req,
         where: {
           slug: {
             equals: slug,
