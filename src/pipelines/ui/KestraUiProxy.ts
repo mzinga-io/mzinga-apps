@@ -7,14 +7,12 @@ import type { Payload } from "mzinga";
 import { Transform } from "stream";
 import { pipeline as pipeStreams } from "stream/promises";
 import { RecordAudit } from "../../audit/AuditLog";
-import { UsesAdministrationCollection } from "../../collections/Pipelines";
 import { Slugs } from "../../collections/Slugs";
 import { APIKeyUtils } from "../../utils/APIKeyUtils";
 import { MZingaLogger } from "../../utils/MZingaLogger";
-import { PIPELINE_CREDENTIALS_SLUG } from "../CredentialModel";
 import { FLOW_NAMESPACE } from "../FlowGenerator";
 import { PIPELINES_SLUG } from "../PipelineModel";
-import { PipelineState } from "../PipelineState";
+import { HasAdminOnlyRuns, ReadAdminOnly, ReadSecretNames } from "../RunAccess";
 import { KESTRA_UI_PATH, KestraUiAccess } from "./KestraUiAccess";
 import { HideSecrets, PagePolicy, RewritePage } from "./KestraUiPage";
 import type { SecretNames } from "./KestraUiPage";
@@ -230,7 +228,7 @@ export const KestraUiProxy = (
   };
 
   /** Pipelines whose runs only admins may see (K26). */
-  const adminOnly = cached(() => PipelineState.Of(payload).AdminOnly());
+  const adminOnly = cached(() => ReadAdminOnly(payload));
 
   const mayOpen = async (user: User, id: string): Promise<boolean> => {
     const { docs } = await payload.find({
@@ -245,32 +243,11 @@ export const KestraUiProxy = (
     }
     return (
       Boolean(user.roles?.includes("admin")) ||
-      (!UsesAdministrationCollection(docs[0]) && !(await adminOnly()).has(id))
+      !HasAdminOnlyRuns(docs[0] as any, await adminOnly())
     );
   };
 
-  const secretNames = cached(async (): Promise<SecretNames> => {
-    const { docs } = await payload.find({
-      collection: PIPELINE_CREDENTIALS_SLUG as any,
-      where: {
-        or: [
-          { sendIn: { equals: "query" } },
-          { tokenIn: { equals: "header" } },
-        ],
-      } as any,
-      pagination: false,
-      depth: 0,
-      overrideAccess: true,
-    });
-    const names = (field: string, where: string, value: string) =>
-      docs
-        .filter((doc: any) => doc[where] === value && doc[field])
-        .map((doc: any) => String(doc[field]));
-    return {
-      parameters: names("sendName", "sendIn", "query"),
-      headers: ["set-cookie", ...names("tokenPath", "tokenIn", "header")],
-    };
-  });
+  const secretNames = cached(() => ReadSecretNames(payload));
 
   router.use((req: Request, res: Response, next: NextFunction) => {
     // Runs before Mzinga's own middleware; the authentication reads it.

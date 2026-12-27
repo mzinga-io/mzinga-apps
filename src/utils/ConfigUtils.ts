@@ -42,6 +42,7 @@ import {
   ArePipelinesEnabled,
   PIPELINES_SLUG,
 } from "../pipelines/PipelineModel";
+import { PIPELINE_RUN_ENDPOINTS } from "../pipelines/PipelineRunEndpoints";
 import { GetIngestionSettings } from "../ingestion/IngestionSettings";
 import { SaveFileEndpoint } from "../ingestion/SaveFileEndpoint";
 import { UpsertEndpoint } from "../ingestion/UpsertEndpoint";
@@ -666,6 +667,18 @@ export class ConfigUtils {
     }
     return collections;
   }
+  /** Runs of a pipeline under /api/pipelines/:id/runs, by who may see the pipeline (KI3). */
+  private AttachRunEndpoints(collection: CollectionConfig) {
+    if (
+      collection.slug === PIPELINES_SLUG &&
+      Array.isArray(PIPELINE_RUN_ENDPOINTS)
+    ) {
+      collection.endpoints = [
+        ...PIPELINE_RUN_ENDPOINTS,
+        ...(Array.isArray(collection.endpoints) ? collection.endpoints : []),
+      ];
+    }
+  }
   /** Adds POST /api/<slug>/save-file to collections with files, for pipelines. */
   private AttachSaveFileEndpoint(collection: CollectionConfig) {
     const endpoints = Array.isArray(collection.endpoints)
@@ -690,6 +703,7 @@ export class ConfigUtils {
   AttachIngestionEndpoints(collections: CollectionConfig[]) {
     for (const collection of collections) {
       this.AttachSaveFileEndpoint(collection);
+      this.AttachRunEndpoints(collection);
       const settings = GetIngestionSettings(collection);
       if (!settings) {
         continue;
