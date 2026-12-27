@@ -15,8 +15,14 @@ test.describe("audit log page", () => {
     await page.goto("/admin/collections/audit-log");
     const rows = page.locator("table tbody tr");
     await expect(rows.first()).toBeVisible();
-    // The list writes its own page size into the address first.
-    await page.waitForURL(/limit=/);
+
+    // A filter chosen at once stays, although the list still writes its own
+    // settings into the address.
+    await page.getByLabel("Administration only").click();
+    await page.waitForTimeout(1500);
+    await expect(page.getByLabel("Administration only")).toBeChecked();
+    await page.getByLabel("Administration only").click();
+    await expect(page).not.toHaveURL(/administration/);
 
     await page.locator("#audit-filter-collections").fill("Tags");
     await page.keyboard.press("Enter");
@@ -35,5 +41,10 @@ test.describe("audit log page", () => {
     // A shared address shows the same filters.
     await page.reload();
     await expect(page.getByLabel("Administration only")).toBeChecked();
+    // Changed at once, too.
+    await page.getByLabel("Administration only").click();
+    await page.waitForTimeout(1500);
+    await expect(page.getByLabel("Administration only")).not.toBeChecked();
+    await expect(page).toHaveURL(/collectionSlug/);
   });
 });

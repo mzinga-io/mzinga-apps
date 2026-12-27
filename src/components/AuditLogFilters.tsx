@@ -1,6 +1,6 @@
 import ReactSelect from "mzinga/dist/admin/components/elements/ReactSelect";
 import { useConfig, useSearchParams } from "mzinga/components/utilities";
-import React, { useMemo } from "react";
+import React, { useEffect, useMemo, useRef } from "react";
 import { createUseStyles } from "react-jss";
 import { useLocation, useNavigate } from "react-router";
 import {
@@ -36,6 +36,9 @@ const useStyles = createUseStyles({
     "& input": { width: 18, height: 18, margin: 0 },
   },
 });
+
+/** How long after opening the list core may still write the first address back. */
+const SETTLING_MS = 5_000;
 
 type Option = { label: string; value: string };
 
@@ -80,8 +83,30 @@ const AuditLogFilters: React.FC = () => {
     options: actions.map((value) => ({ label: value, value })),
   }));
 
-  const apply = (change: Partial<AuditFilterValues>) =>
-    navigate(`${pathname}${AuditSearch(params, { ...filters, ...change })}`);
+  const openedAt = useRef(Date.now());
+  const chosen = useRef<AuditFilterValues | null>(null);
+  const current = JSON.stringify(filters);
+
+  const apply = (change: Partial<AuditFilterValues>) => {
+    const next = { ...filters, ...change };
+    chosen.current = Date.now() - openedAt.current < SETTLING_MS ? next : null;
+    navigate(`${pathname}${AuditSearch(params, next)}`);
+  };
+
+  // Half a second after an address with filters is opened, core's filter
+  // builder writes it back, over a choice made in between: choose again, once.
+  useEffect(() => {
+    const wanted = chosen.current;
+    if (!wanted || current === JSON.stringify(wanted)) {
+      return;
+    }
+    chosen.current = null;
+    if (Date.now() - openedAt.current < SETTLING_MS) {
+      navigate(`${pathname}${AuditSearch(params, wanted)}`, { replace: true });
+    }
+    // Only when the filters in the address change
+  }, [current]);
+
   const valuesOf = (selected: Option[] | null) =>
     (selected || []).map(({ value }) => value);
 

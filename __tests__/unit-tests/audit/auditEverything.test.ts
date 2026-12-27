@@ -467,9 +467,7 @@ describe("filters of the page (AO7)", () => {
     const params = new URLSearchParams(search);
     expect(params.get("limit")).toBe("25");
     expect(params.get("page")).toBeNull();
-    expect(params.get("where[or][0][and][0][collectionSlug][in]")).toBe(
-      "roles,users",
-    );
+    expect(params.get("where[and][0][collectionSlug][in]")).toBe("roles,users");
     expect(ReadAuditFilters(WriteAuditFilters(undefined, filters))).toEqual(
       filters,
     );
@@ -478,14 +476,16 @@ describe("filters of the page (AO7)", () => {
   it("keep the other conditions", () => {
     const other = { outcome: { equals: "failure" } };
     const where = WriteAuditFilters({ or: [{ and: [other] }] }, filters);
-    expect(where?.or?.[0].and?.[0]).toEqual(other);
+    expect(where?.and?.[0]).toEqual(other);
+    // Core's filter builder clears conditions under `or`.
+    expect(where?.or).toBeUndefined();
     expect(
       WriteAuditFilters(where, {
         collections: [],
         actions: [],
         administration: false,
       }),
-    ).toEqual({ or: [{ and: [other] }] });
+    ).toEqual({ and: [other] });
   });
 
   it("offer every account action", () => {

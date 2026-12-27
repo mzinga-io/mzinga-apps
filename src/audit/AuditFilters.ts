@@ -75,7 +75,11 @@ export const ReadAuditFilters = (where?: unknown): AuditFilterValues => {
   };
 };
 
-/** The `where` of the address with these filters; other conditions stay. */
+/**
+ * The `where` of the address with these filters; other conditions stay. Not
+ * under `or`: half a second after the list opens, core's filter builder clears
+ * the `or` conditions it didn't find in the address at first.
+ */
 export const WriteAuditFilters = (
   where: unknown,
   { collections, actions, administration }: AuditFilterValues,
@@ -88,7 +92,7 @@ export const WriteAuditFilters = (
     ...(actions.length ? [{ action: { in: actions.join(",") } }] : []),
     ...(administration ? [{ administration: { equals: "true" } }] : []),
   ];
-  return and.length ? { or: [{ and }] } : undefined;
+  return and.length ? { and } : undefined;
 };
 
 const flatten = (
