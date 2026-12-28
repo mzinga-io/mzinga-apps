@@ -5,7 +5,7 @@ import richText from "../fields/richText";
 export const FormBlock: Block = {
   slug: Slugs.Blocks.EmbeddedForm,
   fields: [
-    richText({}),
+    richText({ localized: true }),
     {
       name: "form",
       type: "relationship",

@@ -245,6 +245,7 @@ describe("LEGACY_MIGRATIONS", () => {
       "admin-webhooks-to-event-subscriptions",
       "user-api-keys-to-api-clients",
       "admin-operations-to-audit-log",
+      "stories-shared-body",
     ]);
   });
 
@@ -299,6 +300,7 @@ describe("LEGACY_MIGRATIONS", () => {
       "admin-webhooks-to-event-subscriptions": "done",
       "user-api-keys-to-api-clients": "done",
       "admin-operations-to-audit-log": "done",
+      "stories-shared-body": "done",
     });
     expect(collection.mock.calls.map((c) => c[0])).toEqual([
       "admin-webhooks",
