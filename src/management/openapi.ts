@@ -535,10 +535,22 @@ export const OpenApiPaths: Record<string, Record<string, object>> = {
           name: "action",
           in: "query",
           description:
-            "For example create, update, delete, rotate-secret, replay-delivery, restart-instance.",
+            "One or more, separated by commas. For example create, update, delete, login, login-failed, password-changed, restart-instance.",
           schema: { type: "string" },
         },
-        { name: "collection", in: "query", schema: { type: "string" } },
+        {
+          name: "collection",
+          in: "query",
+          description: "One or more slugs, separated by commas.",
+          schema: { type: "string" },
+        },
+        {
+          name: "administration",
+          in: "query",
+          description:
+            "true: only administration actions. false: only content changes and logins.",
+          schema: { type: "boolean" },
+        },
         { name: "documentId", in: "query", schema: { type: "string" } },
         {
           name: "actor",

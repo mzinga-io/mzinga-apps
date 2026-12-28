@@ -17,25 +17,43 @@ import PipelineActivationField, {
 } from "../components/fields/PipelineActivationField";
 import PipelineCredentialField from "../components/fields/PipelineCredentialField";
 import PipelineInputHelpField from "../components/fields/PipelineInputHelpField";
+import PipelineOperationField from "../components/fields/PipelineOperationField";
+import PipelineRunsField from "../components/fields/PipelineRunsField";
+import PipelineValuesField from "../components/fields/PipelineValuesField";
 import { CheckUrlPolicy } from "../events/subscriptions/SubscriptionModel";
 import {
   CollectionSlugField,
   ValidateCollectionSlug,
 } from "../fields/CollectionSlugField";
 import { GetIngestionSettings } from "../ingestion/IngestionSettings";
-import { PIPELINE_CREDENTIALS_SLUG } from "../pipelines/CredentialModel";
+import {
+  PIPELINE_CREDENTIALS_SLUG,
+  ValidateBucket,
+} from "../pipelines/CredentialModel";
 import { ActivationOf, PipelineState } from "../pipelines/PipelineState";
 import { MZingaLogger } from "../utils/MZingaLogger";
+import {
+  CONNECTORS,
+  ConnectorOf,
+  FindConnectorProblems,
+  FindValueProblems,
+  OperationOf,
+} from "../pipelines/connectors";
 import { CredentialProblems } from "../pipelines/PipelineCredentialCheck";
 import {
   AI_TASKS,
   AiTask,
+  StorageTask,
   CleanTrigger,
   CONTENT_TYPES,
+  CREATE_FORMATS,
   DEFAULT_AI_TOKENS,
   DEFAULT_MAX_PAGES,
   EMAIL_FORMATS,
+  ENCODINGS,
   EVENT_OPERATIONS,
+  FILE_CONTENT_TYPE,
+  FileTask,
   FindKestraExpressions,
   FixedUrlProblem,
   FindPageProblems,
@@ -53,10 +71,13 @@ import {
   MAX_PAUSE_SECONDS,
   MAX_PUBLICATIONS,
   MAX_STEPS,
+  MULTIPART_CONTENT_TYPE,
   PAGE_PARAMETER_PLACES,
   PageType,
   PipelinePages,
+  READ_FORMATS,
   RESPONSE_FORMATS,
+  SEPARATORS,
   STEP_HTTP_METHODS,
   ValidateAcceptStatuses,
   ValidateAiClasses,
@@ -130,6 +151,7 @@ export const CheckDefinition: CollectionBeforeValidateHook = ({ data }) => {
     ...FindUnknownBlocks(data),
     ...FindKestraExpressions(data),
     ...FindPageProblems(data),
+    ...FindConnectorProblems(data),
   ];
   if (problems.length) {
     throw new ValidationError(problems);
@@ -229,10 +251,16 @@ const ADMIN_ONLY = "Only admins can use this collection in a pipeline.";
 const canUseAdministration = (user: ValidateArgs["user"]): boolean =>
   !user || Boolean(user.roles?.includes(Roles.Admin));
 
-export const UsesAdministrationCollection = (pipeline: any): boolean =>
-  [pipeline?.trigger, ...(pipeline?.publications || [])].some((part) =>
-    ADMINISTRATION_COLLECTIONS.includes(part?.collectionSlug),
-  );
+export const UsesAdministrationCollection = (pipeline: any): boolean => {
+  const uses = (part: any): boolean =>
+    ADMINISTRATION_COLLECTIONS.includes(part?.collectionSlug) ||
+    (part?.steps || []).some(uses);
+  return [
+    pipeline?.trigger,
+    ...(pipeline?.steps || []),
+    ...(pipeline?.publications || []),
+  ].some(uses);
+};
 
 export const ValidatePipelineCollection = (
   value: unknown,
@@ -303,6 +331,32 @@ export const ValidateTargetCollection = (
     : `"${value}" can't be written to by external ID: set custom.externalIdField in its definition.`;
 };
 
+/** Only while the step does one of these things. */
+const fileTaskIs =
+  (...tasks: FileTask[]) =>
+  (_: unknown, siblingData: any) =>
+    tasks.includes(siblingData?.task);
+
+const ValidateFileCollection = (
+  value: unknown,
+  args?: ValidateArgs,
+): string | true => {
+  if (!["load", "save"].includes(args?.siblingData?.task)) {
+    return true;
+  }
+  const valid = ValidatePipelineCollection(value, args);
+  const config = args?.payload?.collections?.[value as string]?.config;
+  return valid === true && config && !config.upload
+    ? `"${value}" has no files.`
+    : valid;
+};
+
+/** Required, but only for some tasks and formats. */
+const neededWhen =
+  (needed: (siblingData: any) => boolean, message: string) =>
+  (value: unknown, { siblingData }: any): true | string =>
+    value || !needed(siblingData) ? true : message;
+
 const triggerIs =
   (...types: string[]) =>
   (_: unknown, siblingData: any) =>
@@ -316,7 +370,7 @@ const forTrigger =
 
 /** `kind`: the credentials offered; "trigger" follows the trigger's type. */
 const credentialField = (
-  kind: "http" | "amqp" | "kafka" | "smtp" | "ai" | "trigger",
+  kind: "http" | "amqp" | "kafka" | "smtp" | "ai" | "storage" | "trigger",
   required: boolean,
   description?: string,
   field: Partial<TextField> = {},
@@ -423,10 +477,18 @@ const requestFields = (methods: readonly string[]): Field[] => [
     label: "Content type of the body",
     type: "select",
     defaultValue: CONTENT_TYPES[0],
-    options: [...CONTENT_TYPES],
+    options: CONTENT_TYPES.map((value) => ({
+      value,
+      label:
+        value === FILE_CONTENT_TYPE
+          ? "A file: the body is the file itself"
+          : value === MULTIPART_CONTENT_TYPE
+            ? `${value}: a form with files`
+            : value,
+    })),
     admin: {
       description:
-        "A form takes an object. Text and XML need a body that is a text.",
+        'A form takes an object. Text and XML need a body that is a text. For files, body is a file, or an object such as { "title": "Report", "file": file }; without variable parts, the file of the step before.',
     },
   },
 ];
@@ -570,6 +632,243 @@ const pagesField: Field = {
   ],
 };
 
+/** An operation of a work tool: the same for a step and for a target. */
+const connectorFields: Field[] = [
+  {
+    name: "system",
+    type: "select",
+    required: true,
+    options: Object.entries(CONNECTORS).map(([value, { label }]) => ({
+      label,
+      value,
+    })),
+  },
+  {
+    name: "operation",
+    type: "text",
+    required: true,
+    validate: ((value: unknown, { siblingData }: any) =>
+      OperationOf({ system: siblingData?.system, operation: value })
+        ? true
+        : "Choose an operation.") as any,
+    admin: { components: { Field: PipelineOperationField } },
+  },
+  {
+    name: "url",
+    label: "Address",
+    type: "text",
+    validate: ((value: unknown, { siblingData }: any) =>
+      !value && ConnectorOf(siblingData)?.defaultUrl
+        ? true
+        : ValidateHttpUrl(value)) as any,
+  },
+  credentialField("http", false, "How to sign in to the system."),
+  {
+    name: "values",
+    type: "json",
+    validate: ((value: unknown, { siblingData }: any) => {
+      const problems = FindValueProblems({ ...siblingData, values: value });
+      return problems.length ? problems.join(" ") : true;
+    }) as any,
+    admin: {
+      description:
+        'For each field of the operation a text, or { "jsonata": "…" }.',
+      components: { Field: PipelineValuesField },
+    },
+  },
+];
+
+const onlyFor = (field: Field, ...tasks: FileTask[]): Field =>
+  ({
+    ...field,
+    admin: { ...(field as any).admin, condition: fileTaskIs(...tasks) },
+  }) as Field;
+
+const FILE_LABELS: Record<string, string> = {
+  csv: "CSV",
+  xlsx: "Excel",
+  json: "JSON",
+  xml: "XML",
+  parquet: "Parquet",
+  txt: "Text",
+  md: "Markdown",
+  html: "HTML",
+  text: "Text",
+  base64: "Any file, as Base64",
+};
+
+/** What a step does with a file: each task has its own fields. */
+const fileFields: Field[] = [
+  {
+    name: "task",
+    label: "What to do",
+    type: "select",
+    required: true,
+    defaultValue: "load",
+    options: [
+      { label: "Take a file from Mzinga", value: "load" },
+      { label: "Create a file from the data", value: "create" },
+      { label: "Read the content of a file", value: "read" },
+      { label: "Save a file to Mzinga", value: "save" },
+      { label: "Markdown to HTML", value: "markdown" },
+      { label: "Put files in a zip file", value: "zip" },
+      { label: "Take files out of a zip file", value: "unzip" },
+    ] satisfies { label: string; value: FileTask }[],
+    admin: {
+      description:
+        "The next step gets input, which is what this step got, and: file when one was taken, created or zipped (with document when it is from Mzinga); content when it was read; saved; html; or files. A file is { uri, name, type, size }. Files are deleted with the run.",
+    },
+  },
+  onlyFor(
+    {
+      ...pipelineCollection(
+        "A collection with files. The API client of the pipelines needs a role that may read or write them.",
+      ),
+      required: false,
+      index: false,
+      validate: ValidateFileCollection,
+      custom: { adminOnly: ADMINISTRATION_COLLECTIONS, withFiles: true },
+    },
+    "load",
+    "save",
+  ),
+  onlyFor(
+    optionalJsonata(
+      "document",
+      "Document (JSONata)",
+      "The ID of the document. To take a file, empty means data.doc.id: the document of the event. To save a file, empty means a new document; with an ID, that document gets the new file.",
+    ),
+    "load",
+    "save",
+  ),
+  onlyFor(
+    optionalJsonata(
+      "file",
+      "File (JSONata)",
+      "Empty: file, from the step before. E.g. input.file for the one before that, or response.file for the answer of an API.",
+    ),
+    "read",
+    "save",
+    "unzip",
+  ),
+  onlyFor(
+    optionalJsonata(
+      "files",
+      "Files (JSONata)",
+      "Empty: files. E.g. [file, input.file], or results.file after a step for each item.",
+    ),
+    "zip",
+  ),
+  onlyFor(
+    {
+      name: "createFormat",
+      label: "Format",
+      type: "select",
+      defaultValue: CREATE_FORMATS[0],
+      options: CREATE_FORMATS.map((value) => ({
+        value,
+        label: FILE_LABELS[value],
+      })),
+      validate: neededWhen(
+        (step) => step?.task === "create",
+        "This field is required.",
+      ) as any,
+      admin: {
+        description:
+          "CSV, Excel, Parquet and XML need a list of objects: each one is a row, and its fields are the columns.",
+      },
+    },
+    "create",
+  ),
+  onlyFor(
+    {
+      name: "readFormat",
+      label: "Format",
+      type: "select",
+      defaultValue: READ_FORMATS[0],
+      options: READ_FORMATS.map((value) => ({
+        value,
+        label: FILE_LABELS[value],
+      })),
+      validate: neededWhen(
+        (step) => step?.task === "read",
+        "This field is required.",
+      ) as any,
+      admin: {
+        description:
+          "CSV, Excel, Parquet and XML give a list, for example for a step for each item. The first row of a table has the names of the columns. At most 5 MB of content.",
+      },
+    },
+    "read",
+  ),
+  onlyFor(
+    optionalJsonata(
+      "content",
+      "Content (JSONata)",
+      "Optional. What goes in, e.g. response.body.items. Empty: all that this step gets. Markdown must be a text, e.g. answer after an AI step.",
+    ),
+    "create",
+    "markdown",
+  ),
+  onlyFor(
+    optionalJsonata(
+      "fileName",
+      "File name (JSONata)",
+      'E.g. "orders-" & $substring($now(), 0, 10). The end, such as .csv, is added. Empty: file.',
+    ),
+    "create",
+    "zip",
+  ),
+  {
+    name: "separator",
+    type: "select",
+    defaultValue: "comma",
+    options: [
+      { label: "Comma", value: "comma" },
+      { label: "Semicolon", value: "semicolon" },
+      { label: "Tab", value: "tab" },
+      { label: "Vertical bar", value: "pipe" },
+    ] satisfies { label: string; value: keyof typeof SEPARATORS }[],
+    admin: {
+      condition: (_, step) =>
+        (step?.task === "create" && step.createFormat === "csv") ||
+        (step?.task === "read" && step.readFormat === "csv"),
+    },
+  },
+  {
+    name: "encoding",
+    type: "select",
+    defaultValue: ENCODINGS[0],
+    options: [
+      { label: "UTF-8", value: "utf-8" },
+      { label: "Windows-1252 (older Excel)", value: "windows-1252" },
+    ] satisfies { label: string; value: (typeof ENCODINGS)[number] }[],
+    admin: {
+      condition: (_, step) =>
+        step?.task === "read" &&
+        ["csv", "text", "json"].includes(step.readFormat),
+    },
+  },
+  {
+    name: "sheet",
+    type: "text",
+    maxLength: 31,
+    admin: {
+      description: "Optional. The name of the sheet. Empty: the first one.",
+      condition: (_, step) =>
+        step?.task === "read" && step.readFormat === "xlsx",
+    },
+  },
+  onlyFor(
+    optionalJsonata(
+      "data",
+      "Other fields (JSONata)",
+      'Optional. The fields of the document, e.g. { "title": "Report", "isPrivate": true }. Empty: only title, with the name of the file.',
+    ),
+    "save",
+  ),
+];
+
 const actionSteps: Block[] = [
   {
     slug: "jsonata",
@@ -604,7 +903,7 @@ const actionSteps: Block[] = [
         options: [...RESPONSE_FORMATS],
         admin: {
           description:
-            "The next step gets { input, response: { status, headers, body } }: what this step got, and the answer. Header names are in lower case.",
+            "The next step gets { input, response: { status, headers, body } }: what this step got, and the answer. Header names are in lower case. As a file, the answer is response.file instead of body.",
         },
       },
       {
@@ -618,6 +917,26 @@ const actionSteps: Block[] = [
         },
       },
       pagesField,
+    ],
+  },
+  {
+    slug: "connector",
+    interfaceName: "PipelineConnectorStep",
+    labels: { singular: "Work tool", plural: "Work tools" },
+    fields: [
+      { name: "name", type: "text", required: true, maxLength: 120 },
+      stepCondition,
+      ...connectorFields,
+      {
+        name: "acceptStatuses",
+        type: "number",
+        hasMany: true,
+        validate: ValidateAcceptStatuses as any,
+        admin: {
+          description:
+            "Statuses from 400 to 499 that don't stop the run, e.g. 404 when there may be no match. The next step gets { input, response: { status, headers, body } }.",
+        },
+      },
     ],
   },
   {
@@ -643,7 +962,11 @@ const actionSteps: Block[] = [
             "The next step gets { input, answer, model, tokens }: what this step got, and the answer as a text, a class or an object with the fields.",
         },
       },
-      credentialField("ai", true, "The provider. The text is sent there."),
+      credentialField(
+        "ai",
+        true,
+        "The provider. The text is sent there. For Amazon Bedrock and Google Vertex AI, a credential of that cloud with models.",
+      ),
       {
         name: "model",
         type: "text",
@@ -731,6 +1054,85 @@ const actionSteps: Block[] = [
             "A token is about four letters. The run fails when the answer is cut off.",
         },
       },
+    ],
+  },
+  {
+    slug: "file",
+    interfaceName: "PipelineFileStep",
+    labels: { singular: "File", plural: "Files" },
+    fields: [
+      { name: "name", type: "text", required: true, maxLength: 120 },
+      stepCondition,
+      ...fileFields,
+    ],
+  },
+  {
+    slug: "storage",
+    interfaceName: "PipelineStorageStep",
+    labels: { singular: "Cloud storage", plural: "Cloud storage" },
+    fields: [
+      { name: "name", type: "text", required: true, maxLength: 120 },
+      stepCondition,
+      {
+        name: "task",
+        label: "What to do",
+        type: "select",
+        required: true,
+        defaultValue: "read",
+        options: [
+          { label: "List files", value: "list" },
+          { label: "Read a file", value: "read" },
+          { label: "Write a file", value: "write" },
+          { label: "Delete a file", value: "delete" },
+        ] satisfies { label: string; value: StorageTask }[],
+        admin: {
+          description:
+            "The next step gets input, which is what this step got, and: found, a list of { name, size, modified }; file; stored; or deleted.",
+        },
+      },
+      credentialField(
+        "storage",
+        true,
+        "Of Amazon S3, Google Cloud, Azure or Alibaba Cloud: it says which one is used.",
+      ),
+      {
+        name: "bucket",
+        label: "Bucket or container",
+        type: "text",
+        required: true,
+        validate: ValidateBucket as any,
+        admin: { description: "One that the credential allows." },
+      },
+      {
+        ...optionalJsonata(
+          "prefix",
+          "Names start with (JSONata)",
+          'Optional. E.g. "invoices/2026/". Empty: every file. The step fails when there are more than 1,000.',
+        ),
+        admin: {
+          description:
+            'Optional. E.g. "invoices/2026/". Empty: every file. The step fails when there are more than 1,000.',
+          components: { Field: JsonataField },
+          condition: (_, step) => step?.task === "list",
+        },
+      } as Field,
+      {
+        ...optionalJsonata("file", "File (JSONata)", ""),
+        admin: {
+          description: "Empty: file, from the step before.",
+          components: { Field: JsonataField },
+          condition: (_, step) => step?.task === "write",
+        },
+      } as Field,
+      {
+        ...optionalJsonata("key", "Name in the storage (JSONata)", ""),
+        admin: {
+          description:
+            'With its folders, e.g. "reports/" & file.name. Empty: to write, the name of the file; otherwise name, as in each item of found. Writing replaces a file with the same name.',
+          components: { Field: JsonataField },
+          condition: (_, step) => step?.task !== "list",
+        },
+      } as Field,
     ],
   },
 ];
@@ -827,6 +1229,12 @@ const publications: Block[] = (
       fields: requestFields(HTTP_METHODS),
     },
     {
+      slug: "connector",
+      interfaceName: "PipelineToWorkTool",
+      labels: { singular: "Work tool", plural: "Work tools" },
+      fields: connectorFields,
+    },
+    {
       slug: "amqp",
       interfaceName: "PipelineToAmqp",
       labels: { singular: "AMQP message", plural: "AMQP messages" },
@@ -909,6 +1317,11 @@ const publications: Block[] = (
           },
         },
         messageField("Optional. Returns subject and body."),
+        optionalJsonata(
+          "attachments",
+          "Attachments (JSONata)",
+          "Optional. Returns a file or a list of files, e.g. file.",
+        ),
         credentialField("smtp", true, "The mail server."),
       ],
     },
@@ -1155,6 +1568,11 @@ const Pipelines: CollectionConfig = {
           },
         ),
       ],
+    },
+    {
+      name: "runs",
+      type: "ui",
+      admin: { components: { Field: PipelineRunsField } },
     },
   ],
 };

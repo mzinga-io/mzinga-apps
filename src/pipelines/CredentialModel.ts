@@ -1,3 +1,4 @@
+import { ConnectorUrl } from "./connectors";
 import {
   FindKestraExpressions,
   Problem,
@@ -25,11 +26,25 @@ export const CREDENTIAL_TYPES = [
   "kafka",
   "smtp",
   "ai",
+  "aws",
+  "google",
+  "azure-storage",
+  "alibaba",
 ] as const;
 export type CredentialType = (typeof CREDENTIAL_TYPES)[number];
 
 export const IsHttpCredential = (type: unknown): boolean =>
   (HTTP_CREDENTIAL_TYPES as readonly unknown[]).includes(type);
+
+/** Whether a credential of this type can be used there. */
+export const FitsUse = (type: unknown, kind: unknown): boolean =>
+  kind === "http"
+    ? IsHttpCredential(type)
+    : kind === "ai"
+      ? ["ai", "aws", "google"].includes(type as string)
+      : kind === "storage"
+        ? ["aws", "google", "azure-storage", "alibaba"].includes(type as string)
+        : type === kind;
 
 /** The secret of each type; `optional` ones may be left out. */
 const SECRET_FIELDS: Record<
@@ -46,6 +61,10 @@ const SECRET_FIELDS: Record<
   kafka: [{ name: "password", optional: true }],
   smtp: [{ name: "password", optional: true }],
   ai: [{ name: "apiKey", optional: true }],
+  aws: [{ name: "secretAccessKey" }],
+  google: [{ name: "serviceAccount" }],
+  "azure-storage": [{ name: "storageKey" }],
+  alibaba: [{ name: "secretAccessKey" }],
 };
 
 /** Types whose secrets are a list of names with a value each. */
@@ -59,6 +78,9 @@ export const ALL_SECRET_FIELDS = [
   "token",
   "apiKey",
   "clientSecret",
+  "secretAccessKey",
+  "serviceAccount",
+  "storageKey",
 ];
 export const ALL_SECRET_LISTS = ["secretHeaders", "loginFields"];
 
@@ -90,6 +112,10 @@ const PLAIN_FIELDS: Record<CredentialType, string[]> = {
   kafka: ["bootstrapServers", "securityProtocol", "saslMechanism", "username"],
   smtp: ["host", "port", "transportStrategy", "username", "from"],
   ai: ["provider", "address", "models"],
+  aws: ["accessKeyId", "region", "storageAddress", "buckets", "models"],
+  google: ["projectId", "clientEmail", "region", "buckets", "models"],
+  "azure-storage": ["accountName", "storageAccess", "buckets"],
+  alibaba: ["accessKeyId", "region", "buckets"],
 };
 
 export const UsesField = (type: unknown, field: string): boolean =>
@@ -103,7 +129,12 @@ export const CleanCredential = (
   const cleaned = { ...data };
   for (const field of new Set(Object.values(PLAIN_FIELDS).flat())) {
     if (!UsesField(type, field)) {
-      cleaned[field] = ["hosts", "bootstrapServers", "models"].includes(field)
+      cleaned[field] = [
+        "hosts",
+        "bootstrapServers",
+        "models",
+        "buckets",
+      ].includes(field)
         ? []
         : null;
     }
@@ -123,6 +154,10 @@ const DESTINATION_FIELDS = [
   "securityProtocol",
   "saslMechanism",
   "transportStrategy",
+  "storageAddress",
+  // Part of the name of the server.
+  "accountName",
+  "storageAccess",
 ];
 const DESTINATION_LISTS = ["hosts", "bootstrapServers"];
 
@@ -190,6 +225,52 @@ export const SecretName = (
 };
 
 export const SecretKey = (name: string): string => `SECRET_${name}`;
+
+/**
+ * The key file of a Google service account, made again from the parts that are
+ * needed. Used as it came, it could send the sign-in to another server
+ * (`token_uri`), or make Kestra read a file or start a program (other types).
+ */
+export const ReadServiceAccount = (
+  value: string,
+): { secret: string; projectId: string; clientEmail: string } | string => {
+  let file: any;
+  try {
+    file = JSON.parse(value);
+  } catch {
+    return "Paste the whole key file of the service account (JSON).";
+  }
+  const { type, project_id, client_email, private_key } = file || {};
+  if (type !== "service_account") {
+    return 'Only the key file of a service account works ("type": "service_account").';
+  }
+  if (
+    !/^[a-z][a-z0-9.:-]{3,60}$/.test(String(project_id)) ||
+    !/^[a-z0-9.@-]{5,200}\.gserviceaccount\.com$/.test(String(client_email)) ||
+    !/^-----BEGIN PRIVATE KEY-----\n[A-Za-z0-9+/=\n]+-----END PRIVATE KEY-----\n?$/.test(
+      String(private_key),
+    )
+  ) {
+    return "The key file isn't complete.";
+  }
+  const optional = (name: string) =>
+    /^[A-Za-z0-9]{1,100}$/.test(String(file[name] ?? ""))
+      ? { [name]: file[name] }
+      : {};
+  return {
+    projectId: project_id,
+    clientEmail: client_email,
+    secret: JSON.stringify({
+      type,
+      project_id,
+      ...optional("private_key_id"),
+      private_key,
+      client_email,
+      ...optional("client_id"),
+      token_uri: "https://oauth2.googleapis.com/token",
+    }),
+  };
+};
 
 /** `password`, or `loginFields.username` for an entry of a list. */
 const secretNameOf = (credential: string, stored: string): string => {
@@ -276,6 +357,25 @@ export const TakeSecrets = (
   };
 
   const wanted = SECRET_FIELDS[type] || [];
+  if (type === "google") {
+    // Both are read from the key.
+    delete data.projectId;
+    delete data.clientEmail;
+    const read =
+      typeof data.serviceAccount === "string" && data.serviceAccount
+        ? ReadServiceAccount(data.serviceAccount)
+        : undefined;
+    if (typeof read === "string") {
+      problems.push({ field: "serviceAccount", message: read });
+      delete data.serviceAccount;
+      return { data, changes, problems };
+    }
+    if (read) {
+      data.serviceAccount = read.secret;
+      data.projectId = read.projectId;
+      data.clientEmail = read.clientEmail;
+    }
+  }
   for (const field of ALL_SECRET_FIELDS) {
     const value = data[field];
     delete data[field];
@@ -501,6 +601,44 @@ export const NewInternalServers = (
   );
 };
 
+/** Whether a server for S3 was chosen that wasn't there before. */
+export const NeedsAdminForStorage = (
+  data: Record<string, any>,
+  existing?: CredentialDoc,
+): boolean =>
+  (existing?.type ?? data.type) === "aws" &&
+  Boolean(data.storageAddress) &&
+  data.storageAddress !== existing?.storageAddress;
+
+/** `eu-west-1`; it becomes part of a server's name. */
+export const ValidateRegion = (value: unknown): true | string =>
+  typeof value === "string" && /^[a-z]{2,20}(-[a-z0-9]{1,20}){0,4}$/.test(value)
+    ? true
+    : "Use the short name of the region, e.g. eu-west-1.";
+
+const BUCKET = /^[a-z0-9][a-z0-9._-]{1,220}[a-z0-9]$/;
+export const ValidateBucket = (value: unknown): true | string =>
+  typeof value === "string" && BUCKET.test(value) && !value.includes("..")
+    ? true
+    : "Use the name of a bucket or container: small letters, digits and . _ -";
+
+export const ValidateBuckets = (
+  value: unknown,
+  { type, models }: Record<string, any> = {},
+): true | string => {
+  const list = Array.isArray(value) ? value : [];
+  if (!list.length) {
+    return ["aws", "google"].includes(type) && models?.length
+      ? true
+      : ["aws", "google"].includes(type)
+        ? "Name the buckets or the models that pipelines may use."
+        : "Name the buckets or containers that pipelines may use.";
+  }
+  return list.length <= 50 && list.every((b) => ValidateBucket(b) === true)
+    ? true
+    : "Name 1 to 50 buckets or containers: small letters, digits and . _ -";
+};
+
 export const ValidateAiModels = (value: unknown): true | string => {
   const list = Array.isArray(value) ? value : [];
   return list.length > 0 &&
@@ -514,10 +652,17 @@ export const ValidateAiModels = (value: unknown): true | string => {
 export type CredentialUse = {
   field: string;
   name: string;
-  kind: "http" | "amqp" | "kafka" | "smtp" | "ai";
+  kind: "http" | "amqp" | "kafka" | "smtp" | "ai" | "storage";
   url?: string;
   /** Of an AI step. */
   model?: string | null;
+  /** Of a cloud storage step. */
+  bucket?: string | null;
+};
+
+const USED_AS: Record<string, CredentialUse["kind"]> = {
+  connector: "http",
+  email: "smtp",
 };
 
 type MaybeUse = Omit<CredentialUse, "name"> & { name?: string | null };
@@ -528,9 +673,10 @@ const usesOf = (path: string, blocks: any): MaybeUse[] =>
     {
       field: `${path}.${index}.credential`,
       name: block?.credential,
-      kind: block?.blockType === "email" ? "smtp" : block?.blockType,
-      url: block?.url,
+      kind: USED_AS[block?.blockType] || block?.blockType,
+      url: block?.blockType === "connector" ? ConnectorUrl(block) : block?.url,
       ...(block?.blockType === "ai" ? { model: block.model } : {}),
+      ...(block?.blockType === "storage" ? { bucket: block.bucket } : {}),
     },
     ...usesOf(`${path}.${index}.steps`, block?.steps),
   ]);
@@ -577,16 +723,25 @@ export const CredentialMismatch = (
   use: CredentialUse,
   credential: CredentialDoc,
 ): string | null => {
-  const kind = IsHttpCredential(credential.type) ? "http" : credential.type;
-  if (kind !== use.kind) {
+  if (!FitsUse(credential.type, use.kind)) {
     return `"${use.name}" is a credential of type ${credential.type}: it can't be used here.`;
   }
-  if (
-    use.kind === "ai" &&
-    use.model &&
-    !((credential.models as string[]) || []).includes(use.model)
-  ) {
+  const models = (credential.models as string[]) || [];
+  if (use.kind === "ai" && !models.length) {
+    return `"${use.name}" has no models: name the ones that pipelines may use.`;
+  }
+  if (use.kind === "ai" && use.model && !models.includes(use.model)) {
     return `"${use.name}" doesn't allow the model ${use.model}.`;
+  }
+  if (use.kind === "ai" && credential.type === "google" && !credential.region) {
+    return `"${use.name}" has no region, which Vertex AI needs.`;
+  }
+  if (
+    use.kind === "storage" &&
+    use.bucket &&
+    !((credential.buckets as string[]) || []).includes(use.bucket)
+  ) {
+    return `"${use.name}" doesn't allow the bucket ${use.bucket}.`;
   }
   return use.kind === "http" && !IsHostAllowed(use.url || "", credential.hosts)
     ? `"${use.name}" may not be sent to this server: it isn't one of the credential's servers.`

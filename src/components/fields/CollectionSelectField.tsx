@@ -9,8 +9,8 @@ type Props = {
   label?: string;
   required?: boolean;
   validate?: (value: unknown, options: unknown) => string | true;
-  /** `adminOnly`: collections offered to admins only. */
-  custom?: { exclude?: string[]; adminOnly?: string[] };
+  /** `adminOnly`: offered to admins only; `withFiles`: only those with files. */
+  custom?: { exclude?: string[]; adminOnly?: string[]; withFiles?: boolean };
   admin?: { description?: string; readOnly?: boolean };
 };
 
@@ -39,7 +39,12 @@ const CollectionSelectField: React.FC<Props> = (props) => {
       ...(isAdmin ? [] : custom?.adminOnly || []),
     ]);
     const list = config.collections
-      .filter((c) => !exclude.has(c.slug) && !c.slug.startsWith("payload-"))
+      .filter(
+        (c) =>
+          !exclude.has(c.slug) &&
+          !c.slug.startsWith("payload-") &&
+          (!custom?.withFiles || Boolean(c.upload)),
+      )
       .map((c) => {
         const plural = c.labels?.plural;
         const text = typeof plural === "string" ? plural : c.slug;
@@ -54,7 +59,14 @@ const CollectionSelectField: React.FC<Props> = (props) => {
       list.unshift({ label: value, value });
     }
     return list;
-  }, [config.collections, custom?.exclude, custom?.adminOnly, isAdmin, value]);
+  }, [
+    config.collections,
+    custom?.exclude,
+    custom?.adminOnly,
+    custom?.withFiles,
+    isAdmin,
+    value,
+  ]);
 
   return (
     <SelectInput

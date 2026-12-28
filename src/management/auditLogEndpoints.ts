@@ -30,6 +30,7 @@ const View = (doc: Record<string, any>) => ({
   collection: doc.collectionSlug ?? null,
   documentId: doc.documentId ?? null,
   outcome: doc.outcome,
+  administration: Boolean(doc.administration),
   actor: doc.actor || { type: "system" },
   origin: doc.origin ?? null,
   correlationId: doc.correlationId ?? null,
@@ -38,6 +39,14 @@ const View = (doc: Record<string, any>) => ({
   details: doc.details ?? null,
   expiresAt: doc.expiresAt ?? null,
 });
+
+const MAX_VALUES = 100;
+const ListParam = (value: unknown): string[] =>
+  (Array.isArray(value) ? value : [value])
+    .flatMap((v) => (typeof v === "string" ? v.split(",") : []))
+    .map((v) => v.trim())
+    .filter(Boolean)
+    .slice(0, MAX_VALUES);
 
 const ISO = (value: string | undefined) =>
   value && !Number.isNaN(Date.parse(value))
@@ -51,14 +60,34 @@ export const listAuditLog = async (req: PayloadRequest, res: Response) => {
     const page = IntParam(req.query?.page, 1, 1, 100_000);
     const where: Record<string, unknown> = {};
     for (const [param, field] of [
-      ["action", "action"],
-      ["collection", "collectionSlug"],
       ["documentId", "documentId"],
       ["actor", "actor.id"],
       ["correlationId", "correlationId"],
     ]) {
       const value = StringParam(req.query?.[param]);
       if (value) where[field] = { equals: value };
+    }
+    // Several values, separated by commas or as a repeated parameter.
+    for (const [param, field] of [
+      ["action", "action"],
+      ["collection", "collectionSlug"],
+    ]) {
+      const values = ListParam(req.query?.[param]);
+      if (values.length) where[field] = { in: values };
+    }
+    const administration = StringParam(req.query?.administration);
+    if (administration) {
+      if (administration !== "true" && administration !== "false") {
+        Fail(
+          res,
+          400,
+          "invalid",
+          "administration must be true or false",
+          "administration",
+        );
+        return;
+      }
+      where.administration = { equals: administration === "true" };
     }
     const outcome = StringParam(req.query?.outcome);
     if (outcome) {

@@ -38,8 +38,14 @@ import {
 import { RichTextHooks } from "../hooks/RichTextHooks";
 import { WebHooks } from "../hooks/WebHooks";
 import { PIPELINE_CREDENTIALS_SLUG } from "../pipelines/CredentialModel";
-import { PIPELINES_SLUG } from "../pipelines/PipelineModel";
+import {
+  ArePipelinesEnabled,
+  PIPELINES_SLUG,
+} from "../pipelines/PipelineModel";
+import { PIPELINE_PREVIEW_ENDPOINT } from "../pipelines/PipelinePreview";
+import { PIPELINE_RUN_ENDPOINTS } from "../pipelines/PipelineRunEndpoints";
 import { GetIngestionSettings } from "../ingestion/IngestionSettings";
+import { SaveFileEndpoint } from "../ingestion/SaveFileEndpoint";
 import { UpsertEndpoint } from "../ingestion/UpsertEndpoint";
 import type {
   AccessByRoles,
@@ -662,6 +668,35 @@ export class ConfigUtils {
     }
     return collections;
   }
+  /** Runs of a pipeline under /api/pipelines/:id/runs, by who may see the pipeline (KI3). */
+  private AttachRunEndpoints(collection: CollectionConfig) {
+    if (
+      collection.slug === PIPELINES_SLUG &&
+      Array.isArray(PIPELINE_RUN_ENDPOINTS)
+    ) {
+      collection.endpoints = [
+        PIPELINE_PREVIEW_ENDPOINT,
+        ...PIPELINE_RUN_ENDPOINTS,
+        ...(Array.isArray(collection.endpoints) ? collection.endpoints : []),
+      ];
+    }
+  }
+  /** Adds POST /api/<slug>/save-file to collections with files, for pipelines. */
+  private AttachSaveFileEndpoint(collection: CollectionConfig) {
+    const endpoints = Array.isArray(collection.endpoints)
+      ? collection.endpoints
+      : [];
+    if (
+      collection.upload &&
+      ArePipelinesEnabled(this.config.Env) &&
+      !endpoints.some((e) => e.path === "/save-file")
+    ) {
+      collection.endpoints = [
+        new SaveFileEndpoint(collection.slug).ToEndpoint(),
+        ...endpoints,
+      ];
+    }
+  }
   /**
    * Adds POST /api/<slug>/upsert to collections that declare
    * `custom.externalIdField` (built-in, plugin or custom entity). Collections
@@ -669,6 +704,8 @@ export class ConfigUtils {
    */
   AttachIngestionEndpoints(collections: CollectionConfig[]) {
     for (const collection of collections) {
+      this.AttachSaveFileEndpoint(collection);
+      this.AttachRunEndpoints(collection);
       const settings = GetIngestionSettings(collection);
       if (!settings) {
         continue;

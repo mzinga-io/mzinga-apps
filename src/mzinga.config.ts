@@ -204,6 +204,9 @@ const config = {
             // asks GET /api/admin/custom-collections.
             [path.resolve(__dirname, "customizations/ServerCustomCollections")]:
               false,
+            // Asks Kestra about runs: server only.
+            [path.resolve(__dirname, "pipelines/PipelineRunEndpoints")]: false,
+            [path.resolve(__dirname, "pipelines/PipelinePreview")]: false,
             payload: path.resolve("./node_modules/mzinga"),
           },
         },
@@ -228,6 +231,8 @@ const config = {
     postMiddleware: [APIKeyUtils.RequireEnabledAPIKey],
   },
   upload: {
+    // Browsers send file names in UTF-8; without this, "è" becomes "Ã¨".
+    defParamCharset: "utf8",
     limits: {
       fileSize: Env.UPLOADS_FILE_SIZE_BYTES || 5000000,
     },

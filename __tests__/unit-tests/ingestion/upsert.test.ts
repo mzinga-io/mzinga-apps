@@ -13,6 +13,7 @@ import {
 } from "../../../src/ingestion/IdempotencyStore";
 import type { IdempotencyCollection } from "../../../src/ingestion/IdempotencyStore";
 import { GetIngestionSettings } from "../../../src/ingestion/IngestionSettings";
+import { SaveFileEndpoint } from "../../../src/ingestion/SaveFileEndpoint";
 import { UpsertEndpoint } from "../../../src/ingestion/UpsertEndpoint";
 import { ConfigUtils } from "../../../src/utils/ConfigUtils";
 
@@ -527,6 +528,113 @@ describe("ingestion (Phase 3)", () => {
         context: { [EVENT_MODE_KEY]: "perRecord" },
       });
       expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe("save-file, for pipelines", () => {
+    const upload = {
+      name: "a.csv",
+      data: Buffer.from("a"),
+      mimetype: "text/csv",
+      size: 1,
+      truncated: false,
+    };
+    const save = async (
+      payload: unknown,
+      body: object = {},
+      headers: Record<string, string> = {},
+      file: unknown = upload,
+      caller: unknown = user,
+    ) => {
+      const res = fakeRes();
+      await new SaveFileEndpoint("files").Handle(
+        { user: caller, body, headers, payload, files: { file } } as never,
+        res as never,
+      );
+      return res;
+    };
+
+    it("creates with the caller's rights, and updates with an id", async () => {
+      const { payload, calls } = fakePayload([{ id: "d1" }]);
+      const res = await save(payload, {
+        data: { title: "T" },
+        filename: "è.csv",
+      });
+      expect(res.statusCode).toBe(200);
+      expect(res.headers["Cache-Control"]).toBe("no-store");
+      expect(calls[0].op).toBe("create");
+      expect(calls[0].options).toMatchObject({
+        collection: "files",
+        user,
+        overrideAccess: false,
+        data: { title: "T" },
+        file: { name: "è.csv", mimetype: "text/csv", size: 1 },
+      });
+      await save(payload, { id: "d1" });
+      expect(calls[1]).toMatchObject({
+        op: "update",
+        options: { id: "d1", overrideAccess: false, file: { name: "a.csv" } },
+      });
+    });
+
+    it("gives the first answer again for the same key", async () => {
+      const { payload, calls } = fakePayload();
+      const key = { "idempotency-key": "abc:1" };
+      const first = await save(payload, {}, key);
+      const other = { ...upload, data: Buffer.from("b") };
+      const again = await save(payload, {}, key, other);
+      expect(again.body).toEqual(first.body);
+      expect(again.headers["Idempotent-Replayed"]).toBe("true");
+      expect(calls).toHaveLength(1);
+      // Another caller can't get the answer with the same key.
+      await save(payload, {}, key, upload, { ...user, id: "c2", name: "crm" });
+      expect(calls).toHaveLength(2);
+    });
+
+    it("frees the key when the file isn't saved", async () => {
+      const { payload, calls } = fakePayload();
+      const key = { "idempotency-key": "abc:2" };
+      const failed = await save(payload, { data: { title: "boom" } }, key);
+      expect(failed.statusCode).toBe(500);
+      expect(JSON.stringify(failed.body)).not.toContain("boom");
+      expect((await save(payload, {}, key)).statusCode).toBe(200);
+      expect(calls).toHaveLength(2);
+      payload.create.mockRejectedValueOnce(
+        Object.assign(new Error("Not allowed"), { status: 403 }) as never,
+      );
+      expect(await save(payload)).toMatchObject({
+        statusCode: 403,
+        body: { errors: [{ message: "Not allowed" }] },
+      });
+    });
+
+    it.each([
+      ["nobody", 401, {}, {}, upload, null],
+      ["no file", 400, {}, {}, null, user],
+      ["two files", 400, {}, {}, [upload, upload], user],
+      ["too large", 413, {}, {}, { ...upload, truncated: true }, user],
+      ["data as text", 400, { data: "x" }, {}, upload, user],
+      ["bad key", 400, {}, { "idempotency-key": "a b" }, upload, user],
+    ])("refuses: %s", async (_name, status, body, headers, file, caller) => {
+      const { payload, calls } = fakePayload();
+      const res = await save(payload, body, headers as never, file, caller);
+      expect(res.statusCode).toBe(status);
+      expect(calls).toHaveLength(0);
+    });
+
+    it("is added to collections with files, only with pipelines on", () => {
+      const paths = (enabled: string) => {
+        const utils = new ConfigUtils();
+        (utils as any).config = { Env: { KESTRA_ENABLED: enabled } };
+        const made: any[] = [
+          { slug: "files", upload: {}, fields: [] },
+          { slug: "stories", fields: [] },
+        ];
+        utils.AttachIngestionEndpoints(made);
+        return made.map((c) => (c.endpoints || []).map((e: any) => e.path));
+      };
+      expect(paths("true")).toEqual([["/save-file"], []]);
+      expect(paths("false")).toEqual([[], []]);
     });
   });
 });

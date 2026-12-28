@@ -27,6 +27,8 @@ import {
   type PipelinesService,
 } from "./pipelines/StartPipelines";
 import { ArePipelinesEnabled } from "./pipelines/PipelineModel";
+import { JsonataHelpPage } from "./pipelines/help/JsonataHelpPage";
+import { JSONATA_HELP_PATH } from "./pipelines/ui/KestraUiAccess";
 import { KESTRA_UI_PATH } from "./pipelines/ui/KestraUiAccess";
 import { Outbox } from "./events/outbox/OutboxStore";
 import { StartOutbox } from "./events/outbox/StartOutbox";
@@ -154,6 +156,9 @@ if (ServeModes.ServesAdmin(serveMode)) {
   const monacoDir = path.resolve(__dirname, "../node_modules/monaco-editor");
   app.use("/monaco-editor", MonacoLanguageFiles(monacoDir));
   app.use("/monaco-editor", express.static(monacoDir));
+  if (ArePipelinesEnabled(process.env)) {
+    app.get(JSONATA_HELP_PATH, JsonataHelpPage());
+  }
   app.use(
     `/${envConfigFileName}`,
     express.static(envConfigPath, {
@@ -311,6 +316,11 @@ const start = async () => {
             : ""
         }`,
       );
+      if (!realtimeMode) {
+        // First: every change writes to the audit log, and fails while its
+        // indexes are being created. Never throws.
+        await StartAudit(payload);
+      }
       try {
         await RolesRegistry.Start(payload, process.env as any);
       } catch (error) {
@@ -346,8 +356,6 @@ const start = async () => {
         // admin-operations), once, before the subscriptions load. Waits for
         // the ones another instance is running. Never throws.
         await StartLegacyMigrations(payload);
-        // Never throws: TTL index of the audit log.
-        await StartAudit(payload);
       }
       try {
         await eventSubscriptionsSync.Start(payload);

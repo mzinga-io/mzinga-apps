@@ -1,3 +1,4 @@
+import { ConnectorRequest, FindConnectorProblems } from "./connectors";
 import {
   AiProvider,
   AllowedServers,
@@ -8,9 +9,36 @@ import {
   SecretName,
 } from "./CredentialModel";
 import {
+  ATTACHMENTS,
+  fileStepTasks,
+  finalError,
+  FormBody,
+  OneFile,
+} from "./FileTasks";
+import {
+  awsConnection,
+  googleConnection,
+  storageStepTasks,
+} from "./StorageTasks";
+import {
+  asText,
+  bare,
+  FLOW_NAMESPACE,
+  jsonata,
+  MZINGA_KEY_SECRET,
+  object,
+  REFUSE_EXPRESSIONS,
+  RETRY,
+  secret,
+  Task,
+  text,
+  TYPE,
+  valueOf,
+} from "./FlowTasks";
+import {
   DEFAULT_AI_TOKENS,
   DEFAULT_MAX_PAGES,
-  EXPRESSION_REFUSED,
+  FILE_CONTENT_TYPE,
   FindKestraExpressions,
   FindUnknownBlocks,
   FixedUrlProblem,
@@ -20,12 +48,14 @@ import {
   MAX_ITEMS,
   MAX_ITEMS_AT_ONCE,
   MAX_PAUSE_SECONDS,
+  MULTIPART_CONTENT_TYPE,
   PageType,
   Pipeline,
   PipelineActionStep,
   PipelineAi,
   PipelineForEachStep,
   PipelineHttpRequest,
+  PipelineHttpStep,
   PipelinePages,
   PipelinePublication,
   PipelineStep,
@@ -43,17 +73,15 @@ import {
  * Data goes from task to task as JSON text. As an object it would lose every
  * property that is null, and digits of long numbers, when Kestra writes it.
  */
-export const FLOW_NAMESPACE = "mzinga.pipelines";
+export { FLOW_NAMESPACE, MZINGA_KEY_SECRET };
 export const SYSTEM_NAMESPACE = "mzinga.system";
 
-/** In the Secret with the pipeline credentials; no credential uses this name. */
-export const MZINGA_KEY_SECRET = "MZINGA_API_KEY";
 /** The input that has the event, for pipelines that start on Mzinga events. */
 export const EVENT_INPUT = "event";
 /** ID of the event, on the runs that Mzinga starts. Runs by hand must not have it. */
 export const EVENT_LABEL = "event";
 /** For a run by hand of a pipeline that listens to a queue or topic. */
-const MESSAGE_INPUT = "message";
+export const MESSAGE_INPUT = "message";
 
 /** Kestra keeps a copy of the event with each item: characters for all of them. */
 const MAX_COPIED = 100_000_000;
@@ -63,7 +91,6 @@ export type FlowSettings = {
   mzingaUrl: string;
 };
 
-type Task = { id: string; type: string; [property: string]: unknown };
 type Input = {
   id: string;
   type: "STRING";
@@ -83,37 +110,6 @@ export type Flow = {
   errors?: Task[];
 };
 
-const TYPE = {
-  jsonata: "io.kestra.plugin.transform.jsonata.TransformValue",
-  http: "io.kestra.plugin.core.http.Request",
-  exit: "io.kestra.plugin.core.execution.Exit",
-  loop: "io.kestra.plugin.core.flow.Loop",
-  parallel: "io.kestra.plugin.core.flow.Parallel",
-  sequential: "io.kestra.plugin.core.flow.Sequential",
-  schedule: "io.kestra.plugin.core.trigger.Schedule",
-  upsert: "io.mzinga.plugin.kestra.Upsert",
-  pages: "io.mzinga.plugin.kestra.RequestPages",
-  amqpIn: "io.kestra.plugin.amqp.RealtimeTrigger",
-  amqpOut: "io.kestra.plugin.amqp.Publish",
-  kafkaIn: "io.kestra.plugin.kafka.RealtimeTrigger",
-  kafkaOut: "io.kestra.plugin.kafka.Produce",
-  mail: "io.kestra.plugin.email.MailSend",
-  fail: "io.kestra.plugin.core.execution.Fail",
-  pause: "io.kestra.plugin.core.flow.Pause",
-  value: "io.kestra.plugin.core.debug.Return",
-  ask: "io.kestra.plugin.ai.completion.ChatCompletion",
-  classify: "io.kestra.plugin.ai.completion.Classification",
-  extract: "io.kestra.plugin.ai.completion.JSONStructuredExtraction",
-};
-
-/** Outlasts a restart of Mzinga or of the target. */
-const RETRY = {
-  type: "exponential",
-  interval: "PT1S",
-  maxInterval: "PT30S",
-  maxAttempts: 25,
-};
-
 /** 4xx answers that can succeed later: repeated, like 5xx and network errors. */
 const TEMPORARY = [408, 409, 425, 429];
 const range = (from: number, to: number) =>
@@ -123,54 +119,6 @@ const finalStatuses = (accepted: number[] = []) =>
   [...range(200, 208), 226, ...range(300, 308), ...range(400, 499)].filter(
     (s) => !TEMPORARY.includes(s) || accepted.includes(s),
   );
-
-const secret = (name: string) => `secret('${name}')`;
-const text = (value: unknown) => JSON.stringify(value);
-/** The JSON text that a task returned with `asText`. */
-const valueOf = (id: string) => `{{ outputs.${id}.value }}`;
-/** JSONata: the result of an expression as JSON text; "null" when there is none. */
-const asText = (expression: string) =>
-  `($v := (${expression}); $s := $string(${object('"v": $v')}); $length($s) > 2 ? $substring($s, 5, $length($s) - 6) : "null")`;
-
-/** Without a limit, one endless transformation holds a worker thread for good. */
-const JSONATA_TIMEOUT = "PT1M";
-
-/**
- * Kestra evaluates its own expressions in the JSONata too, so user text must
- * not have any here. It was checked before, but as it was written: this is
- * what Kestra gets. `own` are the expressions that the generator adds itself.
- */
-const jsonata = (
-  id: string,
-  from: string,
-  expression: string,
-  own: string[] = [],
-): Task => {
-  const rest = own.reduce((left, part) => left.replace(part, " "), expression);
-  if (FindKestraExpressions(rest).length) {
-    throw new Error(EXPRESSION_REFUSED);
-  }
-  return {
-    id,
-    type: TYPE.jsonata,
-    from,
-    expression,
-    timeout: JSONATA_TIMEOUT,
-  };
-};
-
-/**
- * JSONata: an object made next to an empty list would change that list to
- * `[null]` in Kestra, so it is made next to a 0.
- */
-const object = (properties: string) => `(0).{ ${properties} }`;
-/** A Kestra expression without its {{ }}, to use it in another one. */
-const bare = (expression: string) =>
-  expression.replace(/^\{\{|\}\}$/g, "").trim();
-
-/** JSONata; the braces are split so that this text is no Kestra expression. */
-const REFUSE_EXPRESSIONS =
-  '$refuse := function($what, $s) { ($contains($s, "{" & "{") or $contains($s, "{" & "%") or $contains($s, "{" & "#")) ? $error($what & " contains {" & "{, {" & "% or {" & "#, which is not allowed.") : $s };';
 
 /**
  * For JSON in a property that Kestra evaluates twice: the same JSON, with the
@@ -190,7 +138,7 @@ const refuse = (
   ...jsonata(
     `${id}_check`,
     showAnswer
-      ? `{{ {'code': outputs.${call}.code, 'body': outputs.${call}.body} | toJson }}`
+      ? `{{ {'code': outputs.${call}.code, 'body': outputs.${call}.body ?? ''} | toJson }}`
       : `{{ {'code': outputs.${call}.code} | toJson }}`,
     `$error(${text(`${who} answered HTTP `)} & $string(code)${
       showAnswer
@@ -364,7 +312,9 @@ const signIn = (id: string, credential?: CredentialDoc): SignIn => {
   }
 };
 
-type Context = {
+export type Context = {
+  /** Files are only taken from runs of this pipeline. */
+  pipelineId: string;
   credentials: Map<string, CredentialDoc>;
   settings: FlowSettings;
   /** Expression, without {{ }}: the same for every attempt of one event. */
@@ -420,6 +370,7 @@ const httpTasks = (
   accepted: number[] = [],
   idempotencyKey?: string,
   pages?: PipelinePages | null,
+  saveAnswer = false,
 ): Task[] => {
   const credential = request.credential
     ? context.credentials.get(request.credential)
@@ -446,16 +397,22 @@ const httpTasks = (
   const sendsBody = Boolean(request.request) || request.method !== "GET";
   const contentType = request.contentType || "application/json";
   const isJson = IsJsonContentType(contentType);
+  const isForm = contentType === MULTIPART_CONTENT_TYPE;
+  const hasFiles = isForm || contentType === FILE_CONTENT_TYPE;
   const body = isJson
     ? asText("$r.body")
-    : `($type($r.body) = "string" or $not($exists($r.body)) ? $r.body : ${
-        contentType === FORM_CONTENT_TYPE
-          ? `$type($r.body) = "object" ? $join($each($r.body, function($v, $k) { $encodeUrlComponent($k) & "=" & $encodeUrlComponent($string($v)) }), "&") : $error("A form needs an object or a text as its body.")`
-          : `$error(${text(`With ${contentType}, the body must be a text.`)})`
-      })`;
+    : hasFiles
+      ? asText(isForm ? "$form($r.body)" : '$file($r.body, "body")')
+      : `($type($r.body) = "string" or $not($exists($r.body)) ? $r.body : ${
+          contentType === FORM_CONTENT_TYPE
+            ? `$type($r.body) = "object" ? $join($each($r.body, function($v, $k) { $encodeUrlComponent($k) & "=" & $encodeUrlComponent($string($v)) }), "&") : $error("A form needs an object or a text as its body.")`
+            : `$error(${text(`With ${contentType}, the body must be a text.`)})`
+        })`;
   const prepare = `(
-  $r := ${request.request ? `(${request.request})` : isJson ? "{}" : '{"body": $}'};
+  $r := ${request.request ? `(${request.request})` : isJson ? "{}" : isForm ? '{"body": {"file": file}}' : hasFiles ? '{"body": file}' : '{"body": $}'};
   ${REFUSE_EXPRESSIONS}
+  ${hasFiles ? OneFile(context.pipelineId) : ""}
+  ${isForm ? FormBody : ""}
   $isFull := $exists($r.url);
   $path := $isFull ? $string($r.url) : $exists($r.path) ? $string($r.path) : "";
   $pairs := $r.query ? $each($r.query, function($v, $k) { $encodeUrlComponent($k) & "=" & $encodeUrlComponent($string($v)) }) : [];
@@ -470,7 +427,7 @@ const httpTasks = (
   ($not($isFull) and $path != "" and $substring($path, 0, 1) != "/") ? $error("The path must start with /.") :
   $contains($path, "#") ? $error("No # in the path.") :
   $contains($path, ${NOT_IN_A_PATH}) ? $error("The path has characters that a URL can't have: use $encodeUrlComponent.") :
-  {
+  (0).{
     "uri": ($isFull ? "" : ${text(base)}) & $path & ($query != "" ? ($contains($path, "?") ? "&" : "?") & $query : ""),
     "headers": $sent,
     "checked": $count($checked),
@@ -532,6 +489,37 @@ const httpTasks = (
       refuse(id, `${id}_call`, url.host, accepted),
     ];
   }
+  if (hasFiles || saveAnswer) {
+    // Kestra's own task sends no file as the body, breaks letters in forms and
+    // has no limit for what it downloads.
+    return [
+      ...auth.tasks,
+      jsonata(`${id}_request`, from, prepare),
+      {
+        id: `${id}_call`,
+        type: TYPE.fileRequest,
+        method: request.method,
+        uri: `{{ outputs.${id}_request.value.uri }}${query}`,
+        headers: `{{ ${sentHeaders} | toJson }}`,
+        ...(hasFiles
+          ? {
+              [isForm ? "form" : "file"]:
+                `{{ outputs.${id}_request.value.body }}`,
+            }
+          : sendsBody
+            ? { contentType, body: sentBody }
+            : {}),
+        saveAnswer,
+        ...(accepted.length ? { acceptedStatuses: accepted } : {}),
+        ...(auth.query ? { logLevel: ADDRESS_WITH_KEY_LOG_LEVEL } : {}),
+        ...(auth.auth ? { options: { auth: auth.auth } } : {}),
+        failOnRefusal: false,
+        retry: RETRY,
+      },
+      finalError(`${id}_error`, `${id}_call`),
+      refuse(id, `${id}_call`, url.host, accepted),
+    ];
+  }
   return [
     ...auth.tasks,
     jsonata(`${id}_request`, from, prepare),
@@ -579,6 +567,14 @@ const aiProvider = (credential: CredentialDoc, model?: string | null) => {
   const provider = c.provider as AiProvider;
   const hasKey = (credential.storedSecrets || []).includes("apiKey");
   const address = c.address && String(c.address).replace(/\/+$/, "");
+  if (credential.type === "google") {
+    return {
+      type: "io.kestra.plugin.ai.provider.GoogleVertexAI",
+      modelName: model || c.models?.[0],
+      location: c.region,
+      ...googleConnection(credential),
+    };
+  }
   return {
     type: `io.kestra.plugin.ai.provider.${AI_PLUGIN[provider]}`,
     modelName: model || c.models?.[0],
@@ -637,10 +633,30 @@ const aiTasks = (
     },
   };
   // Some models write JSON between ``` marks.
-  const json = `(${call}.extractedJson ?? '') | replace({'^\\s*\\x60{3}[a-z]*\\s*': '', '\\s*\\x60{3}\\s*$': ''}, regexp=true)`;
+  const credential = context.credentials.get(step.credential);
+  // Bedrock has a task of its own: with the AI plugin there is no region.
+  const isBedrock = credential.type === "aws";
+  const out = isBedrock
+    ? {
+        ask: "content",
+        classify: "content",
+        extract: "content",
+        reason: `(${call}.stopReason ?? '') == 'max_tokens'`,
+        model: `${call}.modelId`,
+        tokens: `(${call}.inputTokens ?? 0) + (${call}.outputTokens ?? 0)`,
+      }
+    : {
+        ask: "textOutput",
+        classify: "classification",
+        extract: "extractedJson",
+        reason: `(${call}.finishReason ?? '') == 'LENGTH'`,
+        model: `${call}.modelName`,
+        tokens: `${call}.tokenUsage.totalTokenCount ?? 0`,
+      };
+  const json = `(${call}.${out.extract} ?? '') | replace({'^\\s*\\x60{3}[a-z]*\\s*': '', '\\s*\\x60{3}\\s*$': ''}, regexp=true)`;
   const answer = {
-    ask: `${call}.textOutput`,
-    classify: `${call}.classification`,
+    ask: `${call}.${out.ask}`,
+    classify: `${call}.${out.classify}`,
     extract: `fromJson(${json})`,
   }[step.task];
   const checked = {
@@ -667,58 +683,70 @@ const aiTasks = (
   $text := $type($found) = "string" ? $found : $exists($found) and $type($found) != "null" ? $string($found) : "";
   $trim($text) = "" ? $error("There is no text for the AI.") :
   $length($text) > ${MAX_AI_CHARACTERS} ? $error("The text for the AI is too long: at most ${MAX_AI_CHARACTERS} characters.") :
-  { "text": $text }
+  (0).{ "text": $text }
 )`,
     ),
     {
       id: `${id}_call`,
-      type: TYPE[step.task],
-      provider: aiProvider(
-        context.credentials.get(step.credential),
-        step.model,
-      ),
-      ...tasks[step.task],
-      configuration: { maxToken: step.maxTokens || DEFAULT_AI_TOKENS },
+      ...(isBedrock
+        ? {
+            type: TYPE.bedrock,
+            ...awsConnection(credential),
+            modelId: step.model || (credential.models as string[])?.[0],
+            system:
+              step.task === "ask"
+                ? step.instructions
+                : (tasks[step.task] as any).systemMessage,
+            messages: [{ role: "user", content: data }],
+            inferenceConfig: { maxTokens: step.maxTokens || DEFAULT_AI_TOKENS },
+          }
+        : {
+            type: TYPE[step.task],
+            provider: aiProvider(credential, step.model),
+            ...tasks[step.task],
+            configuration: { maxToken: step.maxTokens || DEFAULT_AI_TOKENS },
+          }),
       timeout: AI_TIMEOUT,
       retry: AI_RETRY,
     },
     jsonata(
       `${id}_check`,
-      `{{ {'reason': (${call}.finishReason ?? '')} | toJson }}`,
+      "{}",
       `$error("The answer of the AI was cut off: allow a longer one.")`,
     ),
     jsonata(
       id,
-      `{"input": ${from}, "answer": {{ ${answer} | toJson }}, "model": {{ (${call}.modelName ?? '') | toJson }}, "tokens": {{ ${call}.tokenUsage.totalTokenCount ?? 0 }}}`,
+      `{"input": ${from}, "answer": {{ ${answer} | toJson }}, "model": {{ (${out.model} ?? '') | toJson }}, "tokens": {{ ${out.tokens} }}}`,
       asText(
         `$input := input; $checked := ${checked}; $model := model; $tokens := tokens; ${object('"input": $input, "answer": $checked, "model": $model, "tokens": $tokens')}`,
       ),
     ),
   ].map((task) =>
     task.id === `${id}_check`
-      ? { ...task, runIf: `{{ (${call}.finishReason ?? '') == 'LENGTH' }}` }
+      ? { ...task, runIf: `{{ ${out.reason} }}` }
       : task,
   );
 };
 
-const actionTasks = (
-  step: PipelineActionStep,
+/** The same for every attempt of one event, and another for each step and item. */
+const stepKey = (id: string, { eventKey }: Context, item?: string): string =>
+  `(${eventKey}) ~ ":${id}"${item ? ` ~ ":" ~ ${item}` : ""}`;
+
+/** An API call; the next step gets what this one got, and the answer. */
+const httpStepTasks = (
+  step: PipelineHttpStep,
   id: string,
   from: string,
   context: Context,
-  /** Expression, without {{ }}, that tells apart the items of a list. */
   item?: string,
+  failure?: { who: string; expression: string },
 ): Task[] => {
-  if (step.blockType === "jsonata") {
-    return [jsonata(id, from, asText(step.expression))];
-  }
-  if (step.blockType === "ai") {
-    return aiTasks(step, id, from, context);
-  }
   const call = `outputs.${id}_call`;
+  const isFile = step.responseFormat === "file";
   const body =
     step.responseFormat === "json"
-      ? `{{ ${call}.body is empty ? 'null' : ${call}.body }}`
+      ? // An answer without content, such as 204, has no body at all.
+        `{{ (${call}.body ?? '') is empty ? 'null' : ${call}.body }}`
       : `{{ (${call}.body ?? '') | toJson }}`;
   return [
     ...httpTasks(
@@ -730,17 +758,71 @@ const actionTasks = (
       // The same key on each page would give the first page again.
       ["GET", "DELETE"].includes(step.method) || step.pages?.type
         ? undefined
-        : `(${context.eventKey}) ~ ":${id}"${item ? ` ~ ":" ~ ${item}` : ""}`,
+        : stepKey(id, context, item),
       step.pages,
+      isFile,
     ),
+    // Some systems answer 200 to what they refuse.
+    ...(failure
+      ? [
+          jsonata(
+            `${id}_answer`,
+            `{"body": ${body}}`,
+            `($why := (${failure.expression}); $exists($why) ? $error(${text(`${failure.who} refused the request: `)} & $why) : true)`,
+          ),
+        ]
+      : []),
     jsonata(
       id,
-      `{"input": ${from}, "response": {"status": {{ ${call}.code }}, "headers": {{ ${call}.headers | toJson }}, "body": ${body}}}`,
+      `{"input": ${from}, "response": {"status": {{ ${call}.code }}, "headers": {{ ${call}.headers | toJson }}, ${
+        isFile
+          ? `"file": {{ (${call}.uri ?? '') is empty ? 'null' : {'uri': ${call}.uri, 'name': ${call}.name, 'type': ${call}.contentType, 'size': ${call}.size} | toJson }}`
+          : `"body": ${body}`
+      }}}`,
       asText(
         `$merge([$, {"response": $merge([response, {"headers": $merge($each(response.headers, function($v, $k) { { $lowercase($k): $string($v[0]) } }))}])}])`,
       ),
     ),
   ];
+};
+
+const actionTasks = (
+  action: PipelineActionStep,
+  id: string,
+  from: string,
+  context: Context,
+  /** Expression, without {{ }}, that tells apart the items of a list. */
+  item?: string,
+): Task[] => {
+  if (action.blockType === "connector") {
+    const { failure, ...request } = ConnectorRequest(action);
+    return httpStepTasks(request, id, from, context, item, failure);
+  }
+  const step = action;
+  if (step.blockType === "jsonata") {
+    return [jsonata(id, from, asText(step.expression))];
+  }
+  if (step.blockType === "ai") {
+    return aiTasks(step, id, from, context);
+  }
+  if (step.blockType === "file") {
+    return fileStepTasks(step, id, from, {
+      pipelineId: context.pipelineId,
+      mzingaUrl: context.settings.mzingaUrl,
+      key: stepKey(id, context, item),
+      correlation: context.correlation,
+    });
+  }
+  if (step.blockType === "storage") {
+    return storageStepTasks(
+      step,
+      id,
+      from,
+      context.credentials.get(step.credential),
+      context.pipelineId,
+    );
+  }
+  return httpStepTasks(step, id, from, context, item);
 };
 
 /**
@@ -900,6 +982,7 @@ const mail = (
   subject: string,
   content: string,
   format: "text" | "html" = "text",
+  attachments?: string,
 ): Task => {
   const c = credential as any;
   return {
@@ -909,6 +992,7 @@ const mail = (
     to: to.join(","),
     subject,
     [format === "html" ? "htmlTextContent" : "plainTextContent"]: content,
+    ...(attachments ? { attachments } : {}),
     host: c.host,
     port: c.port,
     transportStrategy: c.transportStrategy,
@@ -966,13 +1050,15 @@ const publicationTasks = (
         [],
         publication.method === "DELETE" ? undefined : key,
       );
+    case "connector":
+      return actionTasks({ ...publication, name: "" }, id, from, context);
     case "amqp":
       return [
         messageTask(
           id,
           from,
           publication.message,
-          `{"routingKey": $exists($r.routingKey) ? $string($r.routingKey) : ${text(publication.routingKey || "")}, "body": ${asText("$r.body")}}`,
+          `(0).{"routingKey": $exists($r.routingKey) ? $string($r.routingKey) : ${text(publication.routingKey || "")}, "body": ${asText("$r.body")}}`,
         ),
         {
           id,
@@ -999,7 +1085,7 @@ const publicationTasks = (
           id,
           from,
           publication.message,
-          `${REFUSE_EXPRESSIONS} {"key": $exists($r.key) ? $refuse("The key", $string($r.key)) : "", "body": ${asText("$r.body")}}`,
+          `${REFUSE_EXPRESSIONS} (0).{"key": $exists($r.key) ? $refuse("The key", $string($r.key)) : "", "body": ${asText("$r.body")}}`,
         ),
         {
           id,
@@ -1021,7 +1107,13 @@ const publicationTasks = (
           id,
           from,
           publication.message,
-          `{"subject": $replace($exists($r.subject) ? $string($r.subject) : ${text(publication.subject || "")}, /[\\r\\n]+/, " "), "body": $type($r.body) = "string" ? $r.body : $string($r.body, true)}`,
+          `${
+            publication.attachments
+              ? `${OneFile(context.pipelineId)} ${ATTACHMENTS(publication.attachments)}`
+              : ""
+          } (0).{"subject": $replace($exists($r.subject) ? $string($r.subject) : ${text(publication.subject || "")}, /[\\r\\n]+/, " "), "body": $type($r.body) = "string" ? $r.body : $string($r.body, true)${
+            publication.attachments ? ', "attachments": $attachments' : ""
+          }}`,
         ),
         mail(
           id,
@@ -1030,6 +1122,9 @@ const publicationTasks = (
           `{{ outputs.${id}_message.value.subject }}`,
           `{{ outputs.${id}_message.value.body }}`,
           publication.format || "text",
+          publication.attachments
+            ? `{{ outputs.${id}_message.value.attachments }}`
+            : undefined,
         ),
       ];
   }
@@ -1148,6 +1243,7 @@ export const GenerateFlow = (
   const used = CredentialUses(pipeline);
   const problems = [
     ...FindUnknownBlocks(pipeline),
+    ...FindConnectorProblems(pipeline),
     ...FindKestraExpressions(pipeline),
     ...used.flatMap((use) => {
       const credential = credentials.get(use.name);
@@ -1172,6 +1268,7 @@ export const GenerateFlow = (
   const { triggers, from: received, inputs } = triggerOf(pipeline, credentials);
   const isEvent = pipeline.trigger.type === "event";
   const context: Context = {
+    pipelineId: pipeline.id,
     credentials,
     settings,
     eventKey: `"${pipeline.id}:" ~ ${isEvent ? EVENT_KEY : "execution.id"}`,
@@ -1272,6 +1369,38 @@ export const GenerateFlow = (
       : {}),
   };
 };
+
+export const PREVIEW_FLOW = "preview";
+/** A few at a time: an endless expression holds a worker thread until its time is over. */
+const PREVIEWS_AT_ONCE = 4;
+
+/**
+ * Evaluates an expression on sample data. Both are inputs, which Kestra puts
+ * in as they are: it doesn't look for its own expressions in them.
+ */
+export const PreviewFlow = (): Flow => ({
+  id: PREVIEW_FLOW,
+  namespace: SYSTEM_NAMESPACE,
+  description: "Made by Mzinga: tries a transformation on sample data.",
+  labels: {},
+  disabled: false,
+  concurrency: { limit: PREVIEWS_AT_ONCE, behavior: "QUEUE" },
+  inputs: ["expression", "data"].map((id) => ({
+    id,
+    type: "STRING",
+    description: "",
+  })),
+  tasks: [
+    {
+      id: "result",
+      type: TYPE.jsonata,
+      from: "{{ inputs.data }}",
+      expression: "{{ inputs.expression }}",
+      timeout: "PT10S",
+    },
+  ],
+  triggers: [],
+});
 
 /** Removes old runs every night: Kestra keeps everything otherwise. */
 export const CleanupFlow = (days: number): Flow => ({

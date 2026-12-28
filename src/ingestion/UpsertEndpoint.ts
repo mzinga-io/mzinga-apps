@@ -5,9 +5,7 @@ import { EVENT_MODE_KEY, ResolveOrigin } from "../events/EventContext";
 import type { EventMode } from "../events/EventContext";
 import { MZingaLogger } from "../utils/MZingaLogger";
 import {
-  DEFAULT_TTL_HOURS,
-  IDEMPOTENCY_COLLECTION,
-  IdempotencyStore,
+  GetIdempotencyStore,
   IsValidIdempotencyKey,
   RequestHash,
 } from "./IdempotencyStore";
@@ -97,7 +95,6 @@ type IndexState = { ready?: Promise<void>; failedAt?: number; error?: string };
  */
 export class UpsertEndpoint {
   private index: IndexState = {};
-  private static store: IdempotencyStore | null = null;
 
   constructor(
     private readonly settings: IngestionSettings,
@@ -236,24 +233,6 @@ export class UpsertEndpoint {
     };
   }
 
-  private Store(req: PayloadRequest): IdempotencyStore {
-    if (!UpsertEndpoint.store) {
-      const ttl = Number(this.env.INGESTION_IDEMPOTENCY_TTL_HOURS);
-      UpsertEndpoint.store = new IdempotencyStore(
-        () =>
-          (
-            req.payload.db as unknown as {
-              connection: {
-                db: { collection: (name: string) => IdempotencyCollection };
-              };
-            }
-          ).connection.db.collection(IDEMPOTENCY_COLLECTION),
-        Number.isFinite(ttl) && ttl > 0 ? ttl : DEFAULT_TTL_HOURS,
-      );
-    }
-    return UpsertEndpoint.store;
-  }
-
   /** Unique index on the external id; values that aren't strings or numbers are left out. */
   private EnsureIndex(req: PayloadRequest): Promise<void> {
     const state = this.index;
@@ -339,7 +318,7 @@ export class UpsertEndpoint {
       return;
     }
 
-    const store = this.Store(req);
+    const store = GetIdempotencyStore(req.payload, this.env);
     const scope = `${this.settings.slug}:${ResolveOrigin(req.user)}`;
     const claim = await store.Claim(scope, key, RequestHash(body));
     if (claim.kind === "replay") {

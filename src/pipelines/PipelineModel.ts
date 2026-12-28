@@ -25,7 +25,7 @@ export type EventOperation = (typeof EVENT_OPERATIONS)[number];
 
 export const HTTP_METHODS = ["POST", "PUT", "PATCH", "DELETE"] as const;
 export const STEP_HTTP_METHODS = ["GET", ...HTTP_METHODS] as const;
-export const RESPONSE_FORMATS = ["json", "text"] as const;
+export const RESPONSE_FORMATS = ["json", "text", "file"] as const;
 export const EMAIL_FORMATS = ["text", "html"] as const;
 const JSON_CONTENT_TYPES = [
   "application/json",
@@ -33,11 +33,17 @@ const JSON_CONTENT_TYPES = [
   "application/merge-patch+json",
 ] as const;
 export const FORM_CONTENT_TYPE = "application/x-www-form-urlencoded";
+/** A form whose fields can be files. */
+export const MULTIPART_CONTENT_TYPE = "multipart/form-data";
+/** The body is a file, sent with its own type. */
+export const FILE_CONTENT_TYPE = "file";
 export const CONTENT_TYPES = [
   ...JSON_CONTENT_TYPES,
   FORM_CONTENT_TYPE,
   "text/plain",
   "application/xml",
+  MULTIPART_CONTENT_TYPE,
+  FILE_CONTENT_TYPE,
 ] as const;
 export const IsJsonContentType = (type: string): boolean =>
   (JSON_CONTENT_TYPES as readonly string[]).includes(type);
@@ -63,6 +69,49 @@ export const MAX_ITEMS = 1_000;
 export const MAX_ITEMS_AT_ONCE = 8;
 export const MAX_PAUSE_SECONDS = 60;
 export const ITEM_ERROR_CHOICES = ["stop", "continue"] as const;
+export const FILE_TASKS = [
+  "load",
+  "create",
+  "read",
+  "save",
+  "markdown",
+  "zip",
+  "unzip",
+] as const;
+/** What a step does in the storage of a cloud. */
+export const STORAGE_TASKS = ["list", "read", "write", "delete"] as const;
+export type StorageTask = (typeof STORAGE_TASKS)[number];
+export const MAX_FOUND = 1_000;
+export type FileTask = (typeof FILE_TASKS)[number];
+/** What a step can create, by the end of the file name. */
+export const CREATE_FORMATS = [
+  "csv",
+  "xlsx",
+  "json",
+  "xml",
+  "parquet",
+  "txt",
+  "md",
+  "html",
+] as const;
+export type CreateFormat = (typeof CREATE_FORMATS)[number];
+export const READ_FORMATS = [
+  "csv",
+  "xlsx",
+  "json",
+  "xml",
+  "parquet",
+  "text",
+  "base64",
+] as const;
+export type ReadFormat = (typeof READ_FORMATS)[number];
+export const SEPARATORS = {
+  comma: ",",
+  semicolon: ";",
+  tab: "\t",
+  pipe: "|",
+} as const;
+export const ENCODINGS = ["utf-8", "windows-1252"] as const;
 export const AI_TASKS = ["ask", "classify", "extract"] as const;
 export type AiTask = (typeof AI_TASKS)[number];
 export const DEFAULT_AI_TOKENS = 4_000;
@@ -134,17 +183,81 @@ export type PipelineAi = {
   maxTokens?: number | null;
 };
 
+/**
+ * Works with files. A file is `{ uri, name, type, size }`; the content stays
+ * in Kestra's storage and is deleted with the run.
+ */
+export type PipelineFile = {
+  task: FileTask;
+  /** load, save. */
+  collectionSlug?: string | null;
+  /** JSONata, load: the ID of the document; save: one that gets a new file. */
+  document?: string | null;
+  /** JSONata, read, save, unzip: the file; empty: `file`. */
+  file?: string | null;
+  /** JSONata, zip: a list of files; empty: `files`. */
+  files?: string | null;
+  createFormat?: CreateFormat | null;
+  readFormat?: ReadFormat | null;
+  /** JSONata, create, markdown: what goes in; empty: all that the step gets. */
+  content?: string | null;
+  /** JSONata, create, zip. */
+  fileName?: string | null;
+  separator?: keyof typeof SEPARATORS | null;
+  encoding?: (typeof ENCODINGS)[number] | null;
+  /** Of an Excel file; empty: the first. */
+  sheet?: string | null;
+  /** JSONata, save: the other fields of the document. */
+  data?: string | null;
+};
+
+/** Files in S3, Azure Blob Storage, Google Cloud Storage or Alibaba OSS. */
+export type PipelineStorage = {
+  task: StorageTask;
+  /** Says which cloud it is. */
+  credential: string;
+  /** Bucket or container. */
+  bucket: string;
+  /** JSONata, read, write, delete: the name there, with its folders. */
+  key?: string | null;
+  /** JSONata, list: how the names start. */
+  prefix?: string | null;
+  /** JSONata, write: the file; empty: `file`. */
+  file?: string | null;
+};
+
+/** An operation of a work tool, as a step or as a target. */
+export type PipelineConnectorCall = {
+  blockType: "connector";
+  name?: string | null;
+  system: string;
+  operation: string;
+  /** Empty: the default address of the system. */
+  url?: string | null;
+  credential?: string | null;
+  /** By field: a text, or `{ jsonata }`. */
+  values?: Record<string, string | { jsonata: string }> | null;
+  acceptStatuses?: number[] | null;
+};
+
+type HttpStep = {
+  blockType: "http";
+  method: (typeof STEP_HTTP_METHODS)[number];
+  responseFormat: (typeof RESPONSE_FORMATS)[number];
+  acceptStatuses?: number[] | null;
+  pages?: PipelinePages | null;
+} & PipelineHttpRequest;
+
+export type PipelineHttpStep = Conditional & { name: string } & HttpStep;
+
 /** A step that does one thing; the only ones that "for each" can repeat. */
 export type PipelineActionStep = Conditional & { name: string } & (
     | { blockType: "jsonata"; expression: string }
-    | ({
-        blockType: "http";
-        method: (typeof STEP_HTTP_METHODS)[number];
-        responseFormat: (typeof RESPONSE_FORMATS)[number];
-        acceptStatuses?: number[] | null;
-        pages?: PipelinePages | null;
-      } & PipelineHttpRequest)
+    | HttpStep
     | ({ blockType: "ai" } & PipelineAi)
+    | ({ blockType: "file" } & PipelineFile)
+    | ({ blockType: "storage" } & PipelineStorage)
+    | Omit<PipelineConnectorCall, "name">
   );
 
 export type PipelineForEachStep = Conditional & {
@@ -167,6 +280,7 @@ export type PipelinePublication = Conditional &
         blockType: "http";
         method: (typeof HTTP_METHODS)[number];
       } & PipelineHttpRequest)
+    | PipelineConnectorCall
     | {
         blockType: "amqp";
         exchange?: string | null;
@@ -189,6 +303,8 @@ export type PipelinePublication = Conditional &
         format?: (typeof EMAIL_FORMATS)[number] | null;
         /** JSONata that returns `{ subject, body }`. */
         message?: string | null;
+        /** JSONata that returns a file or a list of files. */
+        attachments?: string | null;
         credential: string;
       }
   );
@@ -271,9 +387,23 @@ export const FixedUrlProblem = (url: string): string | null =>
       ? EXPRESSION_REFUSED
       : null;
 
-const ITEM_STEP_TYPES = ["jsonata", "http", "ai"];
+const ITEM_STEP_TYPES = [
+  "jsonata",
+  "http",
+  "connector",
+  "ai",
+  "file",
+  "storage",
+];
 const STEP_TYPES = [...ITEM_STEP_TYPES, "forEach"];
-const PUBLICATION_TYPES = ["mzinga", "http", "amqp", "kafka", "email"];
+const PUBLICATION_TYPES = [
+  "mzinga",
+  "http",
+  "connector",
+  "amqp",
+  "kafka",
+  "email",
+];
 
 /** Mzinga would save a block of an unknown type as an empty one. */
 export const FindUnknownBlocks = (pipeline: any): Problem[] => {
@@ -302,6 +432,8 @@ const titleOf = (block: any): string | undefined => {
       return block.routingKey || block.exchange;
     case "kafka":
       return block.topic;
+    case "connector":
+      return block.name || `${block.system}: ${block.operation}`;
     case "email":
       return (Array.isArray(block.to) ? block.to : []).join(", ");
     default:
@@ -321,7 +453,7 @@ export const WithRowTitles = <T>(blocks: T): T =>
       })) as T)
     : blocks;
 
-/** A pipeline does something: it has a target, or a step that calls an API. */
+/** A pipeline does something: it has a target, or a step that calls an API or saves a file. */
 export const ValidatePublications = (
   value: unknown,
   steps: unknown,
@@ -333,10 +465,16 @@ export const ValidatePublications = (
   }
   const callsApi = (list: any): boolean =>
     Array.isArray(list) &&
-    list.some((s) => s?.blockType === "http" || callsApi(s?.steps));
+    list.some(
+      (s) =>
+        ["http", "connector"].includes(s?.blockType) ||
+        (s?.blockType === "file" && s.task === "save") ||
+        (s?.blockType === "storage" && ["write", "delete"].includes(s.task)) ||
+        callsApi(s?.steps),
+    );
   return count > 0 || callsApi(steps)
     ? true
-    : "Add a target, or a step that calls an API.";
+    : "Add a target, or a step that calls an API or saves a file.";
 };
 
 /** Syntax only: nothing is evaluated here. */
@@ -418,8 +556,13 @@ export const FindPageProblems = (pipeline: any): Problem[] => {
         ...(["GET", "POST"].includes(step.method || STEP_HTTP_METHODS[0])
           ? []
           : [{ field, message: "Only GET and POST can read all pages." }]),
-        ...(step.responseFormat === "text"
+        ...(["text", "file"].includes(step.responseFormat)
           ? [{ field, message: "All pages need answers in JSON." }]
+          : []),
+        ...([MULTIPART_CONTENT_TYPE, FILE_CONTENT_TYPE].includes(
+          step.contentType,
+        )
+          ? [{ field, message: "A request with files has only one answer." }]
           : []),
         ...(step.pages.type !== "link" &&
         step.pages.type !== "address" &&
