@@ -22,7 +22,7 @@ Mzinga is built on [Mzinga Core](https://github.com/mzinga-io/mzinga-core), the 
 - **Single sign-on:** OIDC login (Zitadel, Keycloak or another provider) for the admin panel, plus bearer tokens and service accounts for applications.
 - **API clients:** application credentials with their own roles, separate from user accounts.
 - **Event-driven integration:** event subscriptions (no restart) to RabbitMQ and HTTP webhooks, CloudEvents envelope v2, guaranteed delivery through a transactional outbox.
-- **Pipelines (preview):** move and transform data between Mzinga and other systems without code, with [Kestra](https://kestra.io): events, schedules, RabbitMQ or Kafka start a run; steps transform data, call APIs, loop over lists and ask AI models. Off by default. See [Pipelines](#pipelines).
+- **Pipelines:** move and transform data between Mzinga and other systems without code, with [Kestra](https://kestra.io): events, schedules, RabbitMQ or Kafka start a run; steps transform data, call APIs, loop over lists and ask AI models. Off by default. See [Pipelines](#pipelines).
 - **Real-time updates:** `MZINGA_MODE=realtime` pushes changes to Socket.IO clients, filtered by each client's own access.
 - **Scheduled tasks:** cron-style tasks fired by Mzinga itself.
 - **Audit log:** every change and administrative action, with its details.
@@ -1029,7 +1029,7 @@ The Helm chart's `time-based-executions` CronJob, which touched every task every
 
 ## Pipelines
 
-> **Preview, from Mzinga 2.3:** details can still change. Off by default: `kestra.enabled` in the Helm chart installs Kestra and sets `KESTRA_ENABLED=true` and the [other settings](#how-pipelines-run) on api and backoffice. Mzinga then adds the **Pipelines** collection (`/api/pipelines`). Without it, nothing changes.
+> Off by default: `kestra.enabled` in the Helm chart installs Kestra and sets `KESTRA_ENABLED=true` and the [other settings](#how-pipelines-run) on api and backoffice. Mzinga then adds the **Pipelines** collection (`/api/pipelines`). Without it, nothing changes.
 
 A pipeline says what starts a run, how the data is transformed and where the result goes. [Kestra](https://kestra.io) runs it; users only work in Mzinga.
 
@@ -1106,10 +1106,24 @@ The step and the target **Work tool** hold ready-made operations. Choose the sys
 }
 ```
 
+Business systems work in the same way, from Mzinga 2.5:
+
+| System | Operations | Credential |
+| --- | --- | --- |
+| Salesforce (`salesforce`) | Find (SOQL), read, create, change and delete records of any object; create or change by external ID | `oauth2` with the client credentials flow, on your My Domain address |
+| HubSpot (`hubspot`) | Find, read, create, change and delete companies, contacts, deals, tickets and custom records; link two records | `bearer`: token of a private app |
+| Dynamics 365, Dataverse (`dynamics`) | Find (OData), read, create, change and delete rows of any table; create or change by alternate key | `oauth2` with Microsoft Entra; scope `https://<environment>/.default` |
+| ServiceNow (`serviceNow`) | Find (encoded query), read, create, change and delete records of any table; incidents; comments and work notes | `oauth2` with the client credentials grant, or `basic` |
+| Jira Service Management Cloud (`jiraService`) | Service desks, request types and their fields; find, read and create requests; comments; status; approvals | `basic`: email address and API token |
+
 - **The next step** gets the same as after an API call: `{ input, response: { status, headers, body } }`. Lists are read with all their pages, and `body` is then the list.
 - **The same rules** as for an API call apply: allowed servers, repeats, and secrets only in credentials. Data in an address stays inside its part of the path.
 - **Teams:** Microsoft lets only a signed-in person send through Graph, so a pipeline sends to a workflow with the trigger "When a Teams webhook request is received". Its address holds a secret: leave out `&sig=…` and put the value in the credential.
 - **Azure DevOps:** "Find work items" returns IDs only, and "Read work items" takes at most 200 of them. The comments use a preview version of Microsoft's API.
+- **Safe to repeat:** prefer "Create or change … by external ID" (Salesforce) or "by key" (Dynamics 365) to "Create": a run that is started again then doesn't make a second record.
+- **Texts in a search:** a value from your data becomes part of the search. Escape its quotes, `$replace($replace(name, "\\", "\\\\"), "'", "\\'")` for Salesforce and `$replace(name, "'", "''")` for Dynamics 365, or somebody else's text can change what is found.
+- **ServiceNow** can ignore a condition with a wrong field name, and then returns more records. Try a search before you use its result to change something.
+- **HubSpot** gives at most 10,000 records for one search.
 - **Something missing?** Use an API call. New operations are descriptions in `src/pipelines/connectors`.
 
 ### Files in pipelines

@@ -10,21 +10,31 @@ import type {
   ConnectorField,
   ConnectorOperation,
 } from "./Connector";
+import { Dynamics } from "./Dynamics";
 import { GitHub } from "./GitHub";
 import { GitLab } from "./GitLab";
+import { HubSpot } from "./HubSpot";
 import { Jira } from "./Jira";
+import { JiraService } from "./JiraService";
+import { Salesforce } from "./Salesforce";
+import { ServiceNow } from "./ServiceNow";
 import { Slack } from "./Slack";
 import { Teams, TeamsWorkflow } from "./Teams";
 
-/** Work tools (K34). New ones are a description, not code. */
+/** Work tools and business systems (K34, K51). New ones are a description, not code. */
 export const CONNECTORS: Record<string, Connector> = {
   jira: Jira,
+  jiraService: JiraService,
   azureDevOps: AzureDevOps,
   gitlab: GitLab,
   github: GitHub,
   slack: Slack,
   teamsRead: Teams,
   teamsSend: TeamsWorkflow,
+  salesforce: Salesforce,
+  hubspot: HubSpot,
+  dynamics: Dynamics,
+  serviceNow: ServiceNow,
 };
 
 const own = <T>(record: Record<string, T>, key: unknown): T | undefined =>
@@ -213,7 +223,10 @@ export const ConnectorRequest = (
     name: step.name || operation.label,
     url: ConnectorUrl(step),
     method: operation.method,
-    headers: Object.entries(connector.headers || {}).map(([name, value]) => ({
+    headers: Object.entries({
+      ...connector.headers,
+      ...operation.headers,
+    }).map(([name, value]) => ({
       name,
       value,
     })),
