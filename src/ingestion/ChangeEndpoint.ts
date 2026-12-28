@@ -1,8 +1,9 @@
 import type { Endpoint } from "mzinga/config";
 import type { PayloadRequest } from "mzinga/types";
-import { EVENT_MODE_KEY } from "../events/EventContext";
 import type { EventMode } from "../events/EventContext";
 import { SAVE_AS } from "../pipelines/PipelineModel";
+import type { SaveAs } from "../pipelines/PipelineModel";
+import { AsCaller, UpdateAs } from "./SaveAs";
 import { errorMessage, UpsertEndpoint } from "./UpsertEndpoint";
 import type { Item, ItemResult } from "./UpsertEndpoint";
 
@@ -72,36 +73,13 @@ export class ChangeEndpoint extends UpsertEndpoint {
     if (op !== undefined) {
       return failed('"op" isn\'t possible here: documents are only changed.');
     }
-    const local = {
-      collection: slug,
-      id,
-      user: req.user,
-      overrideAccess: false,
-      depth: 0,
-      locale: req.locale,
-      fallbackLocale: req.fallbackLocale,
-      context: { ...(req.context || {}), [EVENT_MODE_KEY]: events },
-    };
     try {
-      if (!req.payload.collections[slug]?.config.versions?.drafts) {
-        await req.payload.update({ ...local, data });
-        return { index, externalId: id, status: "updated", id };
-      }
-      let draft = saveAs === "draft";
-      if (saveAs === "keep") {
-        // A change is always based on the newest version. Saving it as
-        // published would publish a draft that somebody is still writing.
-        const latest = (await req.payload.findByID({
-          ...local,
-          draft: true,
-        })) as { _status?: string };
-        draft = latest._status === "draft";
-      }
-      await req.payload.update({
-        ...local,
-        draft,
-        data: { ...data, _status: draft ? "draft" : "published" },
-      });
+      await UpdateAs(
+        req,
+        AsCaller(req, slug, id, events),
+        data,
+        saveAs as SaveAs,
+      );
       return { index, externalId: id, status: "updated", id };
     } catch (error) {
       return failed(errorMessage(error));

@@ -45,6 +45,7 @@ import {
 import { PIPELINE_PREVIEW_ENDPOINT } from "../pipelines/PipelinePreview";
 import { PIPELINE_RUN_ENDPOINTS } from "../pipelines/PipelineRunEndpoints";
 import { GetIngestionSettings } from "../ingestion/IngestionSettings";
+import { TranslationEndpoints } from "../translation/TranslationEndpoints";
 import { ChangeEndpoint } from "../ingestion/ChangeEndpoint";
 import { SaveFileEndpoint } from "../ingestion/SaveFileEndpoint";
 import { UpsertEndpoint } from "../ingestion/UpsertEndpoint";
@@ -682,7 +683,7 @@ export class ConfigUtils {
       ];
     }
   }
-  /** Adds POST /api/<slug>/change, for pipelines. */
+  /** Adds POST /api/<slug>/change and /translation, for pipelines. */
   private AttachChangeEndpoint(collection: CollectionConfig) {
     const endpoints = Array.isArray(collection.endpoints)
       ? collection.endpoints
@@ -693,6 +694,7 @@ export class ConfigUtils {
     ) {
       collection.endpoints = [
         new ChangeEndpoint(collection.slug).ToEndpoint(),
+        ...TranslationEndpoints(collection.slug),
         ...endpoints,
       ];
     }
