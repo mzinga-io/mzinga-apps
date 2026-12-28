@@ -22,7 +22,7 @@ import PipelineLanguagesField from "../components/fields/PipelineLanguagesField"
 import PipelineOperationField from "../components/fields/PipelineOperationField";
 import PipelineRunsField from "../components/fields/PipelineRunsField";
 import PipelineValuesField from "../components/fields/PipelineValuesField";
-import { ValidateDatabase } from "../pipelines/Sql";
+import { ValidateDatabase, ValidateTable } from "../pipelines/Sql";
 import { CheckUrlPolicy } from "../events/subscriptions/SubscriptionModel";
 import {
   CollectionSlugField,
@@ -1178,17 +1178,17 @@ const actionSteps: Block[] = [
       credentialField(
         "lake",
         true,
-        "Of Google Cloud (BigQuery), AWS (Athena) or Alibaba Cloud (MaxCompute): it says which one is used.",
+        "Of Google Cloud (BigQuery), AWS (Athena), Alibaba Cloud (MaxCompute), Databricks, Microsoft Fabric or Trino: it says which one is used.",
       ),
       {
         name: "database",
-        label: "Dataset, database or project",
+        label: "Dataset, database, schema or project",
         type: "text",
         required: true,
         validate: ValidateDatabase as any,
         admin: {
           description:
-            "One that the credential allows. Tables without another name in front are read here.",
+            "One that the credential allows. Tables without another name in front are read here; in Fabric, write the schema in front. In Databricks and Trino with the catalog: main.sales.",
         },
       },
       {
@@ -1236,7 +1236,7 @@ const actionSteps: Block[] = [
         name: "table",
         type: "text",
         validate: ((value: unknown, { siblingData }: any) =>
-          siblingData?.task === "load" ? ValidateDatabase(value) : true) as any,
+          siblingData?.task === "load" ? ValidateTable(value) : true) as any,
         admin: {
           description: "It must be there already.",
           condition: (_, step) => step?.task === "load",
@@ -1257,7 +1257,7 @@ const actionSteps: Block[] = [
         ...optionalJsonata("rows", "Rows (JSONata)", ""),
         admin: {
           description:
-            "A list of objects: the names of the columns, with their values. Empty: all that this step gets. At most 1,000 in Athena and MaxCompute.",
+            "A list of objects: the names of the columns, with their values. Empty: all that this step gets. At most 1,000, except in BigQuery.",
           components: { Field: JsonataField },
           condition: (_, step) =>
             step?.task === "load" && step?.source !== "file",

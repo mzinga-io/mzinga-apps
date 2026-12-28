@@ -1250,7 +1250,9 @@ Every CSV file in a folder becomes documents of a collection:
 
 ### Data lakes
 
-The step **Data lake** runs SQL and loads rows. The type of its credential says where: `google` is BigQuery, `aws` is Athena, `alibaba` is MaxCompute. `database` is the dataset, database or project whose tables need no other name in front.
+The step **Data lake** runs SQL and loads rows. The type of its credential says where: `google` is BigQuery, `aws` is Athena, `alibaba` is MaxCompute; `databricks`, `fabric` (the warehouse of Microsoft Fabric) and `trino` are what they say. Tables of Iceberg, Delta Lake and Hudi are read and written through the system that knows them.
+
+`database` is the dataset, database or project whose tables need no other name in front. In Databricks and Trino it is a catalog with a schema: `main.sales`. In Fabric it is the schema for `load`; in SQL, write the schema in front of each table, because Fabric takes `dbo` when there is none.
 
 | `task` | What | The next step gets |
 | --- | --- | --- |
@@ -1275,10 +1277,11 @@ The orders of a customer, whenever the customer changes:
 
 - **Values:** write `:name` in the SQL and give the value in `values` (JSONata; without it, all that the step gets). A value is a text, a number, `true`, `false`, `null` or a list of them, and stays a value whatever is in it. A name without a value stops the step. The name of a table or column can't be a value.
 - **Dates** go as texts: `WHERE day >= CAST(:from AS DATE)`.
-- **What SQL may do:** `SELECT` and `WITH`; with a credential that may change data also `INSERT`, `UPDATE`, `DELETE` and `MERGE`. One statement for each step, only on the datasets of the credential, and no backslash between quotes. Create tables in the data lake itself. In MaxCompute, `UPDATE`, `DELETE` and `MERGE` need a transactional or Delta table; in Athena, an Iceberg table.
+- **What SQL may do:** `SELECT` and `WITH`; with a credential that may change data also `INSERT`, `UPDATE`, `DELETE` and `MERGE`. One statement for each step, only on the datasets of the credential, and no backslash between quotes. Create tables in the data lake itself. In MaxCompute, `UPDATE`, `DELETE` and `MERGE` need a transactional or Delta table; in Athena, an Iceberg table; in Trino, it depends on the connector.
+- **Fabric:** words that begin a statement of T-SQL, such as `USE` or `OPEN`, are refused, because T-SQL runs several statements without a `;`. When one is a name, write `[open]`. `true` and `false` become `1` and `0`.
 - **Many rows:** a list has at most 1,000 rows, otherwise the step fails instead of passing on a part. A file has no limit.
 - **CSV files** have the names of the columns in the first line. From Athena the columns can be in another order than in the query. Between two data lakes, use `json`: it goes by name.
-- **Loading:** BigQuery takes a list of any length, or with `source` set to `file` a file (`fileFormat`: `csv`, `json` or `parquet`; the columns of a CSV file go by position), and with `replace` the new rows take the place of all others. Athena and MaxCompute take at most 1,000 rows at once, through an `INSERT`: for more, write files with the step [Cloud storage](#cloud-storage).
+- **Loading:** BigQuery takes a list of any length, or with `source` set to `file` a file (`fileFormat`: `csv`, `json` or `parquet`; the columns of a CSV file go by position), and with `replace` the new rows take the place of all others. The others take at most 1,000 rows at once, through an `INSERT`: for more, write files with the step [Cloud storage](#cloud-storage).
 - **Errors:** a query that only reads is repeated up to five times. A change or a load is not, because it could be made twice. Each may take 30 minutes.
 - **Cost:** see `queryGigabytes` and `queryResults` in the [credentials](#pipeline-credentials).
 
@@ -1515,6 +1518,9 @@ The **Pipeline credentials** collection (`/api/pipeline-credentials`) holds what
 | `azure-storage` | The key of a storage account, or a SAS token |
 | `alibaba` | An access key, for OSS and MaxCompute |
 | `deepl` | The key of a DeepL account; `deeplPlan` is `free` or `pro` |
+| `databricks` | An access token, for the SQL warehouse at `host` and `httpPath` |
+| `fabric` | An app registration in Microsoft Entra ID (`tenantId`, `clientId`, client secret), for the warehouse `warehouseId` at `sqlEndpointId` |
+| `trino` | A user name, and a password if the server asks for one |
 
 For an API that gives a new token for a user name and password:
 
@@ -1543,11 +1549,13 @@ Pipelines then only name it: `"credential": "orders-api"`. With `"tokenIn": "hea
 - **Saving a secret restarts Kestra**, which takes about a minute. Other changes don't.
 - **Servers:** a credential is only sent to its `hosts` (`api.example.com`, or `*.example.com` for the names below it); a pipeline that names another server is refused. Adding a server, or changing where a token is requested or which broker is used, needs the secrets again.
 - **Clouds:** `buckets` and `models` are the only ones that pipelines may use; an `aws` or `google` credential needs at least one of these or `datasets`. Give the key no more rights than that. With `storageAddress`, an `aws` credential works with another server that speaks S3, such as MinIO; only `admin` can set it.
-- **Data lakes:** `datasets` are the only datasets (BigQuery), databases (Athena) or projects (MaxCompute) that pipelines may use, and `lakeAccess` says whether they may only `read` or also `change` data. Mzinga checks this in the SQL; views and functions in the data lake can read elsewhere, so give the account itself the same limits.
+- **Data lakes:** `datasets` are the only datasets (BigQuery), databases (Athena), projects (MaxCompute) or schemas (Fabric: `dbo`; Databricks and Trino: `main.sales`) that pipelines may use, and `lakeAccess` says whether they may only `read` or also `change` data. Mzinga checks this in the SQL; views and functions in the data lake can read elsewhere, so give the account itself the same limits.
   - BigQuery: a query that would read more than `queryGigabytes` (100 by default) fails without a cost.
+  - Databricks, Fabric and Trino: set limits for time and cost there.
+  - Trino: a password needs `tls`, with a certificate from a public authority.
   - Athena: `queryResults` is the folder in S3 where it writes the rows, e.g. `s3://example-results/athena/`; let a rule of the bucket delete them. Kestra can't limit the cost of a query: do it in Athena's workgroup.
 - **Google:** from the key file, Mzinga keeps only what signing in needs, and always signs in at Google. Files for other kinds of accounts are refused.
-- **Internal servers:** only `admin` can name an internal server for `amqp`, `kafka` and `smtp`: a private address, a name without a domain, or one that ends with `.local`, `.internal` or `.svc`. Kestra's block on internal addresses covers HTTP only; the network policy of the Helm chart protects the rest.
+- **Internal servers:** only `admin` can name an internal server for `amqp`, `kafka`, `smtp` and `trino`: a private address, a name without a domain, or one that ends with `.local`, `.internal` or `.svc`. Kestra's block on internal addresses covers HTTP only; the network policy of the Helm chart protects the rest.
 - `HOOKS_ALLOWED_URL_PATTERNS` counts for every server of a credential, brokers and mail servers included.
 - `name` and `type` can't be changed. A credential that a pipeline uses can't be deleted (`409`).
 - Only where the [Helm chart](https://github.com/mzinga-io/helm-charts) installed Kestra (`kestra.enabled`): elsewhere saving a secret answers `501`. When Kubernetes refuses the change, the answer is `502` and nothing is saved.

@@ -6,7 +6,15 @@
  * The rights of the account in the cloud are the real limit. This keeps
  * mistakes and foreign data out of the SQL.
  */
-export type Dialect = "bigquery" | "athena" | "maxcompute";
+export type Dialect =
+  "bigquery" | "athena" | "maxcompute" | "databricks" | "trino" | "fabric";
+
+/** Their schemas are in catalogs: a database of a step is `catalog.schema`. */
+export const HasCatalogs = (dialect: Dialect): boolean =>
+  dialect === "databricks" || dialect === "trino";
+
+/** Where double quotes hold a name; elsewhere they hold a text. */
+const QUOTED_NAMES: Dialect[] = ["athena", "trino", "fabric"];
 
 type Token = {
   type: "word" | "name" | "string" | "number" | "parameter" | "symbol";
@@ -50,8 +58,9 @@ const read = (sql: string, dialect: Dialect): Token[] => {
       tokens.push({ type, text, from: at, to });
       at = to;
     };
-    if (char === "'" || char === '"' || char === "`") {
-      const end = sql.indexOf(char, at + 1);
+    const isBracket = char === "[" && dialect === "fabric";
+    if (char === "'" || char === '"' || char === "`" || isBracket) {
+      const end = sql.indexOf(isBracket ? "]" : char, at + 1);
       if (end < 0) {
         throw new SqlError(`A ${char} has no end.`);
       }
@@ -62,7 +71,10 @@ const read = (sql: string, dialect: Dialect): Token[] => {
           "No backslash between quotes: use a value, such as :pattern.",
         );
       }
-      const isName = char === "`" || (char === '"' && dialect === "athena");
+      const isName =
+        char === "`" ||
+        isBracket ||
+        (char === '"' && QUOTED_NAMES.includes(dialect));
       add(
         isName ? "name" : "string",
         isName ? inside : sql.slice(at, end + 1),
@@ -174,8 +186,52 @@ const NOT_FUNCTIONS = [
 /** The only ones that may stand where a table does: others can read elsewhere. */
 const ROW_FUNCTIONS = ["UNNEST", "EXPLODE", "POSEXPLODE", "SEQUENCE"];
 
+/**
+ * T-SQL runs one statement after the other without a ; between them. Each of
+ * these is a reserved word that begins one, so as a name it is in brackets.
+ */
+const T_SQL_REFUSED = [
+  "ALTER",
+  "BACKUP",
+  "BEGIN",
+  "BULK",
+  "CLOSE",
+  "COMMIT",
+  "CREATE",
+  "DBCC",
+  "DEALLOCATE",
+  "DECLARE",
+  "DENY",
+  "DROP",
+  "EXEC",
+  "EXECUTE",
+  "FETCH",
+  "GOTO",
+  "GRANT",
+  "IF",
+  "KILL",
+  "OPEN",
+  "PRINT",
+  "RAISERROR",
+  "RECONFIGURE",
+  "RESTORE",
+  "RETURN",
+  "REVERT",
+  "REVOKE",
+  "ROLLBACK",
+  "SAVE",
+  "SETUSER",
+  "SHUTDOWN",
+  "TRUNCATE",
+  "USE",
+  "WAITFOR",
+  "WHILE",
+];
+
 export type SqlUse = {
   changes: boolean;
+  /** Tables without anything in front, which aren't names of this statement. */
+  bare: string[];
   /** Tables with a dataset, database or project: the parts of each name. */
   tables: string[][];
 };
@@ -207,7 +263,42 @@ export const ReadSql = (sql: string, dialect: Dialect): SqlUse => {
   ];
   const tables: string[][] = [];
   const aliases = new Set<string>();
+  const given = new Set<string>();
+  const bare: { name: string; isTarget?: boolean }[] = [];
   let changes = false;
+
+  // WITH name AS (...): a name of this statement, not a table.
+  const named = new Set(
+    tokens
+      .filter(
+        (t, i) =>
+          ["word", "name"].includes(t.type) &&
+          wordAt(i + 1) === "AS" &&
+          isSymbol(i + 2, "("),
+      )
+      .map((t) => t.text.toLowerCase()),
+  );
+  if (dialect === "fabric") {
+    tokens.forEach((_, i) => {
+      const word = wordAt(i);
+      if (isSymbol(i - 1, ".")) {
+        return;
+      }
+      if (
+        T_SQL_REFUSED.includes(word) ||
+        (word === "COPY" && wordAt(i + 1) === "INTO") ||
+        (word === "SET" &&
+          !tokens.slice(0, i).some((t) => /^(UPDATE|MERGE)$/i.test(t.text)))
+      ) {
+        throw new SqlError(
+          `${word} can't be used here. When it is a name, write [${tokens[i].text}].`,
+        );
+      }
+      if (word === "INTO" && !["INSERT", "MERGE"].includes(wordAt(i - 1))) {
+        throw new SqlError("SELECT INTO can't be used: it makes a table.");
+      }
+    });
+  }
 
   for (let i = 0; i < tokens.length; i++) {
     const level = levels[levels.length - 1];
@@ -320,6 +411,10 @@ export const ReadSql = (sql: string, dialect: Dialect): SqlUse => {
       const as = wordAt(end + 1) === "AS" ? end + 2 : end + 1;
       if (["word", "name"].includes(tokens[as]?.type)) {
         aliases.add(tokens[as].text.toLowerCase());
+        given.add(tokens[as].text.toLowerCase());
+      }
+      if (parts.length === 1 && !named.has(name.toLowerCase())) {
+        bare.push({ name, isTarget: level.isTarget });
       }
     }
     i = end;
@@ -327,13 +422,20 @@ export const ReadSql = (sql: string, dialect: Dialect): SqlUse => {
   if (levels.length > 1) {
     throw new SqlError("A ( has no end.");
   }
-  return { changes, tables };
+  return {
+    changes,
+    tables,
+    // UPDATE o SET ... FROM sales.orders AS o
+    bare: bare
+      .filter((t) => !(t.isTarget && given.has(t.name.toLowerCase())))
+      .map((t) => t.name),
+  };
 };
 
 /**
  * Why a step may not run this SQL, or null. `scopes` are the datasets,
- * databases or projects of the credential; `project` is the one that
- * BigQuery takes when a name has none.
+ * databases or projects of the credential; `project` is the project (BigQuery)
+ * or catalog that is meant when a name has none.
  */
 export const SqlProblem = (
   sql: unknown,
@@ -359,12 +461,18 @@ export const SqlProblem = (
   if (use.changes && !mayChange) {
     return "The credential is only for reading: this SQL changes data.";
   }
+  // Fabric has no setting for the schema that is meant: it takes dbo.
+  if (
+    dialect === "fabric" &&
+    use.bare.length &&
+    !scopes.some((scope) => scope.toLowerCase() === "dbo")
+  ) {
+    return `Write the schema in front of ${use.bare[0]}, e.g. ${scopes[0]}.${use.bare[0]}.`;
+  }
   // Names in BigQuery depend on upper and lower case.
   const same = (scope: string) => {
     const full =
-      dialect === "bigquery" && project && !scope.includes(".")
-        ? `${project}.${scope}`
-        : scope;
+      project && !scope.includes(".") ? `${project}.${scope}` : scope;
     return dialect === "bigquery" ? full : full.toLowerCase();
   };
   const allowed = scopes.map(same);
@@ -385,6 +493,9 @@ const DECODE: Record<Dialect, [string, string]> = {
   bigquery: ["SAFE_CONVERT_BYTES_TO_STRING(FROM_BASE64('", "'))"],
   athena: ["from_utf8(from_base64('", "'))"],
   maxcompute: ["CAST(UNBASE64('", "') AS STRING)"],
+  databricks: ["CAST(UNBASE64('", "') AS STRING)"],
+  trino: ["from_utf8(from_base64('", "'))"],
+  fabric: ["CAST(BASE64_DECODE('", "') AS VARCHAR(MAX))"],
 };
 
 /**
@@ -395,7 +506,9 @@ const DECODE: Record<Dialect, [string, string]> = {
  */
 export const SqlLiteral = (dialect: Dialect): string => {
   const [open, close] = DECODE[dialect];
-  return `$one := function($v, $n) { $type($v) = "null" ? "NULL" : $type($v) = "boolean" ? ($v ? "TRUE" : "FALSE") : $type($v) = "number" ? $string($v) :
+  // T-SQL has no words for them.
+  const [yes, no] = dialect === "fabric" ? ["1", "0"] : ["TRUE", "FALSE"];
+  return `$one := function($v, $n) { $type($v) = "null" ? "NULL" : $type($v) = "boolean" ? ($v ? "${yes}" : "${no}") : $type($v) = "number" ? $string($v) :
     $type($v) != "string" ? $error("The value of " & $n & " must be a text, a number, true, false or null, or a list of them.") :
     $length($v) <= 200 and $contains($v, /^[A-Za-z0-9 _.:@+\\/-]*$/) and $not($contains($v, "--")) ? "'" & $v & "'" : ${JSON.stringify(open)} & $base64encode($v) & ${JSON.stringify(close)} };
   $literal := function($v, $n) { $not($exists($v)) ? $error("There is no value for " & $n & ".") :
@@ -411,7 +524,7 @@ export const ChangesData = (sql: unknown): boolean => {
   }
 };
 
-/** Datasets, databases and projects; BigQuery's can have their project in front. */
+/** Datasets, databases, schemas and projects, some with a project or catalog in front. */
 export const ValidateDatasets = (value: unknown): true | string => {
   const list = Array.isArray(value) ? value : [];
   return list.length <= 50 &&
@@ -425,6 +538,12 @@ export const ValidateDatasets = (value: unknown): true | string => {
 };
 
 export const ValidateDatabase = (value: unknown): true | string =>
+  typeof value === "string" &&
+  /^[A-Za-z0-9_-]{1,128}([.][A-Za-z0-9_-]{1,128})?$/.test(value)
+    ? true
+    : "Use letters, digits, _ and -, e.g. sales, or main.sales in Databricks and Trino.";
+
+export const ValidateTable = (value: unknown): true | string =>
   typeof value === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(value)
     ? true
     : "Use letters, digits, _ and -.";

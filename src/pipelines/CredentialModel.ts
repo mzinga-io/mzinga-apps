@@ -1,5 +1,5 @@
 import type { PipelineLake } from "./PipelineModel";
-import { Dialect, SqlProblem } from "./Sql";
+import { Dialect, HasCatalogs, SqlProblem } from "./Sql";
 import { ConnectorUrl } from "./connectors";
 import {
   FindKestraExpressions,
@@ -33,17 +33,23 @@ export const CREDENTIAL_TYPES = [
   "azure-storage",
   "alibaba",
   "deepl",
+  "databricks",
+  "fabric",
+  "trino",
 ] as const;
 export type CredentialType = (typeof CREDENTIAL_TYPES)[number];
 
 export const IsHttpCredential = (type: unknown): boolean =>
   (HTTP_CREDENTIAL_TYPES as readonly unknown[]).includes(type);
 
-/** The data lake that comes with each cloud. */
+/** The data lake that comes with each cloud, or that the credential is for. */
 export const LAKE_DIALECTS: Record<string, Dialect> = {
   aws: "athena",
   google: "bigquery",
   alibaba: "maxcompute",
+  databricks: "databricks",
+  fabric: "fabric",
+  trino: "trino",
 };
 
 /** Whether a credential of this type can be used there. */
@@ -80,6 +86,9 @@ const SECRET_FIELDS: Record<
   "azure-storage": [{ name: "storageKey" }],
   alibaba: [{ name: "secretAccessKey" }],
   deepl: [{ name: "apiKey" }],
+  databricks: [{ name: "token" }],
+  fabric: [{ name: "clientSecret" }],
+  trino: [{ name: "password", optional: true }],
 };
 
 /** Types whose secrets are a list of names with a value each. */
@@ -150,6 +159,15 @@ const PLAIN_FIELDS: Record<CredentialType, string[]> = {
   "azure-storage": ["accountName", "storageAccess", "buckets"],
   alibaba: ["accessKeyId", "region", "buckets", ...LAKE_FIELDS],
   deepl: ["deeplPlan"],
+  databricks: ["host", "httpPath", ...LAKE_FIELDS],
+  fabric: [
+    "tenantId",
+    "clientId",
+    "sqlEndpointId",
+    "warehouseId",
+    ...LAKE_FIELDS,
+  ],
+  trino: ["host", "port", "tls", "username", ...LAKE_FIELDS],
 };
 
 export const UsesField = (type: unknown, field: string): boolean =>
@@ -194,6 +212,8 @@ const DESTINATION_FIELDS = [
   "accountName",
   "storageAccess",
   "deeplPlan",
+  "tenantId",
+  "sqlEndpointId",
 ];
 const DESTINATION_LISTS = ["hosts", "bootstrapServers"];
 
@@ -793,6 +813,11 @@ const lakeMismatch = (
   if (dialect === "athena" && !credential.queryResults) {
     return `"${name}" has no place for the results of Athena.`;
   }
+  if (HasCatalogs(dialect) !== database?.includes(".")) {
+    return HasCatalogs(dialect)
+      ? "Write the catalog and the schema, e.g. main.sales."
+      : `Write only the name, without a dot: ${database}.`;
+  }
   const own = [database, `${project}.${database}`];
   if (!scopes.some((scope) => own.includes(scope))) {
     return `"${name}" doesn't allow ${database}.`;
@@ -805,7 +830,11 @@ const lakeMismatch = (
       ? "Only BigQuery loads files and replaces the rows that are there."
       : null;
   }
-  return SqlProblem(sql, dialect, { scopes, mayChange, project });
+  return SqlProblem(sql, dialect, {
+    scopes,
+    mayChange,
+    project: HasCatalogs(dialect) ? database.split(".")[0] : project,
+  });
 };
 
 /** Why a credential can't be used there, or null. */
@@ -842,6 +871,51 @@ export const CredentialMismatch = (
   return use.kind === "http" && !IsHostAllowed(use.url || "", credential.hosts)
     ? `"${use.name}" may not be sent to this server: it isn't one of the credential's servers.`
     : null;
+};
+
+/** Databricks' own servers: the token goes nowhere else. */
+export const ValidateDatabricksServer = (value: unknown): true | string =>
+  typeof value === "string" &&
+  /^[a-z0-9-]{1,60}(\.[a-z0-9-]{1,60})?\.(azuredatabricks\.net|databricks\.azure\.(cn|us)|(gcp\.|cloud\.)?databricks\.com|cloud\.databricks\.(us|mil))$/.test(
+    value,
+  )
+    ? true
+    : "Use the server of the workspace, without https://, e.g. adb-1234567890.7.azuredatabricks.net.";
+
+export const ValidateHttpPath = (value: unknown): true | string =>
+  typeof value === "string" &&
+  /^\/?sql\/[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+){1,4}$/.test(value)
+    ? true
+    : "Use the HTTP path of the SQL warehouse, e.g. /sql/1.0/warehouses/abc123.";
+
+export const ValidateGuid = (value: unknown): true | string =>
+  typeof value === "string" &&
+  /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value)
+    ? true
+    : "Use the ID, e.g. 12345678-90ab-cdef-1234-567890abcdef.";
+
+/** The first part of the server of the SQL endpoint. */
+export const ValidateSqlEndpoint = (value: unknown): true | string =>
+  typeof value === "string" && /^[a-z0-9][a-z0-9-]{5,100}$/i.test(value)
+    ? true
+    : "Use only what comes before .datawarehouse.fabric.microsoft.com.";
+
+/** Those that are only for a data lake need at least one, in the right form. */
+export const ValidateLakeScopes = (
+  value: unknown,
+  type: unknown,
+): true | string => {
+  if (!["databricks", "fabric", "trino"].includes(type as string)) {
+    return true;
+  }
+  const list = Array.isArray(value) ? value.map(String) : [];
+  const dots = HasCatalogs(LAKE_DIALECTS[type as string]) ? [1] : [0, 1];
+  return list.length &&
+    list.every((d) => dots.includes(d.split(".").length - 1))
+    ? true
+    : type === "fabric"
+      ? "Name the schemas that pipelines may use, e.g. dbo."
+      : "Name the schemas that pipelines may use, with their catalog, e.g. main.sales.";
 };
 
 /** Where Athena writes; it can't be left out, and Kestra reads the rows there. */
