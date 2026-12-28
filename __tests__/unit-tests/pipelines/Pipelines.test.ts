@@ -18,6 +18,7 @@ import {
   ValidateHeaderName,
   ValidateHeaderValue,
   ValidateJsonata,
+  ValidateLanguages,
   ValidatePageNext,
   ValidatePageParameter,
   ValidatePublications,
@@ -348,6 +349,8 @@ describe("pipelines", () => {
         schedule: "0 2 * * *",
         collectionSlug: "x",
         operations: ["create"],
+        languages: ["it"],
+        ownChanges: true,
         queue: "q",
         condition: "true",
       }),
@@ -356,10 +359,32 @@ describe("pipelines", () => {
       schedule: "0 2 * * *",
       collectionSlug: null,
       operations: [],
+      languages: [],
+      ownChanges: null,
       queue: null,
       topic: null,
       condition: "true",
     });
+  });
+
+  it.each([
+    [undefined, true],
+    [[], true],
+    [["it", "pt-BR"], true],
+    [["fr"], "Not a language of this Mzinga: fr"],
+    [["i t"], "Use a list"],
+    ["it", "Use a list"],
+  ])("checks the languages: %j", (value, expected) => {
+    const result = ValidateLanguages(value, ["it", "en", "pt-BR"]);
+    if (expected === true) {
+      expect(result).toBe(true);
+    } else {
+      expect(result).toContain(expected);
+    }
+  });
+
+  it("accepts a language when the list isn't known", () => {
+    expect(ValidateLanguages(["fr"])).toBe(true);
   });
 
   describe("target collection", () => {

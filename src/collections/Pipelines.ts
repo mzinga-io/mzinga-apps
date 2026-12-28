@@ -17,6 +17,7 @@ import PipelineActivationField, {
 } from "../components/fields/PipelineActivationField";
 import PipelineCredentialField from "../components/fields/PipelineCredentialField";
 import PipelineInputHelpField from "../components/fields/PipelineInputHelpField";
+import PipelineLanguagesField from "../components/fields/PipelineLanguagesField";
 import PipelineOperationField from "../components/fields/PipelineOperationField";
 import PipelineRunsField from "../components/fields/PipelineRunsField";
 import PipelineValuesField from "../components/fields/PipelineValuesField";
@@ -88,6 +89,7 @@ import {
   ValidateCredentialName,
   ValidateHeaderName,
   ValidateHeaderNameSyntax,
+  ValidateLanguages,
   ValidateHeaderValue,
   ValidateJsonata,
   ValidatePageNext,
@@ -1449,6 +1451,31 @@ const Pipelines: CollectionConfig = {
               : `Choose at least one of: ${EVENT_OPERATIONS.join(", ")}.`;
           }) as any,
           admin: { condition: triggerIs("event") },
+        },
+        {
+          name: "languages",
+          type: "text",
+          hasMany: true,
+          validate: forTrigger(["event"], (value, { config }) =>
+            ValidateLanguages(value, config?.localization?.localeCodes),
+          ) as any,
+          admin: {
+            condition: triggerIs("event"),
+            components: { Field: PipelineLanguagesField },
+            description:
+              "Starts only when one of these languages is saved. Empty: any language. Deleting a record always counts.",
+          },
+        },
+        {
+          name: "ownChanges",
+          label: "Also start on its own changes",
+          type: "checkbox",
+          defaultValue: false,
+          admin: {
+            condition: triggerIs("event"),
+            description:
+              "Normally a pipeline isn't started by what it writes itself. Other pipelines are.",
+          },
         },
         {
           name: "schedule",

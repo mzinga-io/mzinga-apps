@@ -759,6 +759,7 @@ v2 sends a [CloudEvents 1.0](https://cloudevents.io/) event in structured mode, 
   "origin": "user:<id>",
   "hops": 0,
   "correlationid": "<correlation id>",
+  "locale": "it",
   "schemaversion": "2",
   "data": {
     "hook": {
@@ -780,6 +781,7 @@ v2 sends a [CloudEvents 1.0](https://cloudevents.io/) event in structured mode, 
 - **`origin`** says who caused the write: `user:<id>`, `apikey:<id>` (user API key), `apiclient:<name>`, `integration:<name>` (API client with the `integration` role), `anonymous`, or `system` (Local API). Only an `integration` API client can add to it, with the `X-Mzinga-Origin` header (`integration:<name>:<header>`).
 - **`hops` and loops:** a consumer that writes back to Mzinga because of an event sends `X-Mzinga-Hops: <hops + 1>` (and `X-Correlation-Id: <correlationid>`). When a write arrives with `hops` at or above `HOOKS_MAX_HOPS` (default `5`), its v2 events are skipped and a warning is logged. v1 events are always sent.
 - **`correlationid`** comes from `X-Correlation-Id`, otherwise from the OpenTelemetry trace, otherwise it is the event `id`.
+- **`locale`** (since 2.5) is the language that was saved, or `all` when the change has every language or deletes the document. It is absent when the language isn't known.
 
 ### Message samples: an alert, v1 and v2
 
@@ -1035,7 +1037,7 @@ A pipeline says what starts a run, how the data is transformed and where the res
 
 | Part | Choices |
 |---|---|
-| `trigger` | `event` (records created, updated or deleted in a collection), `schedule` (cron), `amqp` (queue), `kafka` (topic). Optional `condition`: a JSONata expression that must be true |
+| `trigger` | `event` (records created, updated or deleted in a collection), `schedule` (cron), `amqp` (queue), `kafka` (topic). Events can be limited to some `languages`. Optional `condition`: a JSONata expression that must be true |
 | `steps` | Up to 20, one after the other: `jsonata` (a [JSONata](https://docs.jsonata.org) transformation), `http` (calls an API and passes the answer on), `connector` (a [work tool](#work-tools)), `ai` (asks an [AI model](#ai-steps)), `file` (works with [files](#files-in-pipelines)), `storage` (files in the [storage of a cloud](#cloud-storage)) or `forEach` (runs steps [for each item of a list](#for-each-item-of-a-list)) |
 | `publications` | Up to ten, or none when a step calls an API, saves a file or changes one in a cloud: `mzinga` (a collection with an [external ID](#bulk-upsert-by-external-id)), `http`, `amqp`, `kafka`, `email` |
 | `onError` | Email addresses to notify |
@@ -1077,7 +1079,8 @@ A pipeline says what starts a run, how the data is transformed and where the res
 - **Credentials** are referenced by name, see [below](#pipeline-credentials). Passwords and keys don't belong in a pipeline: URLs with a password and fixed headers such as `Authorization` are refused.
 - **No Kestra expressions:** `{{`, `{%` and `{#` are refused in every text, and spaces, tabs and line breaks in every URL.
 - **Time limit:** a transformation or condition may take one minute.
-- **Loops:** requests of a pipeline that starts on an event carry `X-Mzinga-Hops` and `X-Correlation-Id`. When they change something in Mzinga that starts the pipeline again, it stops at `HOOKS_MAX_HOPS`. A loop through RabbitMQ or Kafka isn't noticed: don't let a pipeline publish to what starts it.
+- **Languages:** with `languages`, an event starts the pipeline only when one of these languages was saved. A change of every language, and deleting a record, always count. The event has the language in `locale`.
+- **Loops:** a pipeline isn't started by its own changes, only by those of others, unless `ownChanges` is true. Mzinga recognises them by the API client of the pipelines, or by another one with the `integration` role in an API call. Requests of a pipeline that starts on an event also carry `X-Mzinga-Hops` and `X-Correlation-Id`: when pipelines start each other, or `ownChanges` is on, the loop stops at `HOOKS_MAX_HOPS`. A loop through RabbitMQ or Kafka isn't noticed: don't let a pipeline publish to what starts it.
 - **Versions:** the last 50 are kept. Restoring one brings back the definition; the owner and `enabled` stay as they are.
 
 ### Work tools

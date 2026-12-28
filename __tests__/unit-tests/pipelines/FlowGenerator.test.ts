@@ -119,6 +119,35 @@ describe("flow generator", () => {
     expect(found.every((t) => t.timeout === "PT1M")).toBe(true);
   });
 
+  it("says which pipeline writes, whatever started it", () => {
+    for (const trigger of [
+      event,
+      { type: "schedule", schedule: "0 2 * * *" },
+    ]) {
+      const flow = generate({
+        trigger,
+        steps: [
+          {
+            blockType: "file",
+            name: "s",
+            task: "save",
+            file: "file",
+            collectionSlug: "files",
+          },
+        ],
+        publications: [
+          toHttp(),
+          { blockType: "mzinga", collectionSlug: "copies" },
+        ],
+      });
+      expect(task(flow, "step1_call").origin).toBe("pipeline/abc");
+      expect(task(flow, "publish1_call").headers).toContain(
+        '"x-mzinga-origin": "pipeline/abc"',
+      );
+      expect(task(flow, "publish2").origin).toBe("pipeline/abc");
+    }
+  });
+
   it("counts hops on requests, and cleans the event's label", () => {
     const { headers } = task(generate(), "publish1_call");
     expect(headers).toContain('"x-mzinga-hops": outputs.start.value.nextHops');

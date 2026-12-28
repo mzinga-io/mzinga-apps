@@ -125,6 +125,10 @@ export type PipelineTrigger = {
   type: TriggerType;
   collectionSlug?: string | null;
   operations?: EventOperation[] | null;
+  /** Languages whose changes start it; empty for all. */
+  languages?: string[] | null;
+  /** Its own changes start it too; off by default (K48). */
+  ownChanges?: boolean | null;
   schedule?: string | null;
   timezone?: string | null;
   queue?: string | null;
@@ -324,10 +328,30 @@ export type Pipeline = {
 
 /** The trigger fields each type uses; the others are emptied on save. */
 const TRIGGER_FIELDS: Record<TriggerType, (keyof PipelineTrigger)[]> = {
-  event: ["collectionSlug", "operations"],
+  event: ["collectionSlug", "operations", "languages", "ownChanges"],
   schedule: ["schedule", "timezone"],
   amqp: ["queue", "credential"],
   kafka: ["topic", "credential"],
+};
+
+/** `known`: the languages of this Mzinga; not given when they can't be read. */
+export const ValidateLanguages = (
+  value: unknown,
+  known?: string[],
+): true | string => {
+  const list = (value as unknown[]) || [];
+  if (
+    !Array.isArray(list) ||
+    !list.every((v) => typeof v === "string" && /^[A-Za-z0-9_-]{1,35}$/.test(v))
+  ) {
+    return "Use a list of languages, e.g. it, en.";
+  }
+  const unknown = known?.length
+    ? list.filter((v) => !known.includes(v as string))
+    : [];
+  return unknown.length
+    ? `Not a language of this Mzinga: ${unknown.join(", ")}. Use: ${known.join(", ")}.`
+    : true;
 };
 
 /** Leaves nothing behind from a trigger type chosen before. */
@@ -341,7 +365,7 @@ export const CleanTrigger = (
   const cleaned: Record<string, unknown> = { ...trigger };
   for (const field of Object.values(TRIGGER_FIELDS).flat()) {
     if (!used.includes(field)) {
-      cleaned[field] = field === "operations" ? [] : null;
+      cleaned[field] = ["operations", "languages"].includes(field) ? [] : null;
     }
   }
   return cleaned as Partial<PipelineTrigger>;

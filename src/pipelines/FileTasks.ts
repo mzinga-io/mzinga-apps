@@ -1,3 +1,4 @@
+import { PipelineOrigin } from "../events/EventContext";
 import {
   asText,
   FLOW_NAMESPACE,
@@ -290,6 +291,7 @@ export const fileStepTasks = (
           contentType: `{{ ${request}.type }}`,
           documentId: `{{ ${request}.id }}`,
           data: `{{ ${request}.data }}`,
+          origin: PipelineOrigin(context.pipelineId),
           idempotencyKey: `{{ ${context.key} }}`,
           ...(context.correlation
             ? {
