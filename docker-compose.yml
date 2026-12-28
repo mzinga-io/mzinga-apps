@@ -19,7 +19,7 @@ services:
         condition: no
 
   mzinga:
-    image: ${MZINGA_IMAGE:-ghcr.io/mzinga-io/mzinga-backoffice:2.3.0}
+    image: ${MZINGA_IMAGE:-ghcr.io/mzinga-io/mzinga-backoffice:2.3.2}
     # Published images are linux/amd64 only: Apple Silicon runs them emulated.
     platform: ${MZINGA_PLATFORM:-linux/amd64}
     ports:
@@ -60,7 +60,7 @@ services:
         max_attempts: 3
         window: 120s
   database:
-    image: percona/percona-server-mongodb:8.0.38-16
+    image: percona/percona-server-mongodb:8.3.18-6
     depends_on:
       - replica_key
     ports:
@@ -94,7 +94,7 @@ services:
       start_interval: 1s
       retries: 30
   messagebus:
-    image: rabbitmq:4.4.1-management-alpine
+    image: rabbitmq:4.4.2-management-alpine
     hostname: rabbitmq
     ports:
       - ${RABBITMQ_PORT:-5672}:5672
