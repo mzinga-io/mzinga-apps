@@ -1,5 +1,6 @@
 import { createHash } from "crypto";
 import type { Field } from "mzinga/types";
+import { FieldsIn } from "../utils/FieldsIn";
 import {
   Element,
   Escape,
@@ -35,21 +36,6 @@ const CONTAINERS = ["group", "array", "blocks"];
 
 const isHidden = (field: any): boolean =>
   Boolean(field.hidden || field.admin?.hidden || field.admin?.disabled);
-/** Rows, collapsibles and tabs without a name: their fields are next to the others. */
-const isLayout = (field: any): boolean =>
-  !field.name && Array.isArray(field.fields);
-
-const fieldsIn = (fields: Field[] = []): any[] =>
-  fields.flatMap((field: any) =>
-    field.type === "tabs"
-      ? (field.tabs || []).flatMap((tab: any) =>
-          tab.name ? [{ ...tab, type: "group" }] : fieldsIn(tab.fields),
-        )
-      : isLayout(field)
-        ? fieldsIn(field.fields)
-        : [field],
-  );
-
 const fieldsOfRow = (field: any, row: Data): Field[] | undefined =>
   field.type === "blocks"
     ? field.blocks?.find((b: any) => b.slug === row?.blockType)?.fields
@@ -61,14 +47,14 @@ const holdsText = (field: any): boolean =>
   (TEXTS.includes(field.type) ||
     (CONTAINERS.includes(field.type) &&
       (field.type === "blocks"
-        ? (field.blocks || []).flatMap((b: any) => fieldsIn(b.fields))
-        : fieldsIn(field.fields)
+        ? (field.blocks || []).flatMap((b: any) => FieldsIn(b.fields))
+        : FieldsIn(field.fields)
       ).some(holdsText)));
 
 /** The names a user can choose from, e.g. `title`, `body.columns.richText`. */
 export const TranslatableNames = (fields: Field[], prefix = ""): string[] => [
   ...new Set(
-    fieldsIn(fields).flatMap((field) => {
+    FieldsIn(fields).flatMap((field) => {
       if (!field.name || !holdsText(field)) {
         return [];
       }
@@ -97,7 +83,7 @@ export const FindUnits = (
   name = "",
   at: (string | number)[] = [],
 ): Unit[] =>
-  fieldsIn(fields).flatMap((field): Unit[] => {
+  FieldsIn(fields).flatMap((field): Unit[] => {
     const value = source?.[field.name];
     if (!field.name || !holdsText(field) || value === undefined) {
       return [];
@@ -238,7 +224,7 @@ const translateRow = (
   translate: Translate,
 ): Data => {
   const result = { ...row };
-  for (const field of fieldsIn(fields)) {
+  for (const field of FieldsIn(fields)) {
     if (!field.name || result[field.name] === undefined) {
       continue;
     }

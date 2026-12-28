@@ -304,6 +304,33 @@ With `AUDIT_LOG_STDOUT=true` (off by default; chart value `auditLog.stdout`), Mz
 - **Independent of `PAYLOAD_LOG_LEVEL`.**
 - **Personal data:** lines hold names or email addresses of users. Consider it for access to the aggregator and its retention.
 
+### Publishing each language on its own
+
+Stories are on a site only in the languages they are published in. A story that is published only in English isn't in the Italian list, its Italian address answers `404`, and as a related document only its ID is there.
+
+In the backoffice, choose the language at the top. **Publish Italian** publishes the texts of that language; changes in the others stay a draft. **Publish all languages** publishes every language that has a title. The sidebar shows the state of each language, and takes one off the site.
+
+A custom entity does the same with drafts, a localized field and this in its definition:
+
+```json
+{ "custom": { "publishByLanguage": true } }
+```
+
+| Request | Effect |
+| --- | --- |
+| `PATCH /api/stories/<id>?locale=it` with `"_status": "published"` | Publishes Italian |
+| the same with `&publish=all` | Publishes all languages with a title |
+| the same with `&publish=remove` | Takes Italian off the site; its text stays as a draft. The last language unpublishes the document |
+| `"_status": "draft"` without `draft=true` | Unpublishes every language |
+| `GET /api/stories/<id>/languages` | State of each language: `published`, `changed`, `draft` or `empty`. For logged-in users who may see versions |
+
+- **`publishedLanguages`** in each document says where it is published. Mzinga sets it.
+- **Shared content:** blocks, images, dates and other fields without a language are the same everywhere. They are published with the next language, whichever it is.
+- **A single missing text** still falls back to the default language.
+- **Who sees what:** the rule is for anonymous readers, and for logged-in users who only see published documents. A request with `locale=all` gets the document with the texts that are published.
+- **Documents from before 2.5** are on the site in the languages with a title, without a migration.
+- **Restoring a version** brings back the languages that it had.
+
 ### Restarting an instance
 
 The **Restart instance** button on the dashboard (admins) and `POST /api/management/v1/instances/restart` (management API, admins; `POST /api/admin/restart-instance` was removed in Mzinga apps 2.0) do a rolling restart of the tenant's Mzinga Deployments, the same as `kubectl rollout restart`: pods are replaced one at a time, so with two or more replicas there is no downtime. The response (`202`) carries an `operationId`, and every restart is recorded in the audit log.
@@ -1098,7 +1125,7 @@ The target `mzinga` writes the result, one record or a list, to a collection:
 ```
 
 - **Only the fields in the result change.** Other fields and other languages stay.
-- **A draft has all languages.** Who publishes the document later, for example after a change in English, publishes the Italian draft with it.
+- **Publishing** publishes only the language that is written, in stories and in collections with [`publishByLanguage`](#publishing-each-language-on-its-own). In other collections a draft has all languages: who publishes the document later, for example after a change in English, publishes the Italian draft with it.
 - **A published document must be complete** in the language that is written: when a required field is empty there, the run fails and names the field. Send all required fields, or save as a draft.
 - Through the API: `POST /api/<collection>/change?locale=it` with `{ "docs": [{ "id": "…", … }], "saveAs": "keep" }`, while pipelines are on. Up to 500 documents, a result for each, and safe to repeat with an `Idempotency-Key`, as for the [upsert](#bulk-upsert-by-external-id).
 

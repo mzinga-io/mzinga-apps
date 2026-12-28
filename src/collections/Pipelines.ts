@@ -1225,7 +1225,7 @@ const translateStep: Block = {
       ] satisfies { label: string; value: (typeof SAVE_AS)[number] }[],
       admin: {
         description:
-          "For collections with drafts. A draft has all languages: publishing it, here or by hand, publishes every change that it has.",
+          "For collections with drafts. Stories publish each language on its own. In other collections a draft has all languages: publishing it, here or by hand, publishes every change that it has.",
       },
     },
     {
@@ -1419,7 +1419,7 @@ const publications: Block[] = (
           admin: {
             condition: (_, siblingData) => siblingData?.findBy === "id",
             description:
-              "For collections with drafts. A draft has all languages: publishing it, here or by hand, publishes every change that it has.",
+              "For collections with drafts. Stories publish each language on its own. In other collections a draft has all languages: publishing it, here or by hand, publishes every change that it has.",
           },
         },
       ],
