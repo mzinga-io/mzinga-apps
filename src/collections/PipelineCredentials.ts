@@ -13,6 +13,8 @@ import SecretValueField from "../components/fields/SecretValueField";
 import { CheckUrlPolicy } from "../events/subscriptions/SubscriptionModel";
 import {
   AI_PROVIDERS,
+  DEEPL_SERVERS,
+  DeeplPlan,
   AiProvider,
   CleanCredential,
   CREDENTIAL_TYPES,
@@ -478,6 +480,7 @@ const PipelineCredentials: CollectionConfig = {
         google: "Google Cloud: Cloud Storage, Vertex AI",
         "azure-storage": "Azure Blob Storage",
         alibaba: "Alibaba Cloud: OSS",
+        deepl: "DeepL",
       } satisfies Record<CredentialType, string>),
       admin: { description: "It can't be changed later." },
     },
@@ -529,6 +532,23 @@ const PipelineCredentials: CollectionConfig = {
         ["aws", "google"].includes(data?.type) && !value?.length
           ? true
           : ValidateAiModels(value),
+    ),
+    plain(
+      {
+        name: "deeplPlan",
+        label: "Account",
+        type: "select",
+        options: options({
+          free: "DeepL API Free: the key ends in :fx",
+          pro: "DeepL API Pro",
+        } satisfies Record<DeeplPlan, string>),
+      },
+      (value) => {
+        const server = DEEPL_SERVERS[value as DeeplPlan];
+        return server
+          ? allowedServers(() => true)(server)
+          : "This field is required.";
+      },
     ),
     plain({ name: "accountName", label: "Storage account" }, (value) => {
       const valid = typeof value === "string" && /^[a-z0-9]{3,24}$/.test(value);
@@ -744,7 +764,7 @@ const PipelineCredentials: CollectionConfig = {
     secret("password", "Password", "basic", "amqp", "kafka", "smtp"),
     secret("storageKey", "Account key or SAS token", "azure-storage"),
     secret("token", "Token", "bearer"),
-    secret("apiKey", "Key", "api-key", "ai"),
+    secret("apiKey", "Key", "api-key", "ai", "deepl"),
     secretList(
       "secretHeaders",
       "Headers",

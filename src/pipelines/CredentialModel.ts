@@ -30,6 +30,7 @@ export const CREDENTIAL_TYPES = [
   "google",
   "azure-storage",
   "alibaba",
+  "deepl",
 ] as const;
 export type CredentialType = (typeof CREDENTIAL_TYPES)[number];
 
@@ -44,7 +45,9 @@ export const FitsUse = (type: unknown, kind: unknown): boolean =>
       ? ["ai", "aws", "google"].includes(type as string)
       : kind === "storage"
         ? ["aws", "google", "azure-storage", "alibaba"].includes(type as string)
-        : type === kind;
+        : kind === "translate"
+          ? type === "deepl" || FitsUse(type, "ai")
+          : type === kind;
 
 /** The secret of each type; `optional` ones may be left out. */
 const SECRET_FIELDS: Record<
@@ -65,6 +68,7 @@ const SECRET_FIELDS: Record<
   google: [{ name: "serviceAccount" }],
   "azure-storage": [{ name: "storageKey" }],
   alibaba: [{ name: "secretAccessKey" }],
+  deepl: [{ name: "apiKey" }],
 };
 
 /** Types whose secrets are a list of names with a value each. */
@@ -116,6 +120,7 @@ const PLAIN_FIELDS: Record<CredentialType, string[]> = {
   google: ["projectId", "clientEmail", "region", "buckets", "models"],
   "azure-storage": ["accountName", "storageAccess", "buckets"],
   alibaba: ["accessKeyId", "region", "buckets"],
+  deepl: ["deeplPlan"],
 };
 
 export const UsesField = (type: unknown, field: string): boolean =>
@@ -158,6 +163,7 @@ const DESTINATION_FIELDS = [
   // Part of the name of the server.
   "accountName",
   "storageAccess",
+  "deeplPlan",
 ];
 const DESTINATION_LISTS = ["hosts", "bootstrapServers"];
 
@@ -648,11 +654,18 @@ export const ValidateAiModels = (value: unknown): true | string => {
     : "Name 1 to 50 models as the provider writes them, e.g. gemini-3.5-flash.";
 };
 
+/** DeepL has a server for each kind of account; a key works on one of them. */
+export const DEEPL_SERVERS = {
+  free: "api-free.deepl.com",
+  pro: "api.deepl.com",
+} as const;
+export type DeeplPlan = keyof typeof DEEPL_SERVERS;
+
 /** What each part of a pipeline can sign in with. */
 export type CredentialUse = {
   field: string;
   name: string;
-  kind: "http" | "amqp" | "kafka" | "smtp" | "ai" | "storage";
+  kind: "http" | "amqp" | "kafka" | "smtp" | "ai" | "storage" | "translate";
   url?: string;
   /** Of an AI step. */
   model?: string | null;
@@ -675,7 +688,9 @@ const usesOf = (path: string, blocks: any): MaybeUse[] =>
       name: block?.credential,
       kind: USED_AS[block?.blockType] || block?.blockType,
       url: block?.blockType === "connector" ? ConnectorUrl(block) : block?.url,
-      ...(block?.blockType === "ai" ? { model: block.model } : {}),
+      ...(["ai", "translate"].includes(block?.blockType)
+        ? { model: block.model }
+        : {}),
       ...(block?.blockType === "storage" ? { bucket: block.bucket } : {}),
     },
     ...usesOf(`${path}.${index}.steps`, block?.steps),
@@ -727,13 +742,16 @@ export const CredentialMismatch = (
     return `"${use.name}" is a credential of type ${credential.type}: it can't be used here.`;
   }
   const models = (credential.models as string[]) || [];
-  if (use.kind === "ai" && !models.length) {
+  const isAi =
+    use.kind === "ai" ||
+    (use.kind === "translate" && credential.type !== "deepl");
+  if (isAi && !models.length) {
     return `"${use.name}" has no models: name the ones that pipelines may use.`;
   }
-  if (use.kind === "ai" && use.model && !models.includes(use.model)) {
+  if (isAi && use.model && !models.includes(use.model)) {
     return `"${use.name}" doesn't allow the model ${use.model}.`;
   }
-  if (use.kind === "ai" && credential.type === "google" && !credential.region) {
+  if (isAi && credential.type === "google" && !credential.region) {
     return `"${use.name}" has no region, which Vertex AI needs.`;
   }
   if (

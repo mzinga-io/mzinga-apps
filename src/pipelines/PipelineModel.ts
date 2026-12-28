@@ -117,6 +117,9 @@ export type AiTask = (typeof AI_TASKS)[number];
 export const DEFAULT_AI_TOKENS = 4_000;
 export const MAX_AI_TOKENS = 64_000;
 export const MAX_AI_CHOICES = 50;
+export const FORMALITIES = ["default", "more", "less"] as const;
+export type Formality = (typeof FORMALITIES)[number];
+export const MAX_TARGET_LANGUAGES = 10;
 export const MAX_PUBLICATIONS = 10;
 export const MAX_RECIPIENTS = 50;
 export const MAX_EXPRESSION_LENGTH = 20_000;
@@ -275,7 +278,33 @@ export type PipelineForEachStep = Conditional & {
   pauseSeconds?: number | null;
 };
 
-export type PipelineStep = PipelineActionStep | PipelineForEachStep;
+/** Writes a document in other languages, with DeepL or an AI. */
+export type PipelineTranslateStep = Conditional & {
+  name: string;
+  blockType: "translate";
+  collectionSlug: string;
+  /** JSONata: the ID of the document; empty: the one of the event. */
+  document?: string | null;
+  from: string;
+  to: string[];
+  /** Names of fields; empty: every text that has languages. */
+  fields?: string[] | null;
+  /** DeepL, or a provider for AI steps. */
+  credential: string;
+  model?: string | null;
+  /** For an AI, next to what Mzinga tells it. */
+  instructions?: string | null;
+  /** For DeepL. */
+  glossary?: string | null;
+  formality?: Formality | null;
+  /** Also texts that a person corrected; off by default (K49). */
+  replaceCorrections?: boolean | null;
+  /** Empty: draft (K50). */
+  saveAs?: SaveAs | null;
+};
+
+export type PipelineStep =
+  PipelineActionStep | PipelineForEachStep | PipelineTranslateStep;
 
 /** How a target "Mzinga" finds its record. */
 export const RECORD_KEYS = ["externalId", "id"] as const;
@@ -375,6 +404,34 @@ export const ValidateLanguages = (
     : true;
 };
 
+/** What a translation writes: not the language it reads. */
+export const ValidateTargetLanguages = (
+  value: unknown,
+  from: unknown,
+  known?: string[],
+): true | string => {
+  const list = Array.isArray(value) ? value : value ? [value] : [];
+  if (!list.length || list.length > MAX_TARGET_LANGUAGES) {
+    return `Choose 1 to ${MAX_TARGET_LANGUAGES} languages.`;
+  }
+  return list.includes(from)
+    ? "Translate into another language."
+    : ValidateLanguages(list, known);
+};
+
+/** Names of fields, e.g. `title` or `body.columns.richText`. */
+export const ValidateFieldNames = (value: unknown): true | string =>
+  (Array.isArray(value) ? value : value ? [value] : []).every((name) =>
+    /^[A-Za-z0-9_-]{1,100}(\.[A-Za-z0-9_-]{1,100}){0,9}$/.test(String(name)),
+  )
+    ? true
+    : "Use the names of fields, e.g. title or body.";
+
+export const ValidateGlossary = (value: unknown): true | string =>
+  !value || /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(String(value))
+    ? true
+    : "Use the ID of the glossary, as DeepL gives it.";
+
 /** Leaves nothing behind from a trigger type chosen before. */
 export const CleanTrigger = (
   trigger: Partial<PipelineTrigger>,
@@ -440,7 +497,7 @@ const ITEM_STEP_TYPES = [
   "file",
   "storage",
 ];
-const STEP_TYPES = [...ITEM_STEP_TYPES, "forEach"];
+const STEP_TYPES = [...ITEM_STEP_TYPES, "forEach", "translate"];
 const PUBLICATION_TYPES = [
   "mzinga",
   "http",
@@ -512,7 +569,7 @@ export const ValidatePublications = (
     Array.isArray(list) &&
     list.some(
       (s) =>
-        ["http", "connector"].includes(s?.blockType) ||
+        ["http", "connector", "translate"].includes(s?.blockType) ||
         (s?.blockType === "file" && s.task === "save") ||
         (s?.blockType === "storage" && ["write", "delete"].includes(s.task)) ||
         callsApi(s?.steps),

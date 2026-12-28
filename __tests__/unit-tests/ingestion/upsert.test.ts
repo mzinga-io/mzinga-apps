@@ -761,7 +761,8 @@ describe("ingestion (Phase 3)", () => {
         utils.AttachIngestionEndpoints(made);
         return made.map((c) => (c.endpoints || []).map((e: any) => e.path));
       };
-      expect(paths("true")).toEqual([["/save-file", "/change"], ["/change"]]);
+      const both = ["/change", "/translation/texts", "/translation"];
+      expect(paths("true")).toEqual([["/save-file", ...both], both]);
       expect(paths("false")).toEqual([[], []]);
     });
   });

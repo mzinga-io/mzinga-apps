@@ -1326,6 +1326,39 @@ The credential has the type `ai`: the provider, its key and the `models` that pi
 
 Only `admin` can set the address for `ollama` and `compatible`: it may be an internal server, and Kestra's block on internal addresses doesn't cover AI calls. `HOOKS_ALLOWED_URL_PATTERNS` counts for all providers.
 
+### Translations
+
+A step with `blockType: "translate"` writes a document in other languages, with [DeepL](https://developers.deepl.com/docs) or an AI. It keeps the layout, bold words, links and images.
+
+```json
+{
+  "name": "Stories into Italian",
+  "trigger": { "type": "event", "collectionSlug": "stories", "operations": ["create", "update"], "languages": ["en"] },
+  "steps": [
+    { "blockType": "translate", "name": "Italian", "collectionSlug": "stories", "from": "en", "to": ["it"], "credential": "deepl" }
+  ]
+}
+```
+
+| Setting | Choices |
+| --- | --- |
+| `from`, `to` | The language to read, and one to ten to write. Choose `from` in the trigger's `languages` too, so that only changes of these texts start the pipeline |
+| `credential` | Type `deepl`, or one for [AI steps](#ai-steps). The texts are sent there |
+| `document` | JSONata for the ID. Empty: `data.doc.id`, the document of the event |
+| `fields` | Names, e.g. `["title", "body"]`. Empty: every text, long text and rich text that has languages, also in blocks and lists |
+| `saveAs` | `draft` (default), `publish` or `keep`, as in [Writing to Mzinga](#writing-to-mzinga) |
+| `replaceCorrections` | `false` (default): a text that a person wrote or corrected stays, also when the original changes |
+| `formality`, `glossary` | Only DeepL: `more` or `less`, where the language has it; the ID of a glossary |
+| `model`, `instructions` | Only AI: one of the credential's models; what else it should know, e.g. names that stay as they are |
+
+- **Only what changed is translated.** Mzinga remembers which text it translated, and what it wrote. This saves cost and keeps the wording stable.
+- **Corrections** count for each text field; in a story, each column is one.
+- **Checked:** when a text, a link or a bold word is missing in the translation, the run fails and nothing is written.
+- **Never translated:** addresses, code, numbers and choices.
+- **The next step gets** `{ input, translations }`. Each translation has `language`, `written` with the names of the fields, and `left` with the fields that stayed and the `reason`: `corrected`, `unchanged`, or `changed` when somebody saved the original in the meantime.
+- **A machine makes mistakes:** let a person read the draft.
+- **At most** one million characters for each document and language.
+
 ### How pipelines run
 
 Mzinga turns each pipeline into a Kestra flow, about a second after you save it. Kestra's flows always follow Mzinga: changes made in Kestra are overwritten, and an empty Kestra gets all of them again.
@@ -1420,6 +1453,7 @@ The **Pipeline credentials** collection (`/api/pipeline-credentials`) holds what
 | `google` | The key file of a service account, for Cloud Storage and Vertex AI |
 | `azure-storage` | The key of a storage account, or a SAS token |
 | `alibaba` | An access key, for OSS |
+| `deepl` | The key of a DeepL account; `deeplPlan` is `free` or `pro` |
 
 For an API that gives a new token for a user name and password:
 
