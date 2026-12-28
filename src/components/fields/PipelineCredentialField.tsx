@@ -77,6 +77,19 @@ const PipelineCredentialField: React.FC<Props> = (props) => {
     ([fields]) => fields[sibling("bucket")]?.value as string,
   );
   const kind = custom?.kind === "trigger" ? triggerType : custom?.kind;
+  // As text, so that the form draws this again only when one of them changes.
+  const lakeStep = useFormFields(([fields]) =>
+    kind === "lake"
+      ? JSON.stringify(
+          Object.fromEntries(
+            ["task", "database", "sql", "source", "replace"].map((field) => [
+              field,
+              fields[sibling(field)]?.value,
+            ]),
+          ),
+        )
+      : "",
+  );
   const list = `${config.serverURL}${config.routes.api}/${PIPELINE_CREDENTIALS_SLUG}?limit=0&pagination=false&depth=0&sort=name`;
 
   useEffect(() => {
@@ -105,6 +118,12 @@ const PipelineCredentialField: React.FC<Props> = (props) => {
   }, [list]);
 
   const { options, warning } = useMemo(() => {
+    const lake = lakeStep ? JSON.parse(lakeStep) : undefined;
+    // Before the step says enough, every credential could fit.
+    const isOpen =
+      (kind === "http" && !url) ||
+      (kind === "lake" &&
+        (!lake?.database || (lake.task !== "load" && !lake.sql)));
     const problem = (credential: CredentialDoc) =>
       CredentialMismatch(
         {
@@ -112,22 +131,20 @@ const PipelineCredentialField: React.FC<Props> = (props) => {
           kind,
           url,
           bucket,
+          lake,
           field: name,
         } as CredentialUse,
         credential,
       );
     const right = (credentials || []).filter((c) => FitsUse(c.type, kind));
-    // Before the URL is there, every credential could fit.
-    const fitting = right.filter(
-      (c) => (kind === "http" && !url) || !problem(c),
-    );
+    const fitting = right.filter((c) => isOpen || !problem(c));
     const chosen = credentials?.find((c) => c.name === value);
     return {
       options: fitting.map((c) => ({ label: c.name, value: c.name })),
       warning:
         value && credentials
           ? chosen
-            ? kind === "http" && !url
+            ? isOpen && FitsUse(chosen.type, kind)
               ? null
               : problem(chosen)
             : `There is no credential "${value}" that you can use.`
@@ -138,12 +155,14 @@ const PipelineCredentialField: React.FC<Props> = (props) => {
               : !fitting.length
                 ? kind === "storage"
                   ? "No credential allows this bucket. Add it to a credential, or make a new one."
-                  : kind === "http"
-                    ? "No credential may be sent to this server. Add the server to a credential, or make a new one."
-                    : "No credential names models. Add them to a credential, or make a new one."
+                  : kind === "lake"
+                    ? problem(right[0])
+                    : kind === "http"
+                      ? "No credential may be sent to this server. Add the server to a credential, or make a new one."
+                      : "No credential names models. Add them to a credential, or make a new one."
                 : null,
     };
-  }, [bucket, credentials, custom?.optional, kind, name, url, value]);
+  }, [bucket, credentials, custom?.optional, kind, lakeStep, name, url, value]);
 
   return (
     <div

@@ -16,6 +16,7 @@ import {
   FormBody,
   OneFile,
 } from "./FileTasks";
+import { lakeStepTasks } from "./LakeTasks";
 import { translateTasks } from "./TranslateTasks";
 import {
   awsConnection,
@@ -821,6 +822,15 @@ const actionTasks = (
       key: stepKey(id, context, item),
       correlation: context.correlation,
     });
+  }
+  if (step.blockType === "lake") {
+    return lakeStepTasks(
+      step,
+      id,
+      from,
+      context.credentials.get(step.credential),
+      context.pipelineId,
+    );
   }
   if (step.blockType === "storage") {
     return storageStepTasks(

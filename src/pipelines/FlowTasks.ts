@@ -43,6 +43,10 @@ export const TYPE = {
   gcs: "io.kestra.plugin.gcp.gcs",
   azureBlob: "io.kestra.plugin.azure.storage.blob",
   oss: "io.kestra.plugin.alibaba.oss",
+  bigquery: "io.kestra.plugin.gcp.bigquery.Query",
+  bigqueryLoad: "io.kestra.plugin.gcp.bigquery.Load",
+  athena: "io.kestra.plugin.aws.athena.Query",
+  maxcompute: "io.kestra.plugin.alibaba.maxcompute.Query",
   bedrock: "io.kestra.plugin.aws.bedrock.Converse",
   jsonToIon: "io.kestra.plugin.serdes.json.JsonToIon",
   ionToJson: "io.kestra.plugin.serdes.json.IonToJson",
@@ -52,6 +56,7 @@ export const TYPE = {
   parquetToIon: "io.kestra.plugin.serdes.parquet.ParquetToIon",
   ionToXml: "io.kestra.plugin.serdes.xml.IonToXml",
   xmlToIon: "io.kestra.plugin.serdes.xml.XmlToIon",
+  ionToCsv: "io.kestra.plugin.serdes.csv.IonToCsv",
   csvToIon: "io.kestra.plugin.serdes.csv.CsvToIon",
 };
 

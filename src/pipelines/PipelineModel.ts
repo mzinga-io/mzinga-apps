@@ -1,4 +1,5 @@
 import jsonata from "jsonata";
+import { ChangesData } from "./Sql";
 
 /**
  * Pipelines (KI1): what starts a run, what happens to the data and where the
@@ -82,6 +83,11 @@ export const FILE_TASKS = [
 export const STORAGE_TASKS = ["list", "read", "write", "delete"] as const;
 export type StorageTask = (typeof STORAGE_TASKS)[number];
 export const MAX_FOUND = 1_000;
+/** What a step does in a data lake. */
+export const LAKE_TASKS = ["query", "load"] as const;
+export type LakeTask = (typeof LAKE_TASKS)[number];
+export const LAKE_RESULTS = ["rows", "csv", "json"] as const;
+export const LAKE_FILE_FORMATS = ["csv", "json", "parquet"] as const;
 export type FileTask = (typeof FILE_TASKS)[number];
 /** What a step can create, by the end of the file name. */
 export const CREATE_FORMATS = [
@@ -233,6 +239,31 @@ export type PipelineStorage = {
   file?: string | null;
 };
 
+/** Tables in BigQuery, Athena or MaxCompute. */
+export type PipelineLake = {
+  task: LakeTask;
+  /** Says which system it is. */
+  credential: string;
+  /** Dataset (BigQuery), database (Athena) or project (MaxCompute). */
+  database: string;
+  /** query: one statement, with :names for the values. */
+  sql?: string | null;
+  /** JSONata, query: an object with the values; empty: all that the step gets. */
+  values?: string | null;
+  /** query: a list for the next step, or a file. */
+  result?: (typeof LAKE_RESULTS)[number] | null;
+  /** load. */
+  table?: string | null;
+  source?: "rows" | "file" | null;
+  /** JSONata, load: a list of objects; empty: all that the step gets. */
+  rows?: string | null;
+  /** JSONata, load: the file; empty: `file`. Only BigQuery. */
+  file?: string | null;
+  fileFormat?: (typeof LAKE_FILE_FORMATS)[number] | null;
+  /** load: the rows that are there go. Only BigQuery. */
+  replace?: boolean | null;
+};
+
 /** An operation of a work tool, as a step or as a target. */
 export type PipelineConnectorCall = {
   blockType: "connector";
@@ -264,6 +295,7 @@ export type PipelineActionStep = Conditional & { name: string } & (
     | ({ blockType: "ai" } & PipelineAi)
     | ({ blockType: "file" } & PipelineFile)
     | ({ blockType: "storage" } & PipelineStorage)
+    | ({ blockType: "lake" } & PipelineLake)
     | Omit<PipelineConnectorCall, "name">
   );
 
@@ -496,6 +528,7 @@ const ITEM_STEP_TYPES = [
   "ai",
   "file",
   "storage",
+  "lake",
 ];
 const STEP_TYPES = [...ITEM_STEP_TYPES, "forEach", "translate"];
 const PUBLICATION_TYPES = [
@@ -572,6 +605,8 @@ export const ValidatePublications = (
         ["http", "connector", "translate"].includes(s?.blockType) ||
         (s?.blockType === "file" && s.task === "save") ||
         (s?.blockType === "storage" && ["write", "delete"].includes(s.task)) ||
+        (s?.blockType === "lake" &&
+          (s.task === "load" || ChangesData(s.sql))) ||
         callsApi(s?.steps),
     );
   return count > 0 || callsApi(steps)
