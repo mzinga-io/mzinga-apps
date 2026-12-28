@@ -23,6 +23,8 @@ export type ConnectorOperation = {
   label: string;
   description?: string;
   method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+  /** Fixed ones, added to those of the system. */
+  headers?: Record<string, string>;
   fields: ConnectorField[];
   path?: string;
   query?: string;
