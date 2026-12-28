@@ -13,6 +13,15 @@ export const slugifyHook: FieldHook = ({ data, value, originalDoc }) => {
     currentValue || data.name || data.title || data.alt || data.id || data._id,
   );
 };
+/**
+ * A change that doesn't send the slug keeps it. Without this, a change of
+ * the title through the API, for example its translation, would move the page
+ * to another address. Clearing the field still makes a new slug.
+ */
+export const keepSlugHook: FieldHook = ({ operation, originalDoc, value }) =>
+  operation === "update" && value === undefined && originalDoc?.slug
+    ? originalDoc.slug
+    : value;
 export const SlugField = {
   Name: "slug",
   Get(): Field {
@@ -24,7 +33,7 @@ export const SlugField = {
         position: "sidebar",
       },
       hooks: {
-        beforeValidate: [slugifyHook],
+        beforeValidate: [keepSlugHook, slugifyHook],
         afterRead: [slugifyHook],
       },
     };

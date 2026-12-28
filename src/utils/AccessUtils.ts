@@ -25,7 +25,10 @@ export const Roles = {
   PipelinesAdmin: "pipelines-admin",
 };
 
-const hasAnyRole = (user: Partial<User> | undefined, roles: string[]) => {
+export const HasAnyRole = (
+  user: Partial<User> | undefined,
+  roles: string[],
+): boolean => {
   return Boolean(user?.roles?.some((r) => roles.includes(r)));
 };
 
@@ -86,12 +89,12 @@ export class AccessUtils {
 
   /** Every pipeline: `admin` and `pipelines-admin`, never a custom role (K10, K11). */
   GetIsPipelinesAdmin: Access<any, User> = ({ req: { user } }) => {
-    return hasAnyRole(user, [Roles.Admin, Roles.PipelinesAdmin]);
+    return HasAnyRole(user, [Roles.Admin, Roles.PipelinesAdmin]);
   };
 
   /** Can create pipelines: any role with the `pipelines` capability. */
   GetCanUsePipelines: Access<any, User> = ({ req: { user } }) => {
-    return hasAnyRole(user, AccessUtils.GetPipelineRoles());
+    return HasAnyRole(user, AccessUtils.GetPipelineRoles());
   };
 
   /**
@@ -100,10 +103,10 @@ export class AccessUtils {
    * `pipelines` capability, none for everyone else.
    */
   GetIsPipelinesAdminOrOwnerAccess({ req: { user } }) {
-    if (hasAnyRole(user, [Roles.Admin, Roles.PipelinesAdmin])) {
+    if (HasAnyRole(user, [Roles.Admin, Roles.PipelinesAdmin])) {
       return true;
     }
-    if (!hasAnyRole(user, AccessUtils.GetPipelineRoles())) {
+    if (!HasAnyRole(user, AccessUtils.GetPipelineRoles())) {
       return false;
     }
     return { owner: { equals: user.id } };
@@ -115,17 +118,17 @@ export class AccessUtils {
 
   /** Staff: any of the content write roles (by default `admin`, `editor`). */
   GetIsStaff: Access<any, User> = ({ req: { user } }) => {
-    return hasAnyRole(user, AccessUtils.GetContentWriteRoles());
+    return HasAnyRole(user, AccessUtils.GetContentWriteRoles());
   };
 
   GetIsStaffFieldLevelAccess: FieldAccess<{ id: string }, unknown, User> = ({
     req: { user },
   }) => {
-    return hasAnyRole(user, AccessUtils.GetContentWriteRoles());
+    return HasAnyRole(user, AccessUtils.GetContentWriteRoles());
   };
 
   GetCanAccessAdminPanel = ({ req: { user } }): boolean => {
-    return hasAnyRole(user, AccessUtils.GetAdminPanelRoles());
+    return HasAnyRole(user, AccessUtils.GetAdminPanelRoles());
   };
 
   GetIsAdminFieldLevelAccess: FieldAccess<{ id: string }, unknown, User> = ({
@@ -149,7 +152,7 @@ export class AccessUtils {
     if (!user || id === undefined || String(user.id) !== String(id)) {
       return false;
     }
-    return hasAnyRole(user, AccessUtils.GetAPIKeySelfServiceRoles());
+    return HasAnyRole(user, AccessUtils.GetAPIKeySelfServiceRoles());
   };
 
   GetIsAdminOrSelfAccess({ req: { user } }) {
@@ -244,7 +247,7 @@ export class AccessUtils {
     };
   }
   GetIsAdminOrOwner: Access<any, User> = ({ req: { user } }) => {
-    return hasAnyRole(user, [Roles.Admin, Roles.MzingaOwner]);
+    return HasAnyRole(user, [Roles.Admin, Roles.MzingaOwner]);
   };
   GetIsAdminOrOwnerBy(
     customAccessIsAdminOrOwnerBy?: CollectionConfig["access"],
@@ -299,7 +302,7 @@ export class AccessUtils {
     return {
       read: (args) => {
         const { user } = args.req;
-        if (hasAnyRole(user, AccessUtils.GetContentWriteRoles())) {
+        if (HasAnyRole(user, AccessUtils.GetContentWriteRoles())) {
           return true;
         }
         const published = this.GetPublishedStatusWhere();

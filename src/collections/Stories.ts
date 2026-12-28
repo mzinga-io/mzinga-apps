@@ -24,6 +24,8 @@ const access = new AccessUtils();
 const collectionUtils = new CollectionUtils(Slugs.Stories);
 const Stories: CollectionConfig = {
   slug: Slugs.Stories,
+  // Each language is on the site only when it is published (K54).
+  custom: { publishByLanguage: true },
   hooks: {
     beforeValidate: [KeepBlockIds],
     beforeChange: [].concat(ContentBlockHooks.beforeChange),
