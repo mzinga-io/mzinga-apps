@@ -1,6 +1,7 @@
 import { ACCESS_RULES_SLUG, AccessRule, AccessRules } from "./AccessRules";
 import { FieldPaths } from "./FieldPaths";
 import { MZingaLogger } from "./MZingaLogger";
+import { ReadOrder } from "./TransactionUtils";
 
 const DEFAULT_REFRESH_INTERVAL_MS = 30_000;
 const STARTUP_ATTEMPTS = 3;
@@ -57,6 +58,7 @@ class Registry {
   private loaded: AccessRule[] = [];
   private index = new Map<string, AccessRule[]>();
   private installed = new Map<string, Installed>();
+  private order = new ReadOrder();
   private warned = new Set<string>();
   private timer: ReturnType<typeof setInterval> | undefined;
   private state: "idle" | "ready" | "failed" = "idle";
@@ -224,7 +226,11 @@ class Registry {
 
   /** With `req`, reads inside the transaction of that request. */
   async Refresh(payload: any, req?: any): Promise<void> {
+    const isNewest = this.order.Begin();
     const rules = await this.Load(payload, req);
+    if (!isNewest()) {
+      return;
+    }
     this.loaded = rules;
     this.SetRules(rules, payload?.config);
     this.state = "ready";

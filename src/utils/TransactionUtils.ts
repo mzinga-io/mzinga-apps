@@ -27,6 +27,27 @@ export const TransactionSession = async <
   return session?.inTransaction?.() ? session : undefined;
 };
 
+/**
+ * For a registry that is read again and again: of two reads at the same time,
+ * the one that began first can end last, and must not put its older data back.
+ */
+export class ReadOrder {
+  private begun = 0;
+  private applied = 0;
+
+  /** Call before reading; the answer says whether the result still counts. */
+  Begin(): () => boolean {
+    const read = ++this.begun;
+    return () => {
+      if (read < this.applied) {
+        return false;
+      }
+      this.applied = read;
+      return true;
+    };
+  }
+}
+
 type Registry = {
   Refresh(payload: unknown, req?: unknown): Promise<void>;
 };
