@@ -1039,7 +1039,7 @@ A pipeline says what starts a run, how the data is transformed and where the res
 |---|---|
 | `trigger` | `event` (records created, updated or deleted in a collection), `schedule` (cron), `amqp` (queue), `kafka` (topic). Events can be limited to some `languages`. Optional `condition`: a JSONata expression that must be true |
 | `steps` | Up to 20, one after the other: `jsonata` (a [JSONata](https://docs.jsonata.org) transformation), `http` (calls an API and passes the answer on), `connector` (a [work tool](#work-tools)), `ai` (asks an [AI model](#ai-steps)), `file` (works with [files](#files-in-pipelines)), `storage` (files in the [storage of a cloud](#cloud-storage)) or `forEach` (runs steps [for each item of a list](#for-each-item-of-a-list)) |
-| `publications` | Up to ten, or none when a step calls an API, saves a file or changes one in a cloud: `mzinga` (a collection with an [external ID](#bulk-upsert-by-external-id)), `http`, `amqp`, `kafka`, `email` |
+| `publications` | Up to ten, or none when a step calls an API, saves a file or changes one in a cloud: `mzinga` ([a collection](#writing-to-mzinga)), `http`, `amqp`, `kafka`, `email` |
 | `onError` | Email addresses to notify |
 
 ```json
@@ -1082,6 +1082,25 @@ A pipeline says what starts a run, how the data is transformed and where the res
 - **Languages:** with `languages`, an event starts the pipeline only when one of these languages was saved. A change of every language, and deleting a record, always count. The event has the language in `locale`.
 - **Loops:** a pipeline isn't started by its own changes, only by those of others, unless `ownChanges` is true. Mzinga recognises them by the API client of the pipelines, or by another one with the `integration` role in an API call. Requests of a pipeline that starts on an event also carry `X-Mzinga-Hops` and `X-Correlation-Id`: when pipelines start each other, or `ownChanges` is on, the loop stops at `HOOKS_MAX_HOPS`. A loop through RabbitMQ or Kafka isn't noticed: don't let a pipeline publish to what starts it.
 - **Versions:** the last 50 are kept. Restoring one brings back the definition; the owner and `enabled` stay as they are.
+
+### Writing to Mzinga
+
+The target `mzinga` writes the result, one record or a list, to a collection:
+
+| Setting | Choices |
+| --- | --- |
+| `findBy` | `externalId` (default): changes the record with this [external ID](#bulk-upsert-by-external-id), or creates it. `id`: changes the document with this Mzinga ID, in any collection, and never creates one |
+| `language` | The language to write, e.g. `it`. Empty: the default language |
+| `saveAs` | Only with `findBy: "id"`, in collections with drafts. `keep` (default): a published document stays published, and one with a draft gets a newer draft. `draft`: always a draft. `publish`: publishes the document |
+
+```json
+{ "blockType": "mzinga", "collectionSlug": "stories", "findBy": "id", "language": "it", "saveAs": "draft" }
+```
+
+- **Only the fields in the result change.** Other fields and other languages stay.
+- **A draft has all languages.** Who publishes the document later, for example after a change in English, publishes the Italian draft with it.
+- **A published document must be complete** in the language that is written: when a required field is empty there, the run fails and names the field. Send all required fields, or save as a draft.
+- Through the API: `POST /api/<collection>/change?locale=it` with `{ "docs": [{ "id": "…", … }], "saveAs": "keep" }`, while pipelines are on. Up to 500 documents, a result for each, and safe to repeat with an `Idempotency-Key`, as for the [upsert](#bulk-upsert-by-external-id).
 
 ### Work tools
 

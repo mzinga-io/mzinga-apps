@@ -45,6 +45,7 @@ import {
 import { PIPELINE_PREVIEW_ENDPOINT } from "../pipelines/PipelinePreview";
 import { PIPELINE_RUN_ENDPOINTS } from "../pipelines/PipelineRunEndpoints";
 import { GetIngestionSettings } from "../ingestion/IngestionSettings";
+import { ChangeEndpoint } from "../ingestion/ChangeEndpoint";
 import { SaveFileEndpoint } from "../ingestion/SaveFileEndpoint";
 import { UpsertEndpoint } from "../ingestion/UpsertEndpoint";
 import type {
@@ -681,6 +682,21 @@ export class ConfigUtils {
       ];
     }
   }
+  /** Adds POST /api/<slug>/change, for pipelines. */
+  private AttachChangeEndpoint(collection: CollectionConfig) {
+    const endpoints = Array.isArray(collection.endpoints)
+      ? collection.endpoints
+      : [];
+    if (
+      ArePipelinesEnabled(this.config.Env) &&
+      !endpoints.some((e) => e.path === "/change")
+    ) {
+      collection.endpoints = [
+        new ChangeEndpoint(collection.slug).ToEndpoint(),
+        ...endpoints,
+      ];
+    }
+  }
   /** Adds POST /api/<slug>/save-file to collections with files, for pipelines. */
   private AttachSaveFileEndpoint(collection: CollectionConfig) {
     const endpoints = Array.isArray(collection.endpoints)
@@ -704,6 +720,7 @@ export class ConfigUtils {
    */
   AttachIngestionEndpoints(collections: CollectionConfig[]) {
     for (const collection of collections) {
+      this.AttachChangeEndpoint(collection);
       this.AttachSaveFileEndpoint(collection);
       this.AttachRunEndpoints(collection);
       const settings = GetIngestionSettings(collection);

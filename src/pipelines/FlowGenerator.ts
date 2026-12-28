@@ -1023,6 +1023,13 @@ const publicationTasks = (
           type: TYPE.upsert,
           url: settings.mzingaUrl,
           collection: publication.collectionSlug,
+          ...(publication.language ? { locale: publication.language } : {}),
+          ...(publication.findBy === "id"
+            ? {
+                byId: true,
+                saveAs: (publication.saveAs || "keep").toUpperCase(),
+              }
+            : {}),
           apiKey: `{{ ${secret(MZINGA_KEY_SECRET)} }}`,
           records: from,
           origin: PipelineOrigin(context.pipelineId),

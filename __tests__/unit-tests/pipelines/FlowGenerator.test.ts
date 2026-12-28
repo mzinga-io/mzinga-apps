@@ -244,6 +244,30 @@ describe("flow generator", () => {
     expect(task(flow, "publish1").idempotencyKey).toContain("abc:");
   });
 
+  it("changes records by Mzinga ID, in a language", () => {
+    const write = (x: object) =>
+      task(
+        generate({
+          publications: [
+            { blockType: "mzinga", collectionSlug: "stories", ...x },
+          ],
+        }),
+        "publish1",
+      );
+    expect(
+      write({ findBy: "id", language: "it", saveAs: "draft" }),
+    ).toMatchObject({ byId: true, locale: "it", saveAs: "DRAFT" });
+    expect(write({ findBy: "id" })).toMatchObject({
+      byId: true,
+      saveAs: "KEEP",
+    });
+    const before = write({ findBy: "externalId", language: null });
+    for (const name of ["byId", "locale", "saveAs"]) {
+      expect(before).not.toHaveProperty(name);
+    }
+    expect(write({ language: "en" })).toMatchObject({ locale: "en" });
+  });
+
   it("has references to secrets, never the values", () => {
     const flow = JSON.stringify(
       generate({ publications: [toHttp({ credential: "crm" })] }),

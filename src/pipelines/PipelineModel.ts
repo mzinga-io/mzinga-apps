@@ -277,9 +277,30 @@ export type PipelineForEachStep = Conditional & {
 
 export type PipelineStep = PipelineActionStep | PipelineForEachStep;
 
+/** How a target "Mzinga" finds its record. */
+export const RECORD_KEYS = ["externalId", "id"] as const;
+
+/**
+ * In collections with drafts. keep: a published document stays published, and
+ * one with a draft gets a newer draft; draft: always a draft; publish:
+ * publishes the document, with everything its draft has.
+ */
+export const SAVE_AS = ["keep", "draft", "publish"] as const;
+export type SaveAs = (typeof SAVE_AS)[number];
+
+export type PipelineToMzinga = {
+  collectionSlug: string;
+  /** externalId, the default: creates or changes; id: only changes. */
+  findBy?: (typeof RECORD_KEYS)[number] | null;
+  /** Language to write; empty: the default one. */
+  language?: string | null;
+  /** Only with findBy "id"; empty: keep. */
+  saveAs?: SaveAs | null;
+};
+
 export type PipelinePublication = Conditional &
   (
-    | { blockType: "mzinga"; collectionSlug: string }
+    | ({ blockType: "mzinga" } & PipelineToMzinga)
     | ({
         blockType: "http";
         method: (typeof HTTP_METHODS)[number];
