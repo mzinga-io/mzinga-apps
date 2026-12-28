@@ -77,10 +77,10 @@ export const ContentBlock: Block = {
           ],
         },
         richText(
-          {},
+          { localized: true },
           {
             elements: ["ol", "ul", "indent", HR],
-          }
+          },
         ),
         {
           name: "serialized",
@@ -92,6 +92,7 @@ export const ContentBlock: Block = {
             {
               name: "html",
               type: "text",
+              localized: true,
             },
           ],
         },

@@ -10,13 +10,14 @@ import {
   RolesRegistry,
 } from "../utils/RolesRegistry";
 import { MZingaLogger } from "../utils/MZingaLogger";
+import { MigrateStoryBodies } from "./SharedStoryBody";
 import { LegacyMigration, RunLegacyMigrations } from "./LegacyMigrations";
 
 // server.ts loads this module before Mzinga starts: light imports only (no
 // collections or configs, which pull in the admin UI styles).
 
 /**
- * The 0.x migrations apps 2.0 runs at startup (M2-1), in order. The built-in
+ * The migrations apps runs at startup (M2-1), in order. The built-in
  * roles are seeded by RolesRegistry.Start, before these. The first one runs
  * before the custom entity file import (definitions may use the migrated
  * roles); the others after the access rules are loaded.
@@ -64,6 +65,11 @@ export const LEGACY_MIGRATIONS: LegacyMigration[] = [
     name: "admin-operations-to-audit-log",
     run: async (payload) =>
       `${await ImportAdminOperations(payload)} record(s) copied into the audit log`,
+  },
+  {
+    // 2.5
+    name: "stories-shared-body",
+    run: (payload) => MigrateStoryBodies(payload),
   },
 ];
 

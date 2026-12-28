@@ -18,12 +18,14 @@ import {
   TitleField,
 } from "../fields";
 import { ContentBlockHooks } from "../hooks/ContentBlockHooks";
+import { KeepBlockIds } from "../hooks/StoryBodyHooks";
 import { CollectionUtils } from "../utils/CollectionUtils";
 const access = new AccessUtils();
 const collectionUtils = new CollectionUtils(Slugs.Stories);
 const Stories: CollectionConfig = {
   slug: Slugs.Stories,
   hooks: {
+    beforeValidate: [KeepBlockIds],
     beforeChange: [].concat(ContentBlockHooks.beforeChange),
   },
   admin: {
@@ -62,7 +64,7 @@ const Stories: CollectionConfig = {
       type: "blocks",
       minRows: 1,
       required: true,
-      localized: true,
+      // One list for all languages; the texts in the blocks have languages.
       blocks: [ContentBlock, MediaBlock, oEmbedBlock, FormBlock],
     },
     RelatedItemsField.Get(),
