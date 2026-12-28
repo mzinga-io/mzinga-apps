@@ -84,6 +84,8 @@ import {
   ValidateAiClasses,
   ValidateAiFieldName,
   PIPELINES_SLUG,
+  RECORD_KEYS,
+  SAVE_AS,
   TRIGGER_TYPES,
   ValidateAmqpName,
   ValidateCredentialName,
@@ -322,7 +324,12 @@ export const ValidateTargetCollection = (
   args?: ValidateArgs,
 ): string | true => {
   const valid = ValidatePipelineCollection(value, args);
-  if (valid !== true || !args?.payload?.collections) {
+  if (
+    valid !== true ||
+    !args?.payload?.collections ||
+    // By Mzinga ID, every collection is possible.
+    args.siblingData?.findBy === "id"
+  ) {
     return valid;
   }
   const settings = GetIngestionSettings(
@@ -330,7 +337,7 @@ export const ValidateTargetCollection = (
   );
   return settings && !("error" in settings)
     ? true
-    : `"${value}" can't be written to by external ID: set custom.externalIdField in its definition.`;
+    : `"${value}" can't be written to by external ID: set custom.externalIdField in its definition, or find the record by its Mzinga ID.`;
 };
 
 /** Only while the step does one of these things. */
@@ -1218,9 +1225,58 @@ const publications: Block[] = (
       fields: [
         {
           ...pipelineCollection(
-            "Creates or updates records by external ID. The result is one record or a list; each one needs the collection's external ID field.",
+            "The result is one record or a list. Each one needs the field that finds it: the collection's external ID field, or id.",
           ),
           validate: ValidateTargetCollection,
+        },
+        {
+          name: "findBy",
+          label: "Find the record by",
+          type: "select",
+          defaultValue: "externalId",
+          options: [
+            {
+              label: "External ID: changes the record, or creates it",
+              value: "externalId",
+            },
+            { label: "Mzinga ID: only changes it", value: "id" },
+          ] satisfies {
+            label: string;
+            value: (typeof RECORD_KEYS)[number];
+          }[],
+        },
+        {
+          name: "language",
+          type: "text",
+          validate: ((value: unknown, { config }: any) =>
+            ValidateLanguages(
+              value ? [value] : [],
+              config?.localization?.localeCodes,
+            )) as any,
+          admin: {
+            components: { Field: PipelineLanguagesField },
+            description:
+              "The language to write. Only the fields in the result change, and the other languages stay. Empty: the default language.",
+          },
+        },
+        {
+          name: "saveAs",
+          label: "Save as",
+          type: "select",
+          defaultValue: "keep",
+          options: [
+            {
+              label: "As it is now: published stays published, a draft a draft",
+              value: "keep",
+            },
+            { label: "Draft", value: "draft" },
+            { label: "Published", value: "publish" },
+          ] satisfies { label: string; value: (typeof SAVE_AS)[number] }[],
+          admin: {
+            condition: (_, siblingData) => siblingData?.findBy === "id",
+            description:
+              "For collections with drafts. A draft has all languages: publishing it, here or by hand, publishes every change that it has.",
+          },
         },
       ],
     },

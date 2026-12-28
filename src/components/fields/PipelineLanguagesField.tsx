@@ -12,18 +12,22 @@ type Props = {
   path?: string;
   name: string;
   label?: string;
+  /** A list, or one language. */
+  hasMany?: boolean;
   admin?: { description?: string };
 };
 
 /** The languages of this Mzinga; not shown when there is only one. */
 const PipelineLanguagesField: React.FC<Props> = (props) => {
-  const { name, label, admin } = props;
+  const { name, label, admin, hasMany } = props;
   const path = props.path || name;
-  const { value, setValue, showError, errorMessage } = useField<string[]>({
+  const { value, setValue, showError, errorMessage } = useField<
+    string[] | string
+  >({
     path,
   });
   const { localization } = useConfig();
-  const chosen = Array.isArray(value) ? value : [];
+  const chosen = Array.isArray(value) ? value : value ? [value] : [];
   const known = (localization ? localization.locales : []).map((locale) => ({
     value: locale.code,
     label:
@@ -47,16 +51,29 @@ const PipelineLanguagesField: React.FC<Props> = (props) => {
       id={`field-${path.replace(/\./g, "__")}`}
     >
       <FieldError message={errorMessage} showError={showError} />
-      <Label htmlFor={path} label={label || "Languages"} />
+      <Label
+        htmlFor={path}
+        label={label || (hasMany ? "Languages" : "Language")}
+      />
       <ReactSelect
-        isMulti
+        isClearable
+        isMulti={hasMany}
         isSearchable
         onChange={(selected: any) =>
-          setValue((selected || []).map((option: any) => option.value))
+          setValue(
+            hasMany
+              ? (selected || []).map((option: any) => option.value)
+              : selected?.value || null,
+          )
         }
         options={options}
         showError={showError}
-        value={options.filter((option) => chosen.includes(option.value)) as any}
+        value={
+          (hasMany
+            ? options.filter((option) => chosen.includes(option.value))
+            : options.find((option) => option.value === chosen[0]) ||
+              null) as any
+        }
       />
       <FieldDescription value={value} description={admin?.description} />
     </div>

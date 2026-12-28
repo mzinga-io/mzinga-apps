@@ -13,6 +13,7 @@ import {
 } from "../../../src/ingestion/IdempotencyStore";
 import type { IdempotencyCollection } from "../../../src/ingestion/IdempotencyStore";
 import { GetIngestionSettings } from "../../../src/ingestion/IngestionSettings";
+import { ChangeEndpoint } from "../../../src/ingestion/ChangeEndpoint";
 import { SaveFileEndpoint } from "../../../src/ingestion/SaveFileEndpoint";
 import { UpsertEndpoint } from "../../../src/ingestion/UpsertEndpoint";
 import { ConfigUtils } from "../../../src/utils/ConfigUtils";
@@ -531,6 +532,133 @@ describe("ingestion (Phase 3)", () => {
     });
   });
 
+  describe("change by Mzinga ID, for pipelines", () => {
+    const change = async (
+      docs: Doc[],
+      body: object,
+      { drafts = true, headers = {}, query = {}, locale = "it" } = {},
+    ) => {
+      const { payload, calls } = fakePayload(docs);
+      const findByID = jest.fn(async ({ id }: any) => {
+        const doc = docs.find((d) => d.id === id);
+        if (!doc) {
+          throw new Error("The requested resource was not found.");
+        }
+        return doc;
+      });
+      const res = fakeRes();
+      await new ChangeEndpoint("stories").Handle(
+        {
+          user,
+          body,
+          headers,
+          query,
+          locale,
+          context: {},
+          payload: {
+            ...payload,
+            findByID,
+            collections: { stories: { config: { versions: { drafts } } } },
+          },
+        } as never,
+        res as never,
+      );
+      return { res: res as any, calls, findByID };
+    };
+
+    it.each([
+      ["published", undefined, false],
+      ["draft", undefined, true],
+      ["draft", "keep", true],
+      ["published", "draft", true],
+      ["draft", "publish", false],
+    ])("a %s document, saved as %s", async (_status, saveAs, draft) => {
+      const { res, calls, findByID } = await change([{ id: "s1", _status }], {
+        docs: [{ id: "s1", title: "Ciao", _status: "x" }],
+        saveAs,
+      });
+      expect(res.body).toMatchObject({ updated: 1, created: 0, failed: 0 });
+      expect(calls.map((c) => c.op)).toEqual(["update"]);
+      expect(calls[0].options).toMatchObject({
+        id: "s1",
+        locale: "it",
+        user,
+        overrideAccess: false,
+        draft,
+        data: { title: "Ciao", _status: draft ? "draft" : "published" },
+      });
+      expect(Object.keys(calls[0].options.data as object)).toEqual([
+        "title",
+        "_status",
+      ]);
+      if (findByID.mock.calls.length) {
+        expect(findByID.mock.calls[0][0]).toMatchObject({
+          draft: true,
+          user,
+          overrideAccess: false,
+        });
+      }
+    });
+
+    it("sends only the fields to a collection without drafts", async () => {
+      const { calls } = await change(
+        [{ id: "s1" }],
+        { docs: [{ id: "s1", title: "Ciao" }], saveAs: "draft" },
+        { drafts: false },
+      );
+      expect(calls[0].options.data).toEqual({ title: "Ciao" });
+      expect(calls[0].options).not.toHaveProperty("draft");
+    });
+
+    it("never creates, and never deletes", async () => {
+      const { res, calls } = await change([{ id: "s1" }], {
+        docs: [
+          { id: "gone", title: "x" },
+          { title: "x" },
+          { id: "s1", op: "delete" },
+        ],
+      });
+      expect(res.body.failed).toBe(3);
+      expect(res.body.results.map((r: any) => r.error)).toEqual([
+        expect.stringContaining("not found"),
+        expect.stringContaining("required"),
+        expect.stringContaining("only changed"),
+      ]);
+      expect(calls).toEqual([]);
+    });
+
+    it("refuses a language that Mzinga doesn't have", async () => {
+      const refused = fakeRes();
+      await new ChangeEndpoint("stories").Handle(
+        {
+          user,
+          body: { docs: [{ id: "s1" }] },
+          query: { locale: "xx" },
+        } as never,
+        refused as never,
+      );
+      expect(refused.statusCode).toBe(400);
+    });
+
+    it("refuses another way to save", async () => {
+      const { res } = await change([], { docs: [{ id: "1" }], saveAs: "x" });
+      expect(res.statusCode).toBe(400);
+    });
+
+    it("has keys of its own, for each language", async () => {
+      const docs = [{ id: "s1", _status: "published" }];
+      const body = { docs: [{ id: "s1", title: "x" }] };
+      const headers = { "idempotency-key": "change:1" };
+      const it_ = { headers, query: { locale: "it" } };
+      expect((await change(docs, body, it_)).calls).toHaveLength(1);
+      const again = await change(docs, body, it_);
+      expect(again.calls).toHaveLength(0);
+      expect(again.res.headers["Idempotent-Replayed"]).toBe("true");
+      const other = { headers, query: { locale: "en" }, locale: "en" };
+      expect((await change(docs, body, other)).res.statusCode).toBe(422);
+    });
+  });
+
   describe("save-file, for pipelines", () => {
     const upload = {
       name: "a.csv",
@@ -633,7 +761,7 @@ describe("ingestion (Phase 3)", () => {
         utils.AttachIngestionEndpoints(made);
         return made.map((c) => (c.endpoints || []).map((e: any) => e.path));
       };
-      expect(paths("true")).toEqual([["/save-file"], []]);
+      expect(paths("true")).toEqual([["/save-file", "/change"], ["/change"]]);
       expect(paths("false")).toEqual([[], []]);
     });
   });
