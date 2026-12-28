@@ -84,7 +84,8 @@ export const FromMarkedText = (text: string, source: Node[]): Node[] => {
   const add = (value: string) => {
     const { into, leaf } = open[open.length - 1];
     const last = into[into.length - 1];
-    const { text: _, ...before } = (IsLeaf(last) ? last : {}) as Leaf;
+    const before: Partial<Leaf> = IsLeaf(last) ? { ...last } : {};
+    delete before.text;
     if (IsLeaf(last) && JSON.stringify(before) === JSON.stringify(leaf)) {
       last.text += value;
     } else {
@@ -110,7 +111,8 @@ export const FromMarkedText = (text: string, source: Node[]): Node[] => {
         if (mark.code) {
           into.push({ ...mark });
         } else if (!empty) {
-          const { text: _, ...own } = mark;
+          const own: Partial<Leaf> = { ...mark };
+          delete own.text;
           open.push({ id, into, leaf: { ...leaf, ...own } });
         }
         continue;

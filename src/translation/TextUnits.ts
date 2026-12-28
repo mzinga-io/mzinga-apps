@@ -222,7 +222,8 @@ export const TranslateValue = (
       return Array.isArray(value)
         ? value.map((row) => {
             // Each language has rows of its own here.
-            const { id: _, ...rest } = row || {};
+            const rest = { ...row };
+            delete rest.id;
             return translateRow(fieldsOfRow(field, row), rest, translate);
           })
         : value;
