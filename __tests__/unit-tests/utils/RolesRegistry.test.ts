@@ -231,10 +231,11 @@ describe("utils", () => {
 
     it("Start retries seeding when the first writes fail", async () => {
       const payload = fakePayload();
-      payload.create
-        .mockRejectedValueOnce(
-          new Error("Unable to acquire IX lock on '{Collection : mzinga.roles}' within 5ms"),
-        );
+      payload.create.mockRejectedValueOnce(
+        new Error(
+          "Unable to acquire IX lock on '{Collection : mzinga.roles}' within 5ms",
+        ),
+      );
       await RolesRegistry.Start(payload, {}, { delayMs: 0 });
       expect(payload.store.get("editor")).toEqual(
         expect.objectContaining({ id: "editor", builtIn: true }),
