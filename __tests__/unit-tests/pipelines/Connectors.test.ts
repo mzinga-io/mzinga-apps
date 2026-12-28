@@ -223,6 +223,101 @@ describe("work tools (K34)", () => {
     expect(() => flow({ steps: [call] })).toThrow(field);
   });
 
+  it("creates or changes a record by its key, whatever the key holds", async () => {
+    const values = {
+      key: "code",
+      value: { jsonata: "id" },
+      fields: { jsonata: '{ "name": name }' },
+    };
+    const input = { id: "O'Neil/1", name: "x" };
+    expect(
+      await send(
+        step("salesforce", "upsertRecord", { object: "Account", ...values }),
+        input,
+      ),
+    ).toEqual({
+      path: "/services/data/v66.0/sobjects/Account/code/O'Neil%2F1",
+      body: { name: "x" },
+    });
+    expect(
+      await send(
+        step("dynamics", "upsertRow", { table: "accounts", ...values }),
+        input,
+      ),
+    ).toEqual({
+      path: "/api/data/v9.2/accounts(code='O''Neil%2F1')",
+      body: { name: "x" },
+    });
+  });
+
+  it("never creates a Dynamics row when it should change one", () => {
+    const headers = (operation: string) =>
+      ConnectorRequest(
+        step("dynamics", operation, { table: "t", row: "1", key: "k" }),
+      ).headers;
+    const match = { name: "If-Match", value: "*" };
+    expect(headers("updateRow")).toContainEqual(match);
+    expect(headers("upsertRow")).not.toContainEqual(match);
+    expect(headers("upsertRow")).toContainEqual({
+      name: "OData-Version",
+      value: "4.0",
+    });
+  });
+
+  it.each([
+    ["customer", { comments: "x" }, true],
+    ["team", { work_notes: "x" }, false],
+  ])("shows a comment to the %s only", async (kind, body, isPublic) => {
+    const note = { text: "x", kind: { jsonata: "kind" } };
+    const now = step("serviceNow", "addComment", {
+      table: "incident",
+      record: "1",
+      ...note,
+    });
+    const jira = step("jiraService", "addComment", { request: "A-1", ...note });
+    expect((await send(now, { kind })).body).toEqual(body);
+    expect((await send(jira, { kind })).body).toEqual({
+      body: "x",
+      public: isPublic,
+    });
+    // An internal text must not become public by mistake.
+    for (const call of [now, jira]) {
+      await expect(send(call, { kind: "Team" })).rejects.toMatchObject({
+        message: expect.stringContaining("customer or team"),
+      });
+    }
+  });
+
+  it.each([
+    [undefined, "ORDERBYsys_id"],
+    ["active=true", "active=true^ORDERBYsys_id"],
+    ["active=true^ORDERBYDESCnumber", "active=true^ORDERBYDESCnumber"],
+  ])("reads ServiceNow pages in a fixed order: %s", async (query, sent) => {
+    const request = await send(
+      step("serviceNow", "findRecords", { table: "incident", query }),
+    );
+    expect(request.query.sysparm_query).toBe(sent);
+  });
+
+  it("sends HubSpot filters as one group, one filter too", async () => {
+    const find = async (filters?: unknown) =>
+      (
+        await send(
+          step("hubspot", "findRecords", {
+            type: "companies",
+            ...(filters ? { filters } : {}),
+          }),
+        )
+      ).body;
+    expect(
+      await find({ jsonata: '{ "propertyName": "a", "operator": "EQ" }' }),
+    ).toEqual({
+      filterGroups: [{ filters: [{ propertyName: "a", operator: "EQ" }] }],
+      limit: 200,
+    });
+    expect(await find()).toEqual({ limit: 200 });
+  });
+
   it("asks to keep the secret of a Teams workflow in a credential", () => {
     const problems = FindConnectorProblems({
       publications: [

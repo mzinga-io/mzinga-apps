@@ -17,6 +17,7 @@ export const TYPE = {
   sequential: "io.kestra.plugin.core.flow.Sequential",
   schedule: "io.kestra.plugin.core.trigger.Schedule",
   upsert: "io.mzinga.plugin.kestra.Upsert",
+  translation: "io.mzinga.plugin.kestra.Translation",
   pages: "io.mzinga.plugin.kestra.RequestPages",
   amqpIn: "io.kestra.plugin.amqp.RealtimeTrigger",
   amqpOut: "io.kestra.plugin.amqp.Publish",

@@ -16,6 +16,7 @@ import {
   FormBody,
   OneFile,
 } from "./FileTasks";
+import { translateTasks } from "./TranslateTasks";
 import {
   awsConnection,
   googleConnection,
@@ -239,6 +240,11 @@ const signIn = (id: string, credential?: CredentialDoc): SignIn => {
       };
     case "api-key":
       return { tasks: [], ...send(own("apiKey")) };
+    case "deepl":
+      return {
+        tasks: [],
+        headers: { authorization: `"DeepL-Auth-Key " ~ ${own("apiKey")}` },
+      };
     case "headers":
       return {
         tasks: [],
@@ -834,7 +840,7 @@ const actionTasks = (
  * items only once: with its number, each one is different.
  */
 const forEachTasks = (
-  step: PipelineForEachStep,
+  step: Omit<PipelineForEachStep, "name" | "blockType">,
   id: string,
   from: string,
   context: Context,
@@ -918,7 +924,11 @@ const stepTasks = (
   const tasks = (own: string) =>
     step.blockType === "forEach"
       ? forEachTasks(step, own, from, context)
-      : actionTasks(step, own, from, context, item);
+      : step.blockType === "translate"
+        ? translateTasks(step, own, from, context, (batches, loop, list) =>
+            forEachTasks(batches, loop, list, context),
+          )
+        : actionTasks(step, own, from, context, item);
   if (!step.condition) {
     return tasks(id);
   }

@@ -1,3 +1,4 @@
+import type { CredentialUse } from "../pipelines/CredentialModel";
 import httpStatus from "http-status";
 import APIError from "mzinga/dist/errors/APIError";
 import ValidationError from "mzinga/dist/errors/ValidationError";
@@ -42,6 +43,10 @@ import {
 } from "../pipelines/connectors";
 import { CredentialProblems } from "../pipelines/PipelineCredentialCheck";
 import {
+  Formality,
+  ValidateFieldNames,
+  ValidateGlossary,
+  ValidateTargetLanguages,
   AI_TASKS,
   AiTask,
   StorageTask,
@@ -379,7 +384,7 @@ const forTrigger =
 
 /** `kind`: the credentials offered; "trigger" follows the trigger's type. */
 const credentialField = (
-  kind: "http" | "amqp" | "kafka" | "smtp" | "ai" | "storage" | "trigger",
+  kind: CredentialUse["kind"] | "trigger",
   required: boolean,
   description?: string,
   field: Partial<TextField> = {},
@@ -1146,8 +1151,147 @@ const actionSteps: Block[] = [
   },
 ];
 
+const translateStep: Block = {
+  slug: "translate",
+  interfaceName: "PipelineTranslateStep",
+  labels: { singular: "Translation", plural: "Translations" },
+  fields: [
+    { name: "name", type: "text", required: true, maxLength: 120 },
+    stepCondition,
+    pipelineCollection(
+      "The collection of the document. The API client of the pipelines needs a role that may change it. The next step gets { input, translations }: for each language, the fields that were written, and the ones that were left with the reason.",
+    ),
+    optionalJsonata(
+      "document",
+      "Document (JSONata)",
+      "The ID of the document. Empty: data.doc.id, the document of the event.",
+    ),
+    {
+      name: "from",
+      label: "From",
+      type: "text",
+      required: true,
+      validate: ((value: unknown, { config }: any) =>
+        value
+          ? ValidateLanguages([value], config?.localization?.localeCodes)
+          : "Choose a language.") as any,
+      admin: {
+        components: { Field: PipelineLanguagesField },
+        description:
+          "With an event, choose the same language in the trigger, so that only changes of these texts start the pipeline.",
+      },
+    },
+    {
+      name: "to",
+      label: "To",
+      type: "text",
+      hasMany: true,
+      required: true,
+      validate: ((value: unknown, { config, siblingData }: any) =>
+        ValidateTargetLanguages(
+          value,
+          siblingData?.from,
+          config?.localization?.localeCodes,
+        )) as any,
+      admin: { components: { Field: PipelineLanguagesField } },
+    },
+    credentialField(
+      "translate",
+      true,
+      "DeepL, or a provider for AI steps. The texts are sent there.",
+    ),
+    {
+      name: "fields",
+      type: "text",
+      hasMany: true,
+      validate: ValidateFieldNames as any,
+      admin: {
+        description:
+          "Optional. Only these fields, e.g. title, summary, body. Empty: every text that has languages. Addresses, code and choices are never translated.",
+      },
+    },
+    {
+      name: "saveAs",
+      label: "Save as",
+      type: "select",
+      defaultValue: "draft",
+      options: [
+        { label: "Draft, for a person to publish", value: "draft" },
+        { label: "Published", value: "publish" },
+        {
+          label: "As it is now: published stays published, a draft a draft",
+          value: "keep",
+        },
+      ] satisfies { label: string; value: (typeof SAVE_AS)[number] }[],
+      admin: {
+        description:
+          "For collections with drafts. A draft has all languages: publishing it, here or by hand, publishes every change that it has.",
+      },
+    },
+    {
+      name: "replaceCorrections",
+      label: "Replace corrections too",
+      type: "checkbox",
+      defaultValue: false,
+      admin: {
+        description:
+          "Off: a text that a person wrote or corrected in the other language stays, also when the original changes.",
+      },
+    },
+    {
+      type: "collapsible",
+      label: "Style",
+      admin: { initCollapsed: true },
+      fields: [
+        {
+          name: "formality",
+          type: "select",
+          defaultValue: "default",
+          options: [
+            { label: "As DeepL chooses", value: "default" },
+            { label: "Formal", value: "more" },
+            { label: "Informal", value: "less" },
+          ] satisfies { label: string; value: Formality }[],
+          admin: {
+            description: "Only DeepL, in the languages where it is possible.",
+          },
+        },
+        {
+          name: "glossary",
+          label: "Glossary ID",
+          type: "text",
+          validate: ValidateGlossary as any,
+          admin: {
+            description:
+              "Only DeepL. Optional: names and words with a fixed translation.",
+          },
+        },
+        {
+          name: "model",
+          type: "text",
+          maxLength: 200,
+          admin: {
+            description:
+              "Only AI. One of the credential's models. Empty: the first of them.",
+          },
+        },
+        {
+          name: "instructions",
+          type: "textarea",
+          maxLength: 5000,
+          admin: {
+            description:
+              "Only AI. Optional, e.g. Use a friendly tone. Don't translate Mzinga.",
+          },
+        },
+      ],
+    },
+  ],
+};
+
 const steps: Block[] = [
   ...actionSteps,
+  translateStep,
   {
     slug: "forEach",
     interfaceName: "PipelineForEachStep",
