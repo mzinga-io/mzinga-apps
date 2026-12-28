@@ -32,7 +32,9 @@ const noStore = (res: Response) =>
 const rotate = async (req: PayloadRequest, res: Response) => {
   noStore(res);
   if (!isAdmin(req)) {
-    res.status(req.user ? 403 : 401).json({ errors: [{ message: "Forbidden" }] });
+    res
+      .status(req.user ? 403 : 401)
+      .json({ errors: [{ message: "Forbidden" }] });
     return;
   }
   const id = String(req.params.id);
@@ -77,7 +79,9 @@ const rotate = async (req: PayloadRequest, res: Response) => {
 const revoke = async (req: PayloadRequest, res: Response) => {
   noStore(res);
   if (!isAdmin(req)) {
-    res.status(req.user ? 403 : 401).json({ errors: [{ message: "Forbidden" }] });
+    res
+      .status(req.user ? 403 : 401)
+      .json({ errors: [{ message: "Forbidden" }] });
     return;
   }
   try {
@@ -207,7 +211,8 @@ const ApiClients: CollectionConfig = {
               index: true,
               admin: {
                 width: "50%",
-                description: "The provider's issuer URL, as in the token's `iss`.",
+                description:
+                  "The provider's issuer URL, as in the token's `iss`.",
               },
               hooks: {
                 beforeValidate: [
@@ -269,7 +274,11 @@ const ApiClients: CollectionConfig = {
       name: "keyCreatedAt",
       type: "date",
       access: keyFieldAccess,
-      admin: { position: "sidebar", readOnly: true, date: { pickerAppearance: "dayAndTime" } },
+      admin: {
+        position: "sidebar",
+        readOnly: true,
+        date: { pickerAppearance: "dayAndTime" },
+      },
     },
     {
       name: "previousKeyValidUntil",
@@ -286,7 +295,11 @@ const ApiClients: CollectionConfig = {
       name: "lastUsedAt",
       type: "date",
       access: keyFieldAccess,
-      admin: { position: "sidebar", readOnly: true, date: { pickerAppearance: "dayAndTime" } },
+      admin: {
+        position: "sidebar",
+        readOnly: true,
+        date: { pickerAppearance: "dayAndTime" },
+      },
     },
     {
       name: "createdBy",

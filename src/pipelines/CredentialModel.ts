@@ -1,3 +1,5 @@
+import type { PipelineLake } from "./PipelineModel";
+import { Dialect, SqlProblem } from "./Sql";
 import { ConnectorUrl } from "./connectors";
 import {
   FindKestraExpressions,
@@ -37,6 +39,13 @@ export type CredentialType = (typeof CREDENTIAL_TYPES)[number];
 export const IsHttpCredential = (type: unknown): boolean =>
   (HTTP_CREDENTIAL_TYPES as readonly unknown[]).includes(type);
 
+/** The data lake that comes with each cloud. */
+export const LAKE_DIALECTS: Record<string, Dialect> = {
+  aws: "athena",
+  google: "bigquery",
+  alibaba: "maxcompute",
+};
+
 /** Whether a credential of this type can be used there. */
 export const FitsUse = (type: unknown, kind: unknown): boolean =>
   kind === "http"
@@ -45,9 +54,11 @@ export const FitsUse = (type: unknown, kind: unknown): boolean =>
       ? ["ai", "aws", "google"].includes(type as string)
       : kind === "storage"
         ? ["aws", "google", "azure-storage", "alibaba"].includes(type as string)
-        : kind === "translate"
-          ? type === "deepl" || FitsUse(type, "ai")
-          : type === kind;
+        : kind === "lake"
+          ? Object.keys(LAKE_DIALECTS).includes(type as string)
+          : kind === "translate"
+            ? type === "deepl" || FitsUse(type, "ai")
+            : type === kind;
 
 /** The secret of each type; `optional` ones may be left out. */
 const SECRET_FIELDS: Record<
@@ -88,6 +99,8 @@ export const ALL_SECRET_FIELDS = [
 ];
 export const ALL_SECRET_LISTS = ["secretHeaders", "loginFields"];
 
+const LAKE_FIELDS = ["datasets", "lakeAccess"];
+
 /** The other fields of each type; the rest is emptied on save. */
 const PLAIN_FIELDS: Record<CredentialType, string[]> = {
   basic: ["hosts", "username"],
@@ -116,10 +129,26 @@ const PLAIN_FIELDS: Record<CredentialType, string[]> = {
   kafka: ["bootstrapServers", "securityProtocol", "saslMechanism", "username"],
   smtp: ["host", "port", "transportStrategy", "username", "from"],
   ai: ["provider", "address", "models"],
-  aws: ["accessKeyId", "region", "storageAddress", "buckets", "models"],
-  google: ["projectId", "clientEmail", "region", "buckets", "models"],
+  aws: [
+    "accessKeyId",
+    "region",
+    "storageAddress",
+    "buckets",
+    "models",
+    ...LAKE_FIELDS,
+    "queryResults",
+  ],
+  google: [
+    "projectId",
+    "clientEmail",
+    "region",
+    "buckets",
+    "models",
+    ...LAKE_FIELDS,
+    "queryGigabytes",
+  ],
   "azure-storage": ["accountName", "storageAccess", "buckets"],
-  alibaba: ["accessKeyId", "region", "buckets"],
+  alibaba: ["accessKeyId", "region", "buckets", ...LAKE_FIELDS],
   deepl: ["deeplPlan"],
 };
 
@@ -139,6 +168,7 @@ export const CleanCredential = (
         "bootstrapServers",
         "models",
         "buckets",
+        "datasets",
       ].includes(field)
         ? []
         : null;
@@ -630,15 +660,18 @@ export const ValidateBucket = (value: unknown): true | string =>
 
 export const ValidateBuckets = (
   value: unknown,
-  { type, models }: Record<string, any> = {},
+  { type, models, datasets }: Record<string, any> = {},
 ): true | string => {
   const list = Array.isArray(value) ? value : [];
   if (!list.length) {
-    return ["aws", "google"].includes(type) && models?.length
+    return datasets?.length ||
+      (["aws", "google"].includes(type) && models?.length)
       ? true
       : ["aws", "google"].includes(type)
-        ? "Name the buckets or the models that pipelines may use."
-        : "Name the buckets or containers that pipelines may use.";
+        ? "Name the buckets, models or datasets that pipelines may use."
+        : type === "alibaba"
+          ? "Name the buckets or projects that pipelines may use."
+          : "Name the buckets or containers that pipelines may use.";
   }
   return list.length <= 50 && list.every((b) => ValidateBucket(b) === true)
     ? true
@@ -665,12 +698,22 @@ export type DeeplPlan = keyof typeof DEEPL_SERVERS;
 export type CredentialUse = {
   field: string;
   name: string;
-  kind: "http" | "amqp" | "kafka" | "smtp" | "ai" | "storage" | "translate";
+  kind:
+    | "http"
+    | "amqp"
+    | "kafka"
+    | "smtp"
+    | "ai"
+    | "storage"
+    | "lake"
+    | "translate";
   url?: string;
   /** Of an AI step. */
   model?: string | null;
   /** Of a cloud storage step. */
   bucket?: string | null;
+  /** Of a data lake step. */
+  lake?: Pick<PipelineLake, "task" | "database" | "sql" | "source" | "replace">;
 };
 
 const USED_AS: Record<string, CredentialUse["kind"]> = {
@@ -692,6 +735,7 @@ const usesOf = (path: string, blocks: any): MaybeUse[] =>
         ? { model: block.model }
         : {}),
       ...(block?.blockType === "storage" ? { bucket: block.bucket } : {}),
+      ...(block?.blockType === "lake" ? { lake: block } : {}),
     },
     ...usesOf(`${path}.${index}.steps`, block?.steps),
   ]);
@@ -733,6 +777,37 @@ export const AllowedServers = (
   return `/^${protocol}\\/\\/(${[escape(host), ...patterns].join("|")})([\\/?]|$)/i`;
 };
 
+/** Why a data lake step may not do this with the credential, or null. */
+const lakeMismatch = (
+  { name, lake }: CredentialUse,
+  credential: CredentialDoc,
+): string | null => {
+  const dialect = LAKE_DIALECTS[credential.type];
+  const scopes = (credential.datasets as string[]) || [];
+  const project = credential.projectId as string | undefined;
+  const mayChange = credential.lakeAccess === "change";
+  const { task, database, sql, source, replace } = lake!;
+  if (!scopes.length) {
+    return `"${name}" has no datasets, databases or projects: name the ones that pipelines may use.`;
+  }
+  if (dialect === "athena" && !credential.queryResults) {
+    return `"${name}" has no place for the results of Athena.`;
+  }
+  const own = [database, `${project}.${database}`];
+  if (!scopes.some((scope) => own.includes(scope))) {
+    return `"${name}" doesn't allow ${database}.`;
+  }
+  if (task === "load") {
+    if (!mayChange) {
+      return `"${name}" is only for reading.`;
+    }
+    return dialect !== "bigquery" && (source === "file" || replace)
+      ? "Only BigQuery loads files and replaces the rows that are there."
+      : null;
+  }
+  return SqlProblem(sql, dialect, { scopes, mayChange, project });
+};
+
 /** Why a credential can't be used there, or null. */
 export const CredentialMismatch = (
   use: CredentialUse,
@@ -740,6 +815,9 @@ export const CredentialMismatch = (
 ): string | null => {
   if (!FitsUse(credential.type, use.kind)) {
     return `"${use.name}" is a credential of type ${credential.type}: it can't be used here.`;
+  }
+  if (use.kind === "lake") {
+    return lakeMismatch(use, credential);
   }
   const models = (credential.models as string[]) || [];
   const isAi =
@@ -765,3 +843,13 @@ export const CredentialMismatch = (
     ? `"${use.name}" may not be sent to this server: it isn't one of the credential's servers.`
     : null;
 };
+
+/** Where Athena writes; it can't be left out, and Kestra reads the rows there. */
+export const ValidateQueryResults = (value: unknown): true | string =>
+  typeof value === "string" &&
+  /^s3:\/\/[a-z0-9][a-z0-9.-]{1,61}[a-z0-9](\/[A-Za-z0-9_.=-]+)*\/$/.test(
+    value,
+  ) &&
+  !value.includes("..")
+    ? true
+    : "Use a folder in a bucket, with a / at the end, e.g. s3://my-bucket/athena/.";

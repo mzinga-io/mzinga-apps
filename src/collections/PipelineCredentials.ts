@@ -10,6 +10,7 @@ import type {
   Field,
 } from "mzinga/types";
 import SecretValueField from "../components/fields/SecretValueField";
+import { ValidateDatasets } from "../pipelines/Sql";
 import { CheckUrlPolicy } from "../events/subscriptions/SubscriptionModel";
 import {
   AI_PROVIDERS,
@@ -32,6 +33,7 @@ import {
   ValidateAiModels,
   ValidateBootstrapServers,
   ValidateBuckets,
+  ValidateQueryResults,
   ValidateHosts,
   ValidateRegion,
   ValidateSendName,
@@ -340,17 +342,27 @@ const aiProvider = (value: unknown): true | string => {
 
 /** The tenant's list of allowed servers counts for the clouds' own ones too. */
 const cloudServers = ({ type, region, ...data }: any): true | string => {
-  const [storage, ai] = {
+  const [storage, ai, lake] = {
     aws: [
       `s3.${region}.amazonaws.com`,
       `bedrock-runtime.${region}.amazonaws.com`,
+      `athena.${region}.amazonaws.com`,
     ],
-    google: ["storage.googleapis.com", `${region}-aiplatform.googleapis.com`],
-    alibaba: [`oss-${region}.aliyuncs.com`],
+    google: [
+      "storage.googleapis.com",
+      `${region}-aiplatform.googleapis.com`,
+      "bigquery.googleapis.com",
+    ],
+    alibaba: [
+      `oss-${region}.aliyuncs.com`,
+      undefined,
+      `service.${region}.maxcompute.aliyun.com`,
+    ],
   }[type as "aws" | "google" | "alibaba"];
   return allowedServers(() => true)([
     ...(data.buckets?.length && !data.storageAddress ? [storage] : []),
     ...(data.models?.length && region && ai ? [ai] : []),
+    ...(data.datasets?.length ? [lake] : []),
   ]);
 };
 
@@ -476,10 +488,10 @@ const PipelineCredentials: CollectionConfig = {
         kafka: "Kafka connection",
         smtp: "Mail server",
         ai: "AI provider",
-        aws: "Amazon Web Services: S3, Bedrock",
-        google: "Google Cloud: Cloud Storage, Vertex AI",
+        aws: "Amazon Web Services: S3, Athena, Bedrock",
+        google: "Google Cloud: Cloud Storage, BigQuery, Vertex AI",
         "azure-storage": "Azure Blob Storage",
-        alibaba: "Alibaba Cloud: OSS",
+        alibaba: "Alibaba Cloud: OSS, MaxCompute",
         deepl: "DeepL",
       } satisfies Record<CredentialType, string>),
       admin: { description: "It can't be changed later." },
@@ -626,6 +638,64 @@ const PipelineCredentials: CollectionConfig = {
         },
       },
       ValidateBuckets,
+    ),
+    plain(
+      {
+        name: "datasets",
+        label: "Data lake: datasets, databases or projects",
+        hasMany: true,
+        admin: {
+          description:
+            "The only ones that pipelines may use: datasets of BigQuery, databases of Athena, projects of MaxCompute. Give the account in the cloud the same limits: they are the ones that hold.",
+        },
+      },
+      (value, data) => {
+        const valid = ValidateDatasets(value);
+        return valid === true &&
+          data?.type === "google" &&
+          data.datasets?.length
+          ? cloudServers(data)
+          : valid;
+      },
+    ),
+    plain(
+      {
+        name: "lakeAccess",
+        label: "Data lake: pipelines may",
+        type: "select",
+        defaultValue: "read",
+        options: options({ read: "Only read", change: "Read and change" }),
+      },
+      (value) => (value ? oneOf("read", "change")(value) : true),
+    ),
+    plain(
+      {
+        name: "queryGigabytes",
+        label: "BigQuery: most gigabytes for a query",
+        type: "number",
+        defaultValue: 100,
+        admin: {
+          description:
+            "BigQuery bills what a query reads. One that would read more fails, without a cost.",
+        },
+      },
+      (value, data) =>
+        !data?.datasets?.length ||
+        (typeof value === "number" && value > 0 && value <= 1_000_000)
+          ? true
+          : "Use a number from 0.01 to 1,000,000.",
+    ),
+    plain(
+      {
+        name: "queryResults",
+        label: "Athena: folder for the results",
+        admin: {
+          description:
+            "Athena writes the rows of every query here, e.g. s3://my-bucket/athena/. Let a rule of the bucket delete them. Set a limit for the cost in Athena's workgroup.",
+        },
+      },
+      (value, data) =>
+        value || data?.datasets?.length ? ValidateQueryResults(value) : true,
     ),
     plain(
       {

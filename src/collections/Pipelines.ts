@@ -22,6 +22,7 @@ import PipelineLanguagesField from "../components/fields/PipelineLanguagesField"
 import PipelineOperationField from "../components/fields/PipelineOperationField";
 import PipelineRunsField from "../components/fields/PipelineRunsField";
 import PipelineValuesField from "../components/fields/PipelineValuesField";
+import { ValidateDatabase } from "../pipelines/Sql";
 import { CheckUrlPolicy } from "../events/subscriptions/SubscriptionModel";
 import {
   CollectionSlugField,
@@ -50,6 +51,9 @@ import {
   AI_TASKS,
   AiTask,
   StorageTask,
+  LakeTask,
+  LAKE_RESULTS,
+  LAKE_FILE_FORMATS,
   CleanTrigger,
   CONTENT_TYPES,
   CREATE_FORMATS,
@@ -1147,6 +1151,150 @@ const actionSteps: Block[] = [
           condition: (_, step) => step?.task !== "list",
         },
       } as Field,
+    ],
+  },
+  {
+    slug: "lake",
+    interfaceName: "PipelineLakeStep",
+    labels: { singular: "Data lake", plural: "Data lakes" },
+    fields: [
+      { name: "name", type: "text", required: true, maxLength: 120 },
+      stepCondition,
+      {
+        name: "task",
+        label: "What to do",
+        type: "select",
+        required: true,
+        defaultValue: "query",
+        options: [
+          { label: "Run a query", value: "query" },
+          { label: "Load rows into a table", value: "load" },
+        ] satisfies { label: string; value: LakeTask }[],
+        admin: {
+          description:
+            "The next step gets input, which is what this step got, and: rows; file; changed; or loaded.",
+        },
+      },
+      credentialField(
+        "lake",
+        true,
+        "Of Google Cloud (BigQuery), AWS (Athena) or Alibaba Cloud (MaxCompute): it says which one is used.",
+      ),
+      {
+        name: "database",
+        label: "Dataset, database or project",
+        type: "text",
+        required: true,
+        validate: ValidateDatabase as any,
+        admin: {
+          description:
+            "One that the credential allows. Tables without another name in front are read here.",
+        },
+      },
+      {
+        name: "sql",
+        label: "SQL",
+        type: "code",
+        validate: ((value: unknown, { siblingData }: any) =>
+          siblingData?.task !== "query" ||
+          (typeof value === "string" && value.trim())
+            ? true
+            : "This field is required.") as any,
+        admin: {
+          language: "sql",
+          description:
+            "One statement. Write :name where a value goes, never the value itself: SELECT * FROM orders WHERE country = :country AND id IN :ids. The credential says whether it may change data.",
+          condition: (_, step) => step?.task === "query",
+        },
+      },
+      {
+        ...optionalJsonata("values", "Values (JSONata)", ""),
+        admin: {
+          description:
+            'An object with a value for each :name, e.g. { "country": data.doc.country, "ids": rows.id }. A list becomes (1, 2, 3). Empty: all that this step gets.',
+          components: { Field: JsonataField },
+          condition: (_, step) => step?.task === "query",
+        },
+      } as Field,
+      {
+        name: "result",
+        label: "Rows go on as",
+        type: "select",
+        defaultValue: "rows",
+        options: [
+          { label: "A list, at most 1,000 rows", value: "rows" },
+          { label: "A CSV file", value: "csv" },
+          { label: "A file with one JSON object for each line", value: "json" },
+        ] satisfies { label: string; value: (typeof LAKE_RESULTS)[number] }[],
+        admin: { condition: (_, step) => step?.task === "query" },
+      },
+      {
+        name: "table",
+        type: "text",
+        validate: ((value: unknown, { siblingData }: any) =>
+          siblingData?.task === "load" ? ValidateDatabase(value) : true) as any,
+        admin: {
+          description: "It must be there already.",
+          condition: (_, step) => step?.task === "load",
+        },
+      },
+      {
+        name: "source",
+        label: "Load",
+        type: "select",
+        defaultValue: "rows",
+        options: [
+          { label: "A list", value: "rows" },
+          { label: "A file (only BigQuery)", value: "file" },
+        ],
+        admin: { condition: (_, step) => step?.task === "load" },
+      },
+      {
+        ...optionalJsonata("rows", "Rows (JSONata)", ""),
+        admin: {
+          description:
+            "A list of objects: the names of the columns, with their values. Empty: all that this step gets. At most 1,000 in Athena and MaxCompute.",
+          components: { Field: JsonataField },
+          condition: (_, step) =>
+            step?.task === "load" && step?.source !== "file",
+        },
+      } as Field,
+      {
+        ...optionalJsonata("file", "File (JSONata)", ""),
+        admin: {
+          description: "Empty: file, from the step before.",
+          components: { Field: JsonataField },
+          condition: (_, step) =>
+            step?.task === "load" && step?.source === "file",
+        },
+      } as Field,
+      {
+        name: "fileFormat",
+        type: "select",
+        defaultValue: "csv",
+        options: [
+          { label: "CSV, with the names in the first line", value: "csv" },
+          { label: "One JSON object for each line", value: "json" },
+          { label: "Parquet", value: "parquet" },
+        ] satisfies {
+          label: string;
+          value: (typeof LAKE_FILE_FORMATS)[number];
+        }[],
+        admin: {
+          condition: (_, step) =>
+            step?.task === "load" && step?.source === "file",
+        },
+      },
+      {
+        name: "replace",
+        label: "Replace the rows that are there",
+        type: "checkbox",
+        defaultValue: false,
+        admin: {
+          description: "Only BigQuery. Off: the rows are added.",
+          condition: (_, step) => step?.task === "load",
+        },
+      },
     ],
   },
 ];

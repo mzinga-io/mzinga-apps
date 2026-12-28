@@ -4,7 +4,7 @@ import { asText, jsonata, secret, Task, text, TYPE } from "./FlowTasks";
 import { MAX_FOUND, PipelineStorage, STORAGE_TASKS } from "./PipelineModel";
 
 /** The clouds' own libraries repeat too, and what they refuse stays refused. */
-const STORAGE_RETRY = {
+export const STORAGE_RETRY = {
   type: "exponential",
   interval: "PT5S",
   maxInterval: "PT1M",
@@ -38,6 +38,12 @@ export const awsConnection = (credential: CredentialDoc) => ({
 export const googleConnection = (credential: CredentialDoc) => ({
   projectId: credential.projectId,
   serviceAccount: value(credential, "serviceAccount"),
+});
+
+export const alibabaConnection = (credential: CredentialDoc) => ({
+  accessKeyId: credential.accessKeyId,
+  accessKeySecret: value(credential, "secretAccessKey"),
+  region: credential.region,
 });
 
 const CLOUDS: Record<
@@ -99,9 +105,7 @@ const CLOUDS: Record<
   alibaba: (credential, bucket) => ({
     plugin: TYPE.oss,
     connection: {
-      accessKeyId: credential.accessKeyId,
-      accessKeySecret: value(credential, "secretAccessKey"),
-      region: credential.region,
+      ...alibabaConnection(credential),
       bucket,
     },
     file: (name) => ({ key: `{{ ${name}.name }}` }),
