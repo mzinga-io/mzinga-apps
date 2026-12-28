@@ -1226,7 +1226,11 @@ const actionSteps: Block[] = [
           { label: "A CSV file", value: "csv" },
           { label: "A file with one JSON object for each line", value: "json" },
         ] satisfies { label: string; value: (typeof LAKE_RESULTS)[number] }[],
-        admin: { condition: (_, step) => step?.task === "query" },
+        admin: {
+          description:
+            "Between two data lakes, use JSON: it goes by the names of the columns, whose order in a CSV file can change.",
+          condition: (_, step) => step?.task === "query",
+        },
       },
       {
         name: "table",

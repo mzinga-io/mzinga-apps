@@ -112,7 +112,7 @@ describe("a query in a data lake", () => {
     const call = task({ credential: "g", sql: "SELECT 1" }, "step1_call");
     expect(call).toMatchObject({
       projectId: "my-project",
-      defaultDataset: "my-project.sales",
+      defaultDataset: "sales",
       maximumBytesBilled: 2_500_000_000,
       fetchType: "STORE",
       timeout: "PT30M",
@@ -183,7 +183,7 @@ describe("rows into a data lake", () => {
       },
     );
     expect((await request(load({ credential: "ali" }), { a: true })).sql).toBe(
-      "INSERT INTO `sales`.`orders` (`a`) VALUES (TRUE)",
+      "INSERT INTO TABLE `sales`.`orders` (`a`) VALUES (TRUE)",
     );
   });
 

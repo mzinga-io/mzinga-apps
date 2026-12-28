@@ -1065,8 +1065,8 @@ A pipeline says what starts a run, how the data is transformed and where the res
 | Part | Choices |
 |---|---|
 | `trigger` | `event` (records created, updated or deleted in a collection), `schedule` (cron), `amqp` (queue), `kafka` (topic). Events can be limited to some `languages`. Optional `condition`: a JSONata expression that must be true |
-| `steps` | Up to 20, one after the other: `jsonata` (a [JSONata](https://docs.jsonata.org) transformation), `http` (calls an API and passes the answer on), `connector` (a [work tool](#work-tools)), `ai` (asks an [AI model](#ai-steps)), `file` (works with [files](#files-in-pipelines)), `storage` (files in the [storage of a cloud](#cloud-storage)) or `forEach` (runs steps [for each item of a list](#for-each-item-of-a-list)) |
-| `publications` | Up to ten, or none when a step calls an API, saves a file or changes one in a cloud: `mzinga` ([a collection](#writing-to-mzinga)), `http`, `amqp`, `kafka`, `email` |
+| `steps` | Up to 20, one after the other: `jsonata` (a [JSONata](https://docs.jsonata.org) transformation), `http` (calls an API and passes the answer on), `connector` (a [work tool](#work-tools)), `ai` (asks an [AI model](#ai-steps)), `file` (works with [files](#files-in-pipelines)), `storage` (files in the [storage of a cloud](#cloud-storage)), `lake` (SQL in a [data lake](#data-lakes)) or `forEach` (runs steps [for each item of a list](#for-each-item-of-a-list)) |
+| `publications` | Up to ten, or none when a step calls an API, saves a file, changes one in a cloud or changes a data lake: `mzinga` ([a collection](#writing-to-mzinga)), `http`, `amqp`, `kafka`, `email` |
 | `onError` | Email addresses to notify |
 
 ```json
@@ -1247,6 +1247,40 @@ Every CSV file in a folder becomes documents of a collection:
 - **Errors** are repeated up to five times, for about a minute, also when a file doesn't exist. An attempt may take ten minutes.
 - **Size:** there is no limit for a file that is read. It goes through the disk of Kestra, so use `size` in a condition when files can be very large.
 - **Credentials:** see [below](#pipeline-credentials). They name the buckets that pipelines may use.
+
+### Data lakes
+
+The step **Data lake** runs SQL and loads rows. The type of its credential says where: `google` is BigQuery, `aws` is Athena, `alibaba` is MaxCompute. `database` is the dataset, database or project whose tables need no other name in front.
+
+| `task` | What | The next step gets |
+| --- | --- | --- |
+| `query` | Runs one statement, `sql` | `rows`: a list. With `result` set to `csv` or `json`: `file`, as in [Files in pipelines](#files-in-pipelines). When the SQL changes data: `changed` |
+| `load` | Adds `rows`, a list of objects, to `table` | `loaded`: `{ table, rows }` |
+
+The orders of a customer, whenever the customer changes:
+
+```json
+{
+  "steps": [
+    {
+      "blockType": "lake", "name": "Orders", "task": "query", "credential": "warehouse", "database": "sales",
+      "sql": "SELECT id, total FROM orders WHERE customer = :customer AND status IN :open ORDER BY id LIMIT 100",
+      "values": "{ \"customer\": data.doc.code, \"open\": [\"new\", \"paid\"] }"
+    },
+    { "blockType": "jsonata", "name": "Summary", "expression": "{ \"customer\": input.data.doc.code, \"open\": $sum(rows.total) }" }
+  ],
+  "publications": [{ "blockType": "mzinga", "collectionSlug": "customer-summaries" }]
+}
+```
+
+- **Values:** write `:name` in the SQL and give the value in `values` (JSONata; without it, all that the step gets). A value is a text, a number, `true`, `false`, `null` or a list of them, and stays a value whatever is in it. A name without a value stops the step. The name of a table or column can't be a value.
+- **Dates** go as texts: `WHERE day >= CAST(:from AS DATE)`.
+- **What SQL may do:** `SELECT` and `WITH`; with a credential that may change data also `INSERT`, `UPDATE`, `DELETE` and `MERGE`. One statement for each step, only on the datasets of the credential, and no backslash between quotes. Create tables in the data lake itself. In MaxCompute, `UPDATE`, `DELETE` and `MERGE` need a transactional or Delta table; in Athena, an Iceberg table.
+- **Many rows:** a list has at most 1,000 rows, otherwise the step fails instead of passing on a part. A file has no limit.
+- **CSV files** have the names of the columns in the first line. From Athena the columns can be in another order than in the query. Between two data lakes, use `json`: it goes by name.
+- **Loading:** BigQuery takes a list of any length, or with `source` set to `file` a file (`fileFormat`: `csv`, `json` or `parquet`; the columns of a CSV file go by position), and with `replace` the new rows take the place of all others. Athena and MaxCompute take at most 1,000 rows at once, through an `INSERT`: for more, write files with the step [Cloud storage](#cloud-storage).
+- **Errors:** a query that only reads is repeated up to five times. A change or a load is not, because it could be made twice. Each may take 30 minutes.
+- **Cost:** see `queryGigabytes` and `queryResults` in the [credentials](#pipeline-credentials).
 
 ### For each item of a list
 
@@ -1476,10 +1510,10 @@ The **Pipeline credentials** collection (`/api/pipeline-credentials`) holds what
 | `login` | A login request: every run sends `loginFields` to `loginUrl` and uses the token from the answer |
 | `amqp`, `kafka`, `smtp` | The connection to a broker or mail server |
 | `ai` | The key of an [AI provider](#ai-steps) |
-| `aws` | An access key, for S3 and Bedrock |
-| `google` | The key file of a service account, for Cloud Storage and Vertex AI |
+| `aws` | An access key, for S3, Athena and Bedrock |
+| `google` | The key file of a service account, for Cloud Storage, BigQuery and Vertex AI |
 | `azure-storage` | The key of a storage account, or a SAS token |
-| `alibaba` | An access key, for OSS |
+| `alibaba` | An access key, for OSS and MaxCompute |
 | `deepl` | The key of a DeepL account; `deeplPlan` is `free` or `pro` |
 
 For an API that gives a new token for a user name and password:
@@ -1508,7 +1542,10 @@ Pipelines then only name it: `"credential": "orders-api"`. With `"tokenIn": "hea
 - **Secret values are never stored in the database and never returned.** They go to the Kubernetes Secret that Kestra reads. `storedSecrets` says which ones have a value. Leave a secret out of an update to keep it.
 - **Saving a secret restarts Kestra**, which takes about a minute. Other changes don't.
 - **Servers:** a credential is only sent to its `hosts` (`api.example.com`, or `*.example.com` for the names below it); a pipeline that names another server is refused. Adding a server, or changing where a token is requested or which broker is used, needs the secrets again.
-- **Clouds:** `buckets` and `models` are the only ones that pipelines may use; an `aws` or `google` credential needs at least one of the two. Give the key no more rights than that. With `storageAddress`, an `aws` credential works with another server that speaks S3, such as MinIO; only `admin` can set it.
+- **Clouds:** `buckets` and `models` are the only ones that pipelines may use; an `aws` or `google` credential needs at least one of these or `datasets`. Give the key no more rights than that. With `storageAddress`, an `aws` credential works with another server that speaks S3, such as MinIO; only `admin` can set it.
+- **Data lakes:** `datasets` are the only datasets (BigQuery), databases (Athena) or projects (MaxCompute) that pipelines may use, and `lakeAccess` says whether they may only `read` or also `change` data. Mzinga checks this in the SQL; views and functions in the data lake can read elsewhere, so give the account itself the same limits.
+  - BigQuery: a query that would read more than `queryGigabytes` (100 by default) fails without a cost.
+  - Athena: `queryResults` is the folder in S3 where it writes the rows, e.g. `s3://example-results/athena/`; let a rule of the bucket delete them. Kestra can't limit the cost of a query: do it in Athena's workgroup.
 - **Google:** from the key file, Mzinga keeps only what signing in needs, and always signs in at Google. Files for other kinds of accounts are refused.
 - **Internal servers:** only `admin` can name an internal server for `amqp`, `kafka` and `smtp`: a private address, a name without a domain, or one that ends with `.local`, `.internal` or `.svc`. Kestra's block on internal addresses covers HTTP only; the network policy of the Helm chart protects the rest.
 - `HOOKS_ALLOWED_URL_PATTERNS` counts for every server of a credential, brokers and mail servers included.

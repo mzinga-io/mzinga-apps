@@ -33,7 +33,8 @@ const LAKES: Record<
       type: TYPE.bigquery,
       ...googleConnection(credential),
       sql,
-      defaultDataset: `${credential.projectId}.${database}`,
+      // With the project in front, Kestra takes all of it for the name.
+      defaultDataset: database,
       fetchType: "STORE",
       ...(credential.queryGigabytes
         ? {
@@ -116,12 +117,21 @@ const queryTasks = (
       jsonata(id, `{"input": ${from}, "changed": true}`, asText("$")),
     ];
   }
-  const stored = `{{ outputs.${id}_call.uri }}`;
+  // Athena's task gives no file when there are no rows.
+  const stored = `{{ outputs.${id}_call.uri ?? outputs.${id}_none.uri }}`;
+  const none: Task = {
+    id: `${id}_none`,
+    type: TYPE.write,
+    content: "",
+    extension: ".ion",
+    runIf: `{{ (outputs.${id}_call.uri ?? '') == '' }}`,
+  };
   if (step.result === "csv" || step.result === "json") {
     const isCsv = step.result === "csv";
     return [
       request,
       call,
+      none,
       {
         id: `${id}_file`,
         type: isCsv ? TYPE.ionToCsv : TYPE.ionToJson,
@@ -146,6 +156,7 @@ const queryTasks = (
       ),
       runIf: `{{ (outputs.${id}_call.size ?? 0) > ${MAX_FOUND} }}`,
     },
+    none,
     { id: `${id}_lines`, type: TYPE.ionToJson, from: stored, newLine: true },
     {
       id: `${id}_text`,
@@ -243,7 +254,7 @@ const loadTasks = (
     $count($wrong) > 0 ? $error("Not the name of a column: " & $wrong[0]) :
     (
       $lines := [$map($rows, function($r) { "(" & $join([$map($columns, function($c) { ($v := $lookup($r, $c); $exists($v) ? $one($v, "the column " & $c) : "NULL") })], ", ") & ")" })];
-      $sql := ${text(`INSERT INTO ${quote}${step.database}${quote}.${quote}${step.table}${quote} (`)} & $join([$map($columns, function($c) { ${text(quote)} & $c & ${text(quote)} })], ", ") & ") VALUES " & $join($lines, ", ");
+      $sql := ${text(`INSERT INTO ${lake.dialect === "maxcompute" ? "TABLE " : ""}${quote}${step.database}${quote}.${quote}${step.table}${quote} (`)} & $join([$map($columns, function($c) { ${text(quote)} & $c & ${text(quote)} })], ", ") & ") VALUES " & $join($lines, ", ");
       $length($sql) > ${MAX_INSERT} ? $error("These rows are too much for one step: load fewer at once.") :
       (0).{ "count": $count($rows), "sql": $sql }
     )
