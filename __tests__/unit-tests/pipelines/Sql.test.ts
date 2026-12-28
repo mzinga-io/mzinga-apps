@@ -168,7 +168,14 @@ describe("SQL of a data lake step", () => {
       "$(x)",
       "x".repeat(201),
     ])("keeps %j out of the SQL", async (value) => {
-      for (const dialect of ["bigquery", "athena", "maxcompute"] as const) {
+      for (const dialect of [
+        "bigquery",
+        "athena",
+        "maxcompute",
+        "databricks",
+        "trino",
+        "fabric",
+      ] as const) {
         const sql = (await write(value, dialect)) as string;
         const inside = /'([^']*)'/.exec(sql)?.[1] || "";
         expect(inside).toMatch(/^[A-Za-z0-9+/=]+$/);

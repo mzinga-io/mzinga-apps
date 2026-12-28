@@ -1,4 +1,4 @@
-import type { CredentialDoc } from "./CredentialModel";
+import { CredentialDoc, SecretName } from "./CredentialModel";
 import { OneFile } from "./FileTasks";
 import { asText, jsonata, Task, text, TYPE } from "./FlowTasks";
 import { LAKE_TASKS, MAX_FOUND, PipelineLake } from "./PipelineModel";
@@ -20,7 +20,13 @@ type Lake = {
   /** A task that runs the SQL and stores the rows. */
   query: (sql: string) => Record<string, unknown>;
   quote: string;
+  /** For SQL that gives no rows; Athena and Databricks have no such setting. */
+  noRows: Record<string, unknown>;
 };
+const NO_ROWS = { fetchType: "NONE" };
+
+const secret = (credential: CredentialDoc, field: string) =>
+  `{{ secret('${SecretName(credential.name, field)}') }}`;
 
 const LAKES: Record<
   string,
@@ -28,6 +34,7 @@ const LAKES: Record<
 > = {
   google: (credential, database) => ({
     dialect: "bigquery",
+    noRows: NO_ROWS,
     quote: "`",
     query: (sql) => ({
       type: TYPE.bigquery,
@@ -47,6 +54,7 @@ const LAKES: Record<
   }),
   aws: (credential, database) => ({
     dialect: "athena",
+    noRows: {},
     quote: '"',
     query: (sql) => ({
       type: TYPE.athena,
@@ -59,11 +67,61 @@ const LAKES: Record<
   }),
   alibaba: (credential, database) => ({
     dialect: "maxcompute",
+    noRows: NO_ROWS,
     quote: "`",
     query: (sql) => ({
       type: TYPE.maxcompute,
       ...alibabaConnection(credential),
       project: database,
+      sql,
+      fetchType: "STORE",
+    }),
+  }),
+  databricks: (credential, database) => ({
+    dialect: "databricks",
+    noRows: {},
+    quote: "`",
+    query: (sql) => ({
+      type: TYPE.databricks,
+      host: credential.host,
+      httpPath: credential.httpPath,
+      accessToken: secret(credential, "token"),
+      catalog: database.split(".")[0],
+      schema: database.split(".")[1],
+      timeZoneId: "UTC",
+      sql,
+    }),
+  }),
+  fabric: (credential) => ({
+    dialect: "fabric",
+    noRows: NO_ROWS,
+    quote: '"',
+    query: (sql) => ({
+      type: TYPE.fabric,
+      tenantId: credential.tenantId,
+      clientId: credential.clientId,
+      clientSecret: secret(credential, "clientSecret"),
+      sqlEndpointId: credential.sqlEndpointId,
+      warehouseId: credential.warehouseId,
+      sql,
+      fetchType: "STORE",
+    }),
+  }),
+  trino: (credential, database) => ({
+    dialect: "trino",
+    noRows: NO_ROWS,
+    quote: '"',
+    query: (sql) => ({
+      type: TYPE.trino,
+      url: `jdbc:trino://${credential.host}:${credential.port}`,
+      ssl: Boolean(credential.tls),
+      username: credential.username,
+      ...(credential.storedSecrets?.includes("password")
+        ? { password: secret(credential, "password") }
+        : {}),
+      catalog: database.split(".")[0],
+      schema: database.split(".")[1],
+      timeZoneId: "UTC",
       sql,
       fetchType: "STORE",
     }),
@@ -93,15 +151,11 @@ const queryTasks = (
     ...(lake.query(`{{ outputs.${id}_request.value.sql }}`) as {
       type: string;
     }),
-    ...(changes ? { fetchType: "NONE" } : {}),
+    ...(changes ? lake.noRows : {}),
     timeout: LAKE_TIMEOUT,
     // A change could be made twice.
     ...(changes ? {} : { retry: STORAGE_RETRY }),
   };
-  if (changes && lake.dialect === "athena") {
-    // Its task knows only this and lists.
-    call.fetchType = "STORE";
-  }
   const request = jsonata(
     `${id}_request`,
     from,
@@ -254,7 +308,7 @@ const loadTasks = (
     $count($wrong) > 0 ? $error("Not the name of a column: " & $wrong[0]) :
     (
       $lines := [$map($rows, function($r) { "(" & $join([$map($columns, function($c) { ($v := $lookup($r, $c); $exists($v) ? $one($v, "the column " & $c) : "NULL") })], ", ") & ")" })];
-      $sql := ${text(`INSERT INTO ${lake.dialect === "maxcompute" ? "TABLE " : ""}${quote}${step.database}${quote}.${quote}${step.table}${quote} (`)} & $join([$map($columns, function($c) { ${text(quote)} & $c & ${text(quote)} })], ", ") & ") VALUES " & $join($lines, ", ");
+      $sql := ${text(`INSERT INTO ${lake.dialect === "maxcompute" ? "TABLE " : ""}${[...step.database.split("."), step.table].map((name) => `${quote}${name}${quote}`).join(".")} (`)} & $join([$map($columns, function($c) { ${text(quote)} & $c & ${text(quote)} })], ", ") & ") VALUES " & $join($lines, ", ");
       $length($sql) > ${MAX_INSERT} ? $error("These rows are too much for one step: load fewer at once.") :
       (0).{ "count": $count($rows), "sql": $sql }
     )
@@ -264,7 +318,7 @@ const loadTasks = (
     {
       id: `${id}_call`,
       ...(lake.query(`{{ ${request}.sql }}`) as { type: string }),
-      ...(lake.dialect === "athena" ? {} : { fetchType: "NONE" }),
+      ...lake.noRows,
       timeout: LAKE_TIMEOUT,
       runIf: `{{ ${request}.count > 0 }}`,
     },

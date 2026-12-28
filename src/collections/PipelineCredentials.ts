@@ -33,7 +33,12 @@ import {
   ValidateAiModels,
   ValidateBootstrapServers,
   ValidateBuckets,
+  ValidateDatabricksServer,
+  ValidateGuid,
+  ValidateHttpPath,
+  ValidateLakeScopes,
   ValidateQueryResults,
+  ValidateSqlEndpoint,
   ValidateHosts,
   ValidateRegion,
   ValidateSendName,
@@ -493,6 +498,9 @@ const PipelineCredentials: CollectionConfig = {
         "azure-storage": "Azure Blob Storage",
         alibaba: "Alibaba Cloud: OSS, MaxCompute",
         deepl: "DeepL",
+        databricks: "Databricks",
+        fabric: "Microsoft Fabric: warehouse",
+        trino: "Trino",
       } satisfies Record<CredentialType, string>),
       admin: { description: "It can't be changed later." },
     },
@@ -642,15 +650,16 @@ const PipelineCredentials: CollectionConfig = {
     plain(
       {
         name: "datasets",
-        label: "Data lake: datasets, databases or projects",
+        label: "Data lake: datasets, databases, schemas or projects",
         hasMany: true,
         admin: {
           description:
-            "The only ones that pipelines may use: datasets of BigQuery, databases of Athena, projects of MaxCompute. Give the account in the cloud the same limits: they are the ones that hold.",
+            "The only ones that pipelines may use: datasets of BigQuery, databases of Athena, projects of MaxCompute, schemas of Fabric, and in Databricks and Trino a catalog with a schema, such as main.sales. Give the account there the same limits: they are the ones that hold.",
         },
       },
       (value, data) => {
-        const valid = ValidateDatasets(value);
+        const scopes = ValidateLakeScopes(value, data?.type);
+        const valid = scopes === true ? ValidateDatasets(value) : scopes;
         return valid === true &&
           data?.type === "google" &&
           data.datasets?.length
@@ -766,7 +775,7 @@ const PipelineCredentials: CollectionConfig = {
     ),
     plain({ name: "tokenUrl", label: "Token URL" }, signInUrl),
     plain({ name: "clientId", label: "Client ID" }, required),
-    secret("clientSecret", "Client secret", "oauth2"),
+    secret("clientSecret", "Client secret", "oauth2", "fabric"),
     plain({ name: "scope", label: "Scope" }, optional),
     plain({ name: "audience", label: "Audience" }, optional),
     plain(
@@ -781,7 +790,43 @@ const PipelineCredentials: CollectionConfig = {
       },
       oneOf("basic", "body"),
     ),
-    plain({ name: "host", label: "Server" }, allowedServers(ValidateServer)),
+    plain({ name: "host", label: "Server" }, (value, data) =>
+      allowedServers(
+        data?.type === "databricks" ? ValidateDatabricksServer : ValidateServer,
+      )(value),
+    ),
+    plain(
+      {
+        name: "httpPath",
+        label: "HTTP path",
+        admin: {
+          description:
+            "Of the SQL warehouse, in its connection details, e.g. /sql/1.0/warehouses/abc123.",
+        },
+      },
+      ValidateHttpPath,
+    ),
+    plain({ name: "tenantId", label: "Tenant ID" }, ValidateGuid),
+    plain(
+      {
+        name: "sqlEndpointId",
+        label: "SQL endpoint",
+        admin: {
+          description:
+            "The first part of the warehouse's SQL connection string, before .datawarehouse.fabric.microsoft.com.",
+        },
+      },
+      (value) => {
+        const valid = ValidateSqlEndpoint(value);
+        return valid === true
+          ? allowedServers(() => true)([
+              `${value}.datawarehouse.fabric.microsoft.com`,
+              "login.microsoftonline.com",
+            ])
+          : valid;
+      },
+    ),
+    plain({ name: "warehouseId", label: "Warehouse ID" }, ValidateGuid),
     plain({ name: "port", type: "number" }, port),
     plain({ name: "virtualHost", defaultValue: "/" }, optional),
     plain({ name: "tls", label: "TLS", type: "checkbox", defaultValue: true }),
@@ -831,9 +876,9 @@ const PipelineCredentials: CollectionConfig = {
         ? optional(value)
         : required(value),
     ),
-    secret("password", "Password", "basic", "amqp", "kafka", "smtp"),
+    secret("password", "Password", "basic", "amqp", "kafka", "smtp", "trino"),
     secret("storageKey", "Account key or SAS token", "azure-storage"),
-    secret("token", "Token", "bearer"),
+    secret("token", "Token", "bearer", "databricks"),
     secret("apiKey", "Key", "api-key", "ai", "deepl"),
     secretList(
       "secretHeaders",
