@@ -1,11 +1,17 @@
 import type { FieldBase } from "mzinga/dist/fields/config/types";
 import type { CollectionConfig, Field } from "mzinga/types";
-import { EventModeOf, ResolveEventContext } from "../events/EventContext";
+import {
+  ALL_LOCALES,
+  EventModeOf,
+  IsFromPipeline,
+  ResolveEventContext,
+} from "../events/EventContext";
 import {
   BuildEnvelope,
   CLOUDEVENTS_CONTENT_TYPE,
   EventSubject,
 } from "../events/envelope";
+import type { ResolvedEventContext } from "../events/EventContext";
 import type { EventEnvelope } from "../events/envelope";
 import { Outbox } from "../events/outbox/OutboxStore";
 import type {
@@ -76,6 +82,10 @@ export type WebHookSubscription = {
   subscriptionId?: string;
   /** pipelines only: "create", "update"; afterChange covers both. */
   operations?: string[];
+  /** pipelines only: languages that start it; empty for all. */
+  languages?: string[];
+  /** pipelines only: its own changes start it too. */
+  ownChanges?: boolean;
   /** event-subscriptions only */
   subscriptionKey?: string;
   /** event-subscriptions only: sign v2 HTTP deliveries (ES2). */
@@ -137,6 +147,26 @@ export const PipelineEvents = (
       ? [{ key: BuildHookKey(collectionSlug, "afterDelete") }]
       : []),
   ];
+};
+
+/**
+ * Whether a change of this language, by this caller, starts the pipeline. Of
+ * other subscriptions, always. A change in every language, or in one that isn't
+ * known, starts it whatever the languages are: no change gets lost.
+ */
+export const IsWanted = (
+  subscription: WebHookSubscription,
+  { locale, origin }: ResolvedEventContext,
+): boolean => {
+  const { source, languages, ownChanges, subscriptionId } = subscription;
+  return (
+    source !== "pipeline" ||
+    ((!languages?.length ||
+      !locale ||
+      locale === ALL_LOCALES ||
+      languages.includes(locale)) &&
+      (ownChanges === true || !IsFromPipeline(origin, subscriptionId)))
+  );
 };
 
 const ParseTarget = (value: string): WebHookTarget | undefined => {
@@ -265,6 +295,8 @@ export class WebHookRegistry {
           envelopeVersion: 2,
           subscriptionId: String(doc.id),
           operations,
+          languages: doc.trigger.languages || [],
+          ownChanges: doc.trigger.ownChanges === true,
         });
         subscriptions.set(key, list);
       }
@@ -468,12 +500,21 @@ export class WebHooks {
       ? `${collectionSlug}.${fieldName}`
       : collectionSlug;
     const dispatch = async (args: HookArgs = {}): Promise<undefined> => {
-      const subscriptions = this.registry
-        .Get(key)
-        .filter(
-          ({ operations }) =>
-            !operations || operations.includes(String(args.operation)),
-        );
+      const active = this.registry.Get(key);
+      if (!active.length) {
+        return undefined;
+      }
+      const context = {
+        ...ResolveEventContext(args),
+        // Deleting a document removes all its languages.
+        ...(hookType === "afterDelete" ? { locale: ALL_LOCALES } : {}),
+      };
+      const subscriptions = active.filter(
+        (subscription) =>
+          (!subscription.operations ||
+            subscription.operations.includes(String(args.operation))) &&
+          IsWanted(subscription, context),
+      );
       if (!subscriptions.length) {
         return undefined;
       }
@@ -494,7 +535,7 @@ export class WebHooks {
       const v1 = subscriptions.filter((s) => s.envelopeVersion !== 2);
       const v2 = subscriptions.filter((s) => s.envelopeVersion === 2);
       const envelope = v2.length
-        ? this.BuildV2Envelope(collectionSlug, key, eventData, args)
+        ? this.BuildV2Envelope(collectionSlug, key, eventData, context)
         : undefined;
       if (!Outbox.store || this.env.IS_BUILD_PROCESS) {
         // No outbox (build process, tests): direct delivery for both.
@@ -537,9 +578,8 @@ export class WebHooks {
     collectionSlug: string,
     key: string,
     eventData: V1EventData,
-    args: HookArgs,
+    context: ResolvedEventContext,
   ): EventEnvelope | undefined {
-    const context = ResolveEventContext(args);
     const maxHops = this.MaxHops();
     if (context.hops >= maxHops) {
       MZingaLogger.Instance?.warn(

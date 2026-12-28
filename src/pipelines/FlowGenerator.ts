@@ -1,3 +1,4 @@
+import { PipelineOrigin } from "../events/EventContext";
 import { ConnectorRequest, FindConnectorProblems } from "./connectors";
 import {
   AiProvider,
@@ -437,6 +438,8 @@ const httpTasks = (
 )`;
   const own: Record<string, string> = {
     ...auth.headers,
+    // Mzinga doesn't start a pipeline for its own changes.
+    "x-mzinga-origin": text(PipelineOrigin(context.pipelineId)),
     ...(context.correlation
       ? {
           "x-correlation-id": context.correlation,
@@ -1022,6 +1025,7 @@ const publicationTasks = (
           collection: publication.collectionSlug,
           apiKey: `{{ ${secret(MZINGA_KEY_SECRET)} }}`,
           records: from,
+          origin: PipelineOrigin(context.pipelineId),
           idempotencyKey: `{{ ${key} }}`,
           ...(correlation
             ? {

@@ -10,6 +10,7 @@ const INPUT: Record<TriggerType, (collection: string) => string> = {
       id: "01KD…",
       time: "2027-01-15T09:30:00.000Z",
       subject: `${collection}/65a…`,
+      locale: "it",
       data: {
         operation: "update",
         doc: { id: "65a…", "…": "the record now" },
@@ -41,7 +42,8 @@ const PipelineInputHelpField: React.FC = () => {
       {type === "event" && (
         <p>
           For example <code>data.doc.title</code>. When a record is deleted,{" "}
-          <code>data.doc</code> is the deleted record.
+          <code>data.doc</code> is the deleted record. <code>locale</code> is
+          the language that was saved, or <code>all</code>.
         </p>
       )}
     </details>
