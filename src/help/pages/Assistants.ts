@@ -31,7 +31,7 @@ export const ASSISTANTS_HELP: HelpContent = {
             "Also write drafts, upload files, publish and delete content",
           ],
           [
-            "Everything I can do",
+            "Everything that you can do",
             "Also administration, such as roles, users, custom entities and pipelines. It must show every change before it makes it",
           ],
         ],
