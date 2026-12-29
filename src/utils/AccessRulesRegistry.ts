@@ -1,4 +1,9 @@
-import { ACCESS_RULES_SLUG, AccessRule, AccessRules } from "./AccessRules";
+import {
+  FindFilterProblem,
+  ACCESS_RULES_SLUG,
+  AccessRule,
+  AccessRules,
+} from "./AccessRules";
 import { FieldPaths } from "./FieldPaths";
 import { MZingaLogger } from "./MZingaLogger";
 import { ReadOrder } from "./TransactionUtils";
@@ -118,6 +123,14 @@ class Registry {
       if (errors.length) {
         this.warnOnce(`Rule "${rule.key}" isn't applied: ${errors.join(" ")}`);
         continue;
+      }
+      // Saved before this was checked. The rest of the filter still counts.
+      const problem =
+        rule.effect === "filter" ? FindFilterProblem(rule.where) : null;
+      if (problem) {
+        this.warnOnce(
+          `Rule "${rule.key}" doesn't limit as it should. Correct its filter: ${problem}`,
+        );
       }
       valid.push(rule);
       const key = keyOf(rule.collectionSlug, rule.operation, rule.field);

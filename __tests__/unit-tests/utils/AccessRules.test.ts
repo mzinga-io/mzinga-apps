@@ -1,5 +1,6 @@
-import { AccessRule, AccessRules } from "../../../src/utils/AccessRules";
+import { AccessRule, AccessRules, FindFilterProblem } from "../../../src/utils/AccessRules";
 import { AccessRulesRegistry, ToAccessRule } from "../../../src/utils/AccessRulesRegistry";
+import { ValidateAccessRule } from "../../../src/collections/AccessRules";
 import { ConfigUtils } from "../../../src/utils";
 
 const rule = (extra: Partial<AccessRule> = {}): AccessRule => ({
@@ -318,5 +319,52 @@ describe("utils", () => {
       AccessRulesRegistry.Stop();
       jest.useRealTimers();
     });
+  });
+});
+
+describe("the form of a filter", () => {
+  it.each([
+    [{ status: { equals: "open" } }],
+    [{ price: { greater_than: 10, less_than: 100 } }],
+    [{ "address.city": { in: ["Rome"] }, photo: { exists: false } }],
+    [{ or: [{ a: { equals: 1 } }, { and: [{ b: { like: "x" } }] }] }],
+  ])("%j can be used", (where) => {
+    expect(FindFilterProblem(where)).toBeNull();
+  });
+  it.each([
+    [{}, "at least one"],
+    [[{ a: { equals: 1 } }], "is an object"],
+    [{ status: "open" }, "needs an operator"],
+    [{ status: null }, "needs an operator"],
+    [{ status: {} }, "needs an operator"],
+    [{ status: { equal: "open" } }, '"equal" (in "status")'],
+    [{ status: { equals: "open", foo: 1 } }, '"foo"'],
+    [{ address: { city: { equals: "Rome" } } }, "written with a dot"],
+    [{ or: [] }, "a list of filters"],
+    [{ and: { a: { equals: 1 } } }, "a list of filters"],
+    [{ or: [{ a: { equals: 1 } }, { b: { is: 1 } }] }, '"is"'],
+  ])("%j isn't a filter", (where, message) => {
+    expect(FindFilterProblem(where)).toContain(message);
+  });
+
+  it("is checked on save; a rule that was saved before keeps its valid part", async () => {
+    const where = { status: { equals: "open", foo: 1 } } as any;
+    const filter = rule({ effect: "filter", where });
+    const collection: any = {
+      slug: "stories",
+      access: { read: () => true },
+      fields: [{ name: "status", type: "text" }],
+    };
+    const find = jest.fn();
+    expect(
+      await ValidateAccessRule(filter, {
+        config: { collections: [collection] },
+        find,
+      }),
+    ).toEqual([expect.stringContaining('"foo"')]);
+    expect(find).not.toHaveBeenCalled();
+    AccessRulesRegistry.SetRules([filter], { collections: [collection] });
+    expect(collection.access.read(call(editor))).toEqual(where);
+    AccessRulesRegistry.SetRules([], { collections: [collection] });
   });
 });
