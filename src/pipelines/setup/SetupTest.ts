@@ -3,6 +3,7 @@ import {
   AZURE_DEVOPS_SCOPE,
   EntraTokenUrl,
   GRAPH_SCOPE,
+  SlackScopes,
   SplitWorkflow,
 } from "./SetupGuides";
 import type { Answers } from "./SetupGuides";
@@ -29,7 +30,7 @@ export const SetupTestDeps: { fetch: typeof fetch } = {
   fetch: (url, init) => fetch(url, init),
 };
 
-type Answer = { status: number; json: any };
+type Answer = { status: number; json: any; headers: Headers };
 type Request = {
   method?: string;
   authorization?: string;
@@ -74,6 +75,8 @@ const ask = async (
       method,
       headers: {
         Accept: "application/json",
+        // GitHub refuses requests without one.
+        "User-Agent": "mzinga",
         ...(authorization ? { Authorization: authorization } : {}),
         ...(json !== undefined ? { "Content-Type": "application/json" } : {}),
       },
@@ -99,7 +102,7 @@ const ask = async (
   } catch {
     body = undefined;
   }
-  return { status: response.status, json: body };
+  return { status: response.status, json: body, headers: response.headers };
 };
 
 const basic = (user: string, password: string) =>
@@ -401,12 +404,224 @@ const testTeamsRead = async (answers: Answers): Promise<TestResult> => {
   };
 };
 
+const testGitHub = async ({
+  repository,
+  use,
+  token,
+}: Answers): Promise<TestResult> => {
+  const authorization = `Bearer ${token}`;
+  const path = new URL(repository).pathname;
+  const base = `https://api.github.com/repos${path}`;
+  const name = plain(path.split("/").pop());
+  const { status, json } = await ask(base, { authorization });
+  if (status === 401) {
+    return {
+      ok: false,
+      box: "token",
+      message:
+        "GitHub refused the token. Copy it again, all of it. If you can't see it any more, or it has ended, make a new one.",
+    };
+  }
+  if (status === 403 || status === 429) {
+    return {
+      ok: false,
+      message:
+        "GitHub knows the token, but doesn't let it in. The organization may not allow these tokens, or not for so long: ask an owner of it. If you tried many times, wait an hour.",
+    };
+  }
+  if (status === 404) {
+    return {
+      ok: false,
+      box: "token",
+      message: `The token doesn't see the repository **${name}**. Is it chosen under **Repository access**, and is the **Resource owner** right? If GitHub says that the token is **pending**, an owner of the organization must approve it first. Is the address of the repository right?`,
+    };
+  }
+  if (status >= 300 && status < 400) {
+    return {
+      ok: false,
+      box: "repository",
+      message:
+        "The repository has a new name or a new place. Open it in your browser and copy the address from the top.",
+    };
+  }
+  if (status !== 200 || !json) {
+    return unexpected("GitHub", status);
+  }
+  if (use !== "pulls" && json.has_issues === false) {
+    return {
+      ok: false,
+      box: "repository",
+      message: `The token works, but issues are turned off in **${name}**. Turn them on in GitHub, under **Settings** of the repository, or choose another repository.`,
+    };
+  }
+  for (const [what, permission, wanted] of [
+    ["issues", "Issues", use !== "pulls"],
+    ["pulls", "Pull requests", use !== "issues"],
+  ] as const) {
+    if (!wanted) {
+      continue;
+    }
+    const found = await ask(`${base}/${what}?per_page=1`, { authorization });
+    if (found.status === 403 || found.status === 404) {
+      return {
+        ok: false,
+        box: "token",
+        message: `The token works, but the permission **${permission}** is missing. Open the token in GitHub, click **Edit**, add it with **Read and write** and save. Then try again with the same token.`,
+      };
+    }
+    if (found.status !== 200) {
+      return unexpected("GitHub", found.status);
+    }
+  }
+  return {
+    ok: true,
+    message: `Connected to the repository **${name}** in GitHub.${
+      json.private === false
+        ? " Everybody can read this repository, so the test can't see what the token may do in it. If a pipeline can't write later, look at the permissions of the token."
+        : ""
+    }`,
+  };
+};
+
+const testGitLab = async ({
+  project,
+  use,
+  token,
+}: Answers): Promise<TestResult> => {
+  const authorization = `Bearer ${token}`;
+  const api = "https://gitlab.com/api/v4";
+  const path = new URL(project).pathname.slice(1);
+  const { status, json } = await ask(
+    `${api}/projects/${encodeURIComponent(path)}`,
+    { authorization },
+  );
+  const scope = use === "read" ? "read_api" : "api";
+  const noScope: TestResult = {
+    ok: false,
+    box: "token",
+    message: `The token works, but the scope \`${scope}\` is missing. It can't be added later: make a new token, and tick \`${scope}\`.`,
+  };
+  if (status === 401) {
+    return {
+      ok: false,
+      box: "token",
+      message:
+        "GitLab refused the token. Copy it again, all of it. If you can't see it any more, or it has ended, make a new one.",
+    };
+  }
+  if (status === 403) {
+    return noScope;
+  }
+  if (status === 404 || (status >= 300 && status < 400)) {
+    return {
+      ok: false,
+      box: "project",
+      message:
+        "GitLab doesn't find this project, or the account of the token isn't a member of it. Open the project in your browser with that account, and copy the address from the top.",
+    };
+  }
+  if (status !== 200 || !json?.id) {
+    return unexpected("GitLab", status);
+  }
+  // Only a hint: when GitLab doesn't tell the scopes, the project is enough.
+  const { json: self } = await ask(`${api}/personal_access_tokens/self`, {
+    authorization,
+  });
+  if (
+    Array.isArray(self?.scopes) &&
+    !self.scopes.includes("api") &&
+    !self.scopes.includes(scope)
+  ) {
+    return noScope;
+  }
+  return {
+    ok: true,
+    message: `Connected to the project **${plain(json.name) || plain(path.split("/").pop())}** in GitLab.`,
+  };
+};
+
+const testSlack = async ({
+  channel,
+  use,
+  token,
+}: Answers): Promise<TestResult> => {
+  const authorization = `Bearer ${token}`;
+  const api = "https://slack.com/api";
+  // Slack answers 200 to a request it refuses.
+  const who = await ask(`${api}/auth.test`, { method: "POST", authorization });
+  if (who.status !== 200 || !who.json) {
+    return unexpected("Slack", who.status);
+  }
+  if (!who.json.ok) {
+    return {
+      ok: false,
+      box: "token",
+      message:
+        "Slack refused the token. Copy the **Bot User OAuth Token** again, all of it. If the app was removed from Slack, install it again: it then has a new token.",
+    };
+  }
+  const given = who.headers.get("x-oauth-scopes");
+  const missing = SlackScopes(use).filter(
+    (scope) => given !== null && !given.split(/,\s*/).includes(scope),
+  );
+  const noScope = (scopes: string): TestResult => ({
+    ok: false,
+    message: `The app isn't allowed to do everything yet. Under **OAuth & Permissions** > **Bot Token Scopes**, add ${scopes}. Then install the app again on the same page: only then it counts.`,
+  });
+  if (missing.length) {
+    return noScope(missing.map((scope) => `\`${scope}\``).join(", "));
+  }
+  const { status, json } = await ask(
+    `${api}/conversations.info?channel=${encodeURIComponent(channel)}`,
+    { authorization },
+  );
+  if (status !== 200 || !json) {
+    return unexpected("Slack", status);
+  }
+  if (json.error === "missing_scope") {
+    return noScope("`channels:read` and `groups:read`");
+  }
+  const invite =
+    "Open the channel in Slack, write `/invite @Mzinga` and send it. Then try again here.";
+  if (json.error === "channel_not_found") {
+    return {
+      ok: false,
+      box: "channel",
+      message: `The token works, but the app doesn't see this channel. If it is a private one, the app must be in it: ${invite} If not, copy the link of the channel again. Is it in the same workspace, **${plain(who.json.team)}**?`,
+    };
+  }
+  if (!json.ok) {
+    return unexpected("Slack", status);
+  }
+  const name = plain(json.channel?.name);
+  if (json.channel?.is_archived) {
+    return {
+      ok: false,
+      box: "channel",
+      message: `The channel **${name}** is archived: nobody can write there. Take another one.`,
+    };
+  }
+  if (json.channel?.is_member === false) {
+    return {
+      ok: false,
+      message: `Almost there: the app isn't in the channel **${name}** yet. ${invite}`,
+    };
+  }
+  return {
+    ok: true,
+    message: `Connected to Slack, workspace **${plain(who.json.team)}**, channel **${name}**. In the steps of a pipeline, the channel is \`${channel}\`.`,
+  };
+};
+
 const TESTS: Record<string, (answers: Answers) => Promise<TestResult>> = {
   jira: testJira,
   azuredevops: testAzureDevOps,
   "azuredevops-app": testAzureDevOpsApp,
   "teams-send": testTeamsSend,
   "teams-read": testTeamsRead,
+  github: testGitHub,
+  gitlab: testGitLab,
+  slack: testSlack,
 };
 
 /** The answers are complete and clean. Never throws because of the system. */
