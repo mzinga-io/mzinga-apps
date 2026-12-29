@@ -33,6 +33,11 @@ import {
 } from "./PipelineChanges";
 import { Refusal } from "./Refusal";
 
+const EVENT_FORM =
+  '{"data":{"operation":"create","doc":{the record, with its id}}}, with previousDoc next to doc for an update';
+const isRecord = (value: unknown) =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
 const ownerField = text(
   "ID of the user it belongs to: users with a custom role see only their own",
 );
@@ -322,7 +327,7 @@ export const AddPipelineTools = (
           ...pipelineId,
           run: text("ID of the run, to repeat or stop it"),
           data: {
-            description: "To start: the event or message to start with",
+            description: `To start. For a pipeline that starts on an event, the whole event: ${EVENT_FORM}. The data of an earlier run (get_pipeline_run with step start) has the same form. For one that starts on a message, the message.`,
           },
         },
         ["action", "id"],
@@ -339,14 +344,18 @@ export const AddPipelineTools = (
         throw new Refusal("run is required to repeat or stop.");
       }
       const path = action === "start" ? RUNS : `${RUN}/${action}`;
-      const { body } = await Ask(
-        ToolRequest(req, controlTool),
-        runHandler(path, "post"),
-        {
-          params: { id, ...(run ? { run } : {}) },
-          body: data === undefined ? {} : { data },
-        },
-      );
+      const r = ToolRequest(req, controlTool);
+      if (action === "start" && data !== undefined) {
+        const { trigger } = (await load(r, id)) as any;
+        // Without it, the steps find nothing and the run sends empty records.
+        if (trigger?.type === "event" && !isRecord(data?.data)) {
+          throw new Refusal(`data must be the whole event: ${EVENT_FORM}.`);
+        }
+      }
+      const { body } = await Ask(r, runHandler(path, "post"), {
+        params: { id, ...(run ? { run } : {}) },
+        body: data === undefined ? {} : { data },
+      });
       return { run: body.id };
     }) as any,
   );

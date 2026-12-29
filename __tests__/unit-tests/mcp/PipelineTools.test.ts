@@ -339,6 +339,53 @@ describe("Pipeline tools", () => {
     ).toMatch(/run is required/);
     RunsBackend.Kestra = kestra;
   });
+
+  it("start on a whole event only: with less, a run would send empty records", async () => {
+    stores.pipelines = [
+      { id: "p1", name: "x", trigger: { type: "event" }, enabled: true },
+      { id: "p2", name: "y", trigger: { type: "amqp" }, enabled: true },
+    ];
+    const kestra = RunsBackend.Kestra;
+    const started: any[] = [];
+    RunsBackend.Kestra = () =>
+      ({
+        StartByHand: async (id: string, inputs: object) => {
+          started.push([id, inputs]);
+          return "r1";
+        },
+      }) as any;
+    try {
+      const db = {
+        connection: {
+          db: {
+            collection: () => ({
+              find: () => ({ toArray: async (): Promise<any[]> => [] }),
+            }),
+          },
+        },
+      };
+      const { call } = toolsFor("administration", ["admin"], {
+        ...payload,
+        db,
+      });
+      const start = (id: string, data: unknown) =>
+        call("control_pipeline_run", { action: "start", id, data });
+      const doc = { id: "1", title: "One" };
+      for (const data of [{ doc }, { data: [doc] }, [doc], "x", null]) {
+        expect((await start("p1", data)).refused).toMatch(/whole event/);
+      }
+      expect(started).toEqual([]);
+      const event = { data: { operation: "create", doc } };
+      expect(await start("p1", event)).toEqual({ run: "r1" });
+      expect(await start("p2", { doc })).toEqual({ run: "r1" });
+      expect(started).toEqual([
+        ["p1", { event: JSON.stringify(event) }],
+        ["p2", { message: JSON.stringify({ doc }) }],
+      ]);
+    } finally {
+      RunsBackend.Kestra = kestra;
+    }
+  });
 });
 
 describe("Addresses", () => {
