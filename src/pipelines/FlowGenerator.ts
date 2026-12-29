@@ -6,6 +6,7 @@ import {
   CredentialDoc,
   CredentialMismatch,
   CredentialUses,
+  WithSystemAddresses,
   NeedsSasl,
   SecretName,
 } from "./CredentialModel";
@@ -1262,10 +1263,11 @@ const EVENT_EXPRESSION = `(
 
 /** Throws an Error with a message for the user when the pipeline can't run. */
 export const GenerateFlow = (
-  pipeline: Pipeline,
+  saved: Pipeline,
   credentials: Map<string, CredentialDoc>,
   settings: FlowSettings,
 ): Flow => {
+  const pipeline = WithSystemAddresses(saved, credentials);
   if (!/^[A-Za-z0-9]{1,64}$/.test(pipeline.id)) {
     throw new Error("Not a pipeline ID");
   }

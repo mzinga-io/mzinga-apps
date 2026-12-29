@@ -2,7 +2,14 @@ import { SafeUrl } from "../events/subscriptions/SubscriptionModel";
 import { Refusal } from "./Refusal";
 
 /** Fields of pipelines and credentials that hold an address. */
-const URL_FIELDS = ["url", "address", "loginUrl", "storageAddress", "tokenUrl"];
+const URL_FIELDS = [
+  "url",
+  "address",
+  "loginUrl",
+  "storageAddress",
+  "systemAddress",
+  "tokenUrl",
+];
 const HIDDEN = "partOfUrlHidden";
 
 /** No user name, query or fragment: those can hold a key (MCP6). */

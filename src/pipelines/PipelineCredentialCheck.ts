@@ -3,8 +3,10 @@ import {
   CredentialDoc,
   CredentialMismatch,
   CredentialUses,
+  IsNotConnected,
   IsWaitingForSecret,
   PIPELINE_CREDENTIALS_SLUG,
+  WithSystemAddresses,
 } from "./CredentialModel";
 import type { Problem } from "./PipelineModel";
 
@@ -22,13 +24,13 @@ export const CredentialProblems = async (
   previous: any,
   req: any,
 ): Promise<Problem[]> => {
-  const uses = CredentialUses(pipeline);
-  if (!uses.length) {
+  const named = CredentialUses(pipeline);
+  if (!named.length) {
     return [];
   }
   const { docs } = await req.payload.find({
     collection: PIPELINE_CREDENTIALS_SLUG,
-    where: { name: { in: [...new Set(uses.map((use) => use.name))] } },
+    where: { name: { in: [...new Set(named.map((use) => use.name))] } },
     limit: 0,
     pagination: false,
     depth: 0,
@@ -41,6 +43,7 @@ export const CredentialProblems = async (
   const alreadyUsed = new Set(CredentialUses(previous).map((use) => use.name));
   // No user: Mzinga's own code, through the Local API.
   const anyOwner = !req.user || access.GetIsPipelinesAdmin({ req } as any);
+  const uses = CredentialUses(WithSystemAddresses(pipeline, byName));
   return uses.flatMap((use) => {
     const credential = byName.get(use.name);
     const reachable =
@@ -59,7 +62,10 @@ export const CredentialProblems = async (
     const message =
       pipeline.enabled === true && IsWaitingForSecret(credential)
         ? `"${use.name}" is waiting for its secret: someone must enter it in the credential before this pipeline can be enabled.`
-        : CredentialMismatch(use, credential);
+        : pipeline.enabled !== true && IsNotConnected(credential)
+          ? // Its address comes with the secret. Checked again to enable it.
+            null
+          : CredentialMismatch(use, credential);
     return message ? [{ field: use.field, message }] : [];
   });
 };

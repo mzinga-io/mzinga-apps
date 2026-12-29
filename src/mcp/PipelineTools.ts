@@ -12,6 +12,7 @@ import { PIPELINES_SLUG } from "../pipelines/PipelineModel";
 import { PIPELINE_PREVIEW_ENDPOINT } from "../pipelines/PipelinePreview";
 import { PIPELINE_RUN_ENDPOINTS } from "../pipelines/PipelineRunEndpoints";
 import { RUN_STATES } from "../pipelines/PipelineRuns";
+import { SETUP_GUIDES } from "../pipelines/setup/SetupGuides";
 import { findOne, Ask, ToolRequest } from "./AdministrationChanges";
 import {
   AddChangeTools,
@@ -82,11 +83,21 @@ const KINDS: Kind[] = [
     label: "pipeline credential",
     id: "Name of the credential. Pipelines refer to it; it can't be changed later",
     about:
-      "How a pipeline signs in to another system. Never send a password, key or token here, and never ask for one: the credential is saved without it, and a person enters it in the backoffice. describe_credential_types has the settings of each type.",
+      "How a pipeline signs in to another system. Never send a password, key or token here, and never ask for one: the credential is saved without it, and a person enters it in the backoffice. For a system that describe_connectors gives a guidedSetup, always use its guide: ask the person the questions, send guide and answers, and give them the address of the page that shows every click. For others: describe_credential_types has the settings of each type, and read_help pipeline-credentials says what to do in the other system.",
     value: object({
       type: { type: "string", enum: [...CREDENTIAL_TYPES] },
       description: text("What it is for"),
       owner: ownerField,
+      guide: {
+        type: "string",
+        enum: SETUP_GUIDES.map(({ id }) => id),
+        description: "Instead of type and settings",
+      },
+      answers: {
+        type: "object",
+        description:
+          'Of the guide, by name, for example {"site":"https://example.atlassian.net","account":"integration@example.com"}. Leave out what the person doesn\'t know: the page asks for it',
+      },
       settings: {
         type: "object",
         description:
@@ -234,12 +245,34 @@ export const AddPipelineTools = (
       }
       const { label, defaultUrl, urlHelp, signIn, operations } =
         CONNECTORS[system];
+      const guides = SETUP_GUIDES.filter(({ systems }) =>
+        systems.includes(system),
+      );
       return {
         system,
         label,
         defaultUrl,
         urlHelp,
         signIn,
+        ...(guides.length
+          ? {
+              guidedSetup: guides.map((guide) => ({
+                guide: guide.id,
+                label: guide.label,
+                purpose: guide.purpose,
+                askThePerson: guide.boxes
+                  .filter(({ secret }) => !secret)
+                  .map(({ name, label: question, help, example, choices }) => ({
+                    name,
+                    question,
+                    help,
+                    example,
+                    choices,
+                  })),
+                note: "A step can leave url empty: the credential has the address.",
+              })),
+            }
+          : {}),
         operations: Object.entries(operations).map(([operation, o]) => ({
           operation,
           label: o.label,
