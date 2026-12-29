@@ -23,6 +23,7 @@ import { deliveriesEndpoints } from "./management/deliveriesEndpoints";
 import { entitiesEndpoints } from "./management/entitiesEndpoints";
 import { eventSubscriptionsEndpoints } from "./management/eventSubscriptionsEndpoints";
 import { openApiEndpoints } from "./management/openapi";
+import { McpEndpoints } from "./mcp/McpEndpoint";
 import { EventContextMiddleware } from "./events/EventContext";
 import { APIKeyUtils } from "./utils/APIKeyUtils";
 import { CollectionCatalog } from "./utils/CollectionCatalog";
@@ -130,6 +131,10 @@ const config = {
           ...openApiEndpoints,
         ]
       : []),
+    // MCP server: /api/mcp, off by default. Not in the browser's bundle.
+    ...(typeof window === "undefined"
+      ? McpEndpoints(serveMode, process.env)
+      : []),
   ],
   admin: {
     disable:
@@ -211,6 +216,8 @@ const config = {
             // Asks Kestra about runs: server only.
             [path.resolve(__dirname, "pipelines/PipelineRunEndpoints")]: false,
             [path.resolve(__dirname, "pipelines/PipelinePreview")]: false,
+            // The MCP server and its SDK: server only.
+            [path.resolve(__dirname, "mcp/McpEndpoint")]: false,
             payload: path.resolve("./node_modules/mzinga"),
           },
         },
