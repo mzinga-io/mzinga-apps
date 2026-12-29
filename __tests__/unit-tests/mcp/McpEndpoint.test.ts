@@ -176,7 +176,7 @@ describe("Backoffice MCP server", () => {
   });
   afterAll(() => server.stop());
 
-  it("needs the key of an API client: a login cookie isn't enough", async () => {
+  it("needs a sign-in or the key of an API client: a login cookie isn't enough", async () => {
     for (const headers of [
       {},
       { Cookie: "mzinga-token=x" },
@@ -184,7 +184,9 @@ describe("Backoffice MCP server", () => {
     ]) {
       const res = await post(server.url, headers as any);
       expect(res.status).toBe(401);
-      expect(res.headers.get("www-authenticate")).toContain("api-clients");
+      expect(res.headers.get("www-authenticate")).toContain(
+        "/.well-known/oauth-protected-resource/api/mcp",
+      );
     }
   });
 

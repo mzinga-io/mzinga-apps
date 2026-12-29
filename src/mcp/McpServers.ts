@@ -36,7 +36,7 @@ const addStructureTools = (server: McpServer, describe: Describe) => {
     {
       title: "List collections",
       description:
-        "Lists the collections and globals of this Mzinga that this API client can use, with their REST operations. Structure only, no content.",
+        "Lists the collections and globals of this Mzinga that you can use, with their REST operations. Structure only, no content.",
       inputSchema: noInput,
       annotations: readOnly,
     },
@@ -47,7 +47,7 @@ const addStructureTools = (server: McpServer, describe: Describe) => {
     {
       title: "Describe a collection",
       description:
-        "Describes one collection or global in OpenAPI 3.0: fields, types, allowed values, and the operations that this API client can use. Structure only, no content.",
+        "Describes one collection or global in OpenAPI 3.0: fields, types, allowed values, and the operations that you can use. Structure only, no content.",
       inputSchema: fromJsonSchema<{ name: string }>({
         type: "object",
         properties: {
@@ -75,7 +75,7 @@ const addStructureTools = (server: McpServer, describe: Describe) => {
     {
       title: "Get the OpenAPI description",
       description:
-        "The whole description of the REST API in OpenAPI 3.0, with what this API client can use. It can be long: to look at one collection use describe_collection.",
+        "The whole description of the REST API in OpenAPI 3.0, with what you can use. It can be long: to look at one collection use describe_collection.",
       inputSchema: noInput,
       annotations: readOnly,
     },
@@ -85,7 +85,10 @@ const addStructureTools = (server: McpServer, describe: Describe) => {
 
 export type BackofficeCaller = {
   id: string;
+  /** The API client, or the assistant. */
   name: string;
+  /** Whose account the assistant uses. */
+  person?: string;
   roles: string[];
   level: McpLevel;
 };
@@ -99,7 +102,7 @@ export const CreateBackofficeServer = (
     { name: "mzinga-backoffice", version: "1" },
     {
       instructions:
-        "Works with this Mzinga as the API client whose key is used: its roles decide what is possible. To change something, call the preview tool, show its result to the person you work for, and call the apply tool only when they agree. Never ask for passwords, keys or other secrets: a person types them in the backoffice.",
+        "Works with this Mzinga as the person who connected you, or as the API client whose key is used: their roles decide what is possible. To change something, call the preview tool, show its result to the person you work for, and call the apply tool only when they agree. Never ask for passwords, keys or other secrets: a person types them in the backoffice.",
     },
   );
   server.registerTool(
@@ -107,13 +110,14 @@ export const CreateBackofficeServer = (
     {
       title: "Who am I",
       description:
-        "The API client in use, its roles, and what it may do through MCP.",
+        "The person or API client you work as, the roles, and what you may do through MCP.",
       inputSchema: noInput,
       annotations: readOnly,
     },
     async () =>
       answer({
         client: caller.name,
+        ...(caller.person ? { person: caller.person } : {}),
         roles: caller.roles,
         mcpAccess: caller.level,
       }),

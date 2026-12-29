@@ -14,6 +14,7 @@ import PoweredByMzinga from "./components/PoweredByMzinga";
 import UnauthorizedUploadField from "./components/fields/UnauthorizedUploadField";
 import Icon from "./components/graphics/Icon";
 import Logo from "./components/graphics/Logo";
+import ConnectAssistantView from "./components/views/ConnectAssistantView";
 import ConnectSystemView from "./components/views/ConnectSystemView";
 import { CONNECT_PATH } from "./pipelines/setup/SetupGuides";
 import ApiDocsNavLink from "./components/views/ApiDocsNavLink";
@@ -26,6 +27,8 @@ import { entitiesEndpoints } from "./management/entitiesEndpoints";
 import { eventSubscriptionsEndpoints } from "./management/eventSubscriptionsEndpoints";
 import { openApiEndpoints } from "./management/openapi";
 import { McpEndpoints } from "./mcp/McpEndpoint";
+import { TakeAssistantToken } from "./mcp/signin/SignInEndpoints";
+import { ASSISTANT_PATH } from "./mcp/signin/SignInModel";
 import { EventContextMiddleware } from "./events/EventContext";
 import { APIKeyUtils } from "./utils/APIKeyUtils";
 import { CollectionCatalog } from "./utils/CollectionCatalog";
@@ -170,6 +173,11 @@ const config = {
         },
         // A credential, or `new/<guide>`, follows in the address.
         ConnectSystem: { Component: ConnectSystemView, path: CONNECT_PATH },
+        // The ID of the request follows.
+        ConnectAssistant: {
+          Component: ConnectAssistantView,
+          path: ASSISTANT_PATH,
+        },
       },
       graphics: {
         Icon,
@@ -222,6 +230,7 @@ const config = {
             [path.resolve(__dirname, "pipelines/PipelinePreview")]: false,
             // The MCP server and its SDK: server only.
             [path.resolve(__dirname, "mcp/McpEndpoint")]: false,
+            [path.resolve(__dirname, "mcp/signin/SignInEndpoints")]: false,
             payload: path.resolve("./node_modules/mzinga"),
           },
         },
@@ -241,7 +250,11 @@ const config = {
   express: {
     // Reads X-Mzinga-Origin, X-Mzinga-Hops and X-Correlation-Id into
     // req.context; used only by envelope v2 events.
-    preMiddleware: [EventContextMiddleware],
+    // Tokens of assistants are taken out before any sign-in sees them.
+    preMiddleware: [
+      EventContextMiddleware,
+      ...(typeof window === "undefined" ? [TakeAssistantToken] : []),
+    ],
     // Runs after authentication, before every REST and GraphQL route.
     postMiddleware: [APIKeyUtils.RequireEnabledAPIKey],
   },

@@ -73,6 +73,9 @@ type Call = {
   ifMatch?: string;
 };
 
+/** On the request: the name of the assistant that a person connected. */
+export const ASSISTANT_NAME = Symbol("mzinga.mcp.assistant");
+
 /** The request of a tool: its own body, query and context, the same caller. */
 export const ToolRequest = (
   req: PayloadRequest,
@@ -88,7 +91,16 @@ export const ToolRequest = (
       writable: true,
     },
     context: {
-      value: { [AUDIT_DETAILS_CONTEXT]: { via: "mcp", tool } },
+      value: {
+        [AUDIT_DETAILS_CONTEXT]: {
+          via: "mcp",
+          tool,
+          // Which of the person's assistants it was.
+          ...((req as any)[ASSISTANT_NAME]
+            ? { assistant: (req as any)[ASSISTANT_NAME] }
+            : {}),
+        },
+      },
       writable: true,
     },
   });

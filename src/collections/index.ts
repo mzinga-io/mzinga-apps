@@ -7,6 +7,7 @@ import Collections from "./Collections";
 import Communications from "./Communications";
 import CustomEntities from "./CustomEntities";
 import Files from "./Files";
+import McpAssistants from "./McpAssistants";
 import Media from "./Media";
 import MediaGalleries from "./MediaGalleries";
 import PipelineCredentials from "./PipelineCredentials";
@@ -20,6 +21,7 @@ import Users from "./Users";
 import Videos from "./Videos";
 import { ConfigLoader } from "../configs/ConfigLoader";
 import { ArePipelinesEnabled } from "../pipelines/PipelineModel";
+import { McpSettings } from "../mcp/McpSettings";
 const collections = [
   Users,
   Roles,
@@ -45,6 +47,7 @@ const collections = [
   Admin.EventSubscriptions,
   Admin.AuditLog,
   ScheduledTasks.ScheduledTasks,
+  ...(McpSettings.IsEnabled(ConfigLoader.LoadEnv()) ? [McpAssistants] : []),
   // Off: not registered at all, so the slug stays free for custom entities.
   ...(ArePipelinesEnabled(ConfigLoader.LoadEnv())
     ? [Pipelines, PipelineCredentials]

@@ -9,12 +9,21 @@ import {
 } from "../utils/ApiClientKeys";
 import { MZingaLogger } from "../utils/MZingaLogger";
 import type { ServeMode } from "../utils/ServeMode";
+import { ASSISTANT_NAME } from "./AdministrationChanges";
 import { AddAdministrationTools } from "./AdministrationTools";
 import { DescribeApi } from "./ApiStructure";
 import { AddHelpTools } from "./HelpTools";
 import { MCP_PATH, McpSettings } from "./McpSettings";
 import { type BackofficeCaller, CreateBackofficeServer } from "./McpServers";
 import { AddPipelineTools } from "./PipelineTools";
+import {
+  AssistantTokenOf,
+  CallerWithToken,
+  SignInEndpoints,
+} from "./signin/SignInEndpoints";
+import { Challenge } from "./signin/SignInMetadata";
+import type { ReadDocument } from "./signin/AssistantClient";
+import { GetSignInStore, type SignInStore } from "./signin/SignInStore";
 
 const fail = (res: Response, status: number, message: string) =>
   res
@@ -27,23 +36,40 @@ const roleIds = (roles: unknown): string[] =>
     .filter(Boolean);
 
 /**
- * Only the key of an API client. A login cookie isn't enough: any web page can
- * make a browser send it.
+ * The token of an assistant that a person connected, or the key of an API
+ * client. A login cookie isn't enough: any web page can make a browser send it.
  */
-const callerOf = (
+const callerOf = async (
   req: PayloadRequest,
   res: Response,
-): BackofficeCaller | null => {
+  store: SignInStore,
+): Promise<BackofficeCaller | null> => {
+  const withToken = Boolean(AssistantTokenOf(req));
+  const person = withToken ? await CallerWithToken(req, store) : null;
+  if (person) {
+    const { assistant, user } = person;
+    // From here on the request is the person's, whatever else it brought.
+    req.user = user;
+    (req as any)[ASSISTANT_NAME] = assistant.name;
+    return {
+      id: `assistant:${assistant.id}`,
+      name: assistant.name,
+      person: user.email || String(user.id),
+      roles: roleIds(user.roles),
+      level: assistant.level,
+    };
+  }
   const user = req.user as any;
   if (
+    withToken ||
     user?.collection !== API_CLIENTS_SLUG ||
     user._strategy !== API_CLIENT_STRATEGY_ID
   ) {
-    res.set("WWW-Authenticate", `${API_CLIENTS_SLUG} realm="mzinga"`);
+    res.set("WWW-Authenticate", Challenge(req.payload.config, withToken));
     fail(
       res,
       401,
-      `Send the key of an API client: Authorization: ${API_CLIENTS_SLUG} API-Key <key>`,
+      `Sign in, or send the key of an API client: Authorization: ${API_CLIENTS_SLUG} API-Key <key>`,
     );
     return null;
   }
@@ -89,6 +115,9 @@ const serve = async (
 export const McpEndpoints = (
   mode: ServeMode,
   env: Record<string, string | undefined>,
+  storeOf: (req: PayloadRequest) => SignInStore = (req) =>
+    GetSignInStore(req.payload as any),
+  readClient?: ReadDocument,
 ): Endpoint[] => {
   if (!McpSettings.IsOn(mode, env)) {
     return [];
@@ -106,7 +135,7 @@ export const McpEndpoints = (
       fail(res, 403, "This origin isn't allowed");
       return;
     }
-    const caller = callerOf(req, res);
+    const caller = await callerOf(req, res, storeOf(req));
     if (caller) {
       await serve(req, res, () =>
         CreateBackofficeServer(
@@ -136,6 +165,7 @@ export const McpEndpoints = (
       }
     };
   return [
+    ...SignInEndpoints({ store: storeOf, read: readClient }),
     { path: MCP_PATH, method: "post", handler: handle(post) },
     { path: MCP_PATH, method: "get", handler: handle(notAllowed) },
     { path: MCP_PATH, method: "delete", handler: handle(notAllowed) },
