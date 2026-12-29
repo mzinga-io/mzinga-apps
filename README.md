@@ -536,6 +536,20 @@ const { docs } = await mzinga.find("stories", { limit: 10 });
 
 The types hold only what that API client can use. `--check` fails in CI when they are out of date. See [TypeScript SDK](https://docs.mzinga.io/rest-api/sdk).
 
+### MCP servers for AI assistants
+
+Assistants that speak the [Model Context Protocol](https://modelcontextprotocol.io) can connect to `/api/mcp` (Streamable HTTP, protocol versions 2025 and 2026-07-28). There are two servers, both **off by default**:
+
+| Server | Runs in | Turn on with | Caller | What it does |
+|---|---|---|---|---|
+| Public | `MZINGA_MODE=api` | `MCP_PUBLIC_ENABLED=true` | Always anonymous | Describes the API that an anonymous caller may use. **Structure only, never content** |
+| Backoffice | `MZINGA_MODE=backoffice` | `MCP_BACKOFFICE_ENABLED=true` | An API client | Describes the API that the client's roles allow |
+
+- **Tools:** `list_collections`, `describe_collection` and `get_openapi`; in the backoffice also `who_am_i`.
+- **Public server:** a key or a session changes nothing in its answers. Names, descriptions and choices of fields are part of the structure: don't write anything internal in them on a collection that anonymous callers can use.
+- **Backoffice server:** send `Authorization: api-clients API-Key <key>`. A login isn't accepted. **Access through MCP** on the [API client](#api-clients-application-credentials) says what it may do (none, read, content, administration); it is *None* until an admin changes it, and it never gives more than the roles.
+- **Web pages:** requests with an `Origin` other than Mzinga's own address are refused. Add others to `MCP_ALLOWED_ORIGINS`, separated by commas.
+
 ## Help pages
 
 The backoffice has a help page for everything an administrator sets up. A link above each list and at the top of each form opens it:

@@ -8,6 +8,7 @@ import {
   ApiClientKeys,
   KEY_WRITE_CONTEXT,
 } from "../utils/ApiClientKeys";
+import type { McpLevel } from "../mcp/McpSettings";
 import { AccessUtils, Roles } from "../utils/AccessUtils";
 import { RolesUtils } from "../utils/RolesUtils";
 import { Slugs } from "./Slugs";
@@ -243,6 +244,23 @@ const ApiClients: CollectionConfig = {
           ],
         },
       ],
+    },
+    {
+      name: "mcpAccess",
+      label: "Access through MCP",
+      type: "select",
+      defaultValue: "none",
+      options: [
+        { value: "none", label: "None" },
+        { value: "read", label: "Read" },
+        { value: "content", label: "Read and change content" },
+        { value: "administration", label: "Everything, administration too" },
+      ] satisfies { value: McpLevel; label: string }[],
+      admin: {
+        position: "sidebar",
+        description:
+          "What an AI assistant may do with this key. The roles still apply: this can only reduce what they allow.",
+      },
     },
     {
       name: "enabled",
