@@ -266,6 +266,15 @@ describe("event-subscriptions collection", () => {
     expect(field("enabled").defaultValue).toBe(true);
   });
 
+  it("keeps the key when an update doesn't give one", () => {
+    const [hook] = field("key").hooks.beforeValidate;
+    const originalDoc = { key: "orders-out" };
+    expect(hook({ value: undefined, data: {}, originalDoc })).toBe(
+      "orders-out",
+    );
+    expect(hook({ value: "new-key", data: {}, originalDoc })).toBe("new-key");
+  });
+
   it("generates a key when none is given", () => {
     const key = field("key").hooks.beforeValidate[0]({
       value: "",

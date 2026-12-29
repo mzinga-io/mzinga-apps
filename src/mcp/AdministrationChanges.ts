@@ -47,6 +47,8 @@ export type Change = {
   action: "save" | "delete";
   /** Only a new pipeline has none yet. */
   id?: string;
+  /** Only for the general tools, which know every collection. */
+  collection?: string;
   value?: Record<string, any>;
 };
 export type ApplyOptions = { acceptDataLoss?: boolean; restart?: boolean };

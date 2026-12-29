@@ -610,6 +610,14 @@ describe("a new password by email", () => {
     ).toBe("core");
   });
 
+  it("takes only a token that is text", async () => {
+    await withApp();
+    for (const token of [["good"], { $ne: null }, undefined]) {
+      const answer = await ask("POST", "/reset-password", { ...body, token });
+      expect(answer.status).toBe(400);
+    }
+  });
+
   it("is no login with one", async () => {
     await withApp();
     const { status, body: answer } = await ask("POST", "/reset-password", body);

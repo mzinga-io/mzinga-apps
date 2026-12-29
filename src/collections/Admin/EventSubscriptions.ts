@@ -226,9 +226,10 @@ const EventSubscriptions: CollectionConfig = {
       },
       hooks: {
         beforeValidate: [
-          ({ value, data }) => {
-            if (value) {
-              return value;
+          ({ value, data, originalDoc }) => {
+            // An update without the key keeps the one it has.
+            if (value || originalDoc?.key) {
+              return value || originalDoc.key;
             }
             const base = SlugifyKey(
               [data?.collectionSlug, ...(data?.events || [])]

@@ -15,7 +15,9 @@ import { DescribeApi } from "./ApiStructure";
 import { AddHelpTools } from "./HelpTools";
 import { MCP_PATH, McpSettings } from "./McpSettings";
 import { type BackofficeCaller, CreateBackofficeServer } from "./McpServers";
+import { AddOperationTools } from "./OperationTools";
 import { AddPipelineTools } from "./PipelineTools";
+import { AddRecordTools } from "./RecordTools";
 import {
   AssistantTokenOf,
   CallerWithToken,
@@ -143,6 +145,8 @@ export const McpEndpoints = (
           caller,
           (server) => {
             AddHelpTools(server, req);
+            AddRecordTools(server, req, caller);
+            AddOperationTools(server, req, caller);
             AddAdministrationTools(server, req, caller);
             AddPipelineTools(server, req, caller);
           },
