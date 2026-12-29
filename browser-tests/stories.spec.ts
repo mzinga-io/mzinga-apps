@@ -27,7 +27,8 @@ test.describe("stories", () => {
     const { id } = created.body.doc;
 
     await page.goto(`/admin/collections/stories/${id}`);
-    await expect(page.locator("#field-title")).toHaveValue(title);
+    // The SEO title further down has the same id.
+    await expect(page.locator("#field-title").first()).toHaveValue(title);
     const editor = page.locator(".rich-text__editor").first();
     await expect(editor).toBeVisible();
 
