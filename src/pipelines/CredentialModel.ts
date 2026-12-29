@@ -173,6 +173,16 @@ const PLAIN_FIELDS: Record<CredentialType, string[]> = {
 export const UsesField = (type: unknown, field: string): boolean =>
   Boolean(PLAIN_FIELDS[type as CredentialType]?.includes(field));
 
+/** What to enter for a type, without and with the secrets. */
+export const FieldsOfType = (type: CredentialType) => ({
+  // Both are read from the key file.
+  settings: PLAIN_FIELDS[type].filter(
+    (field) => !["projectId", "clientEmail"].includes(field),
+  ),
+  secrets: SECRET_FIELDS[type],
+  secretList: SECRET_LISTS[type],
+});
+
 /** Leaves nothing behind that the type doesn't use. */
 export const CleanCredential = (
   data: Record<string, any>,
@@ -256,6 +266,8 @@ export type CredentialDoc = {
   loginFields?: ListRow[] | null;
   /** Which secrets have a value: `password`, `loginFields.username`. */
   storedSecrets?: string[] | null;
+  /** Which required secrets nobody has entered yet, named the same way. */
+  missingSecrets?: string[] | null;
   [field: string]: unknown;
 };
 
@@ -328,6 +340,11 @@ export const ReadServiceAccount = (
   };
 };
 
+/** Saved without a secret that it needs (MCP6): no pipeline can run with it. */
+export const IsWaitingForSecret = (
+  credential: Pick<CredentialDoc, "missingSecrets"> | null | undefined,
+): boolean => Boolean(credential?.missingSecrets?.length);
+
 /** `password`, or `loginFields.username` for an entry of a list. */
 const secretNameOf = (credential: string, stored: string): string => {
   const dot = stored.indexOf(".");
@@ -374,7 +391,8 @@ export type TakenSecrets = {
 
 /**
  * Takes the secret values out of what the caller sent. A new credential needs
- * all of them. Later, the ones left out stay as they are, unless the
+ * all of them, unless `secretLater` says that someone enters them later; a
+ * credential that is complete can't go back to that. Later, the ones left out stay as they are, unless the
  * credential would be sent somewhere else: whoever may change it could
  * otherwise read them on a server of their own.
  */
@@ -391,6 +409,10 @@ export const TakeSecrets = (
   const after = new Set<string>();
   const sendAgain =
     existing !== undefined && ChangedDestinations(data, existing).length > 0;
+  const missing: string[] = [];
+  const mayWait =
+    (data.secretLater ?? existing?.secretLater) === true &&
+    (!existing || IsWaitingForSecret(existing));
 
   const take = (
     key: string,
@@ -407,6 +429,8 @@ export const TakeSecrets = (
       if (sendAgain) {
         problems.push({ field, message: SEND_AGAIN });
       }
+    } else if (!optional && mayWait) {
+      missing.push(key);
     } else if (!optional) {
       problems.push({ field, message: "This field is required." });
     }
@@ -480,6 +504,8 @@ export const TakeSecrets = (
     }
   });
   data.storedSecrets = [...after].sort();
+  data.missingSecrets = missing.sort();
+  data.secretLater = missing.length > 0;
   return { data, changes, problems };
 };
 

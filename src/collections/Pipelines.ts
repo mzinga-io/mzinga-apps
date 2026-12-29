@@ -306,7 +306,11 @@ export const KeepStateOnRestore: CollectionAfterChangeHook = async ({
   if (UsesAdministrationCollection(doc) && !canUseAdministration(req.user)) {
     throw new APIError(ADMIN_ONLY, httpStatus.FORBIDDEN);
   }
-  const problems = await CredentialProblems(doc, previousDoc, req);
+  const problems = await CredentialProblems(
+    { ...doc, enabled: previousDoc.enabled },
+    previousDoc,
+    req,
+  );
   if (problems.length) {
     throw new ValidationError(problems);
   }

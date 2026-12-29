@@ -3,6 +3,7 @@ import {
   CredentialDoc,
   CredentialMismatch,
   CredentialUses,
+  IsWaitingForSecret,
   PIPELINE_CREDENTIALS_SLUG,
 } from "./CredentialModel";
 import type { Problem } from "./PipelineModel";
@@ -55,7 +56,10 @@ export const CredentialProblems = async (
         },
       ];
     }
-    const message = CredentialMismatch(use, credential);
+    const message =
+      pipeline.enabled === true && IsWaitingForSecret(credential)
+        ? `"${use.name}" is waiting for its secret: someone must enter it in the credential before this pipeline can be enabled.`
+        : CredentialMismatch(use, credential);
     return message ? [{ field: use.field, message }] : [];
   });
 };

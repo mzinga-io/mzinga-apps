@@ -789,7 +789,7 @@ export const PIPELINE_CREDENTIALS_HELP: HelpContent = {
         "**Find your system** in the list of contents above and create the key or token as it says there. For another system, start with **Which type do I need?**",
         "**Click Create New,** enter a **name** such as `jira`, and choose the **type**. Neither can be changed later.",
         "**Fill in Servers:** the only servers to which the secret may be sent, such as `api.example.com`. `*.example.com` means every name below it. Write only the name, without `https://` and without a path.",
-        "**Enter the secret and save.** It can't be read back, only replaced. Kestra restarts, which takes about a minute.",
+        "**Enter the secret and save.** It can't be read back, only replaced. Kestra restarts, which takes about a minute. When someone else has the secret, choose **Add the secret later**: they open the credential and enter it. Until then, no pipeline that uses it can be enabled.",
         "**Choose the credential** in a step, publication or trigger of a pipeline.",
         "**Test it** with a step that only reads, and look at the result under **Runs**.",
       ],
