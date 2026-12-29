@@ -543,11 +543,17 @@ Assistants that speak the [Model Context Protocol](https://modelcontextprotocol.
 | Server | Runs in | Turn on with | Caller | What it does |
 |---|---|---|---|---|
 | Public | `MZINGA_MODE=api` | `MCP_PUBLIC_ENABLED=true` | Always anonymous | Describes the API that an anonymous caller may use. **Structure only, never content** |
-| Backoffice | `MZINGA_MODE=backoffice` | `MCP_BACKOFFICE_ENABLED=true` | An API client | Describes the API that the client's roles allow |
+| Backoffice | `MZINGA_MODE=backoffice` | `MCP_BACKOFFICE_ENABLED=true` | An API client | Describes the API that the client's roles allow; with the admin role, also reads and changes roles, access rules, event subscriptions and custom entities |
 
 - **Tools:** `list_collections`, `describe_collection` and `get_openapi`; in the backoffice also `who_am_i`.
 - **Public server:** a key or a session changes nothing in its answers. Names, descriptions and choices of fields are part of the structure: don't write anything internal in them on a collection that anonymous callers can use.
 - **Backoffice server:** send `Authorization: api-clients API-Key <key>`. A login isn't accepted. **Access through MCP** on the [API client](#api-clients-application-credentials) says what it may do (none, read, content, administration); it is *None* until an admin changes it, and it never gives more than the roles.
+- **Administration tools** (API clients with the `admin` role):
+  - **Read** (level *read* or more): `list_roles`, `list_access_rules`, `list_event_subscriptions`, `list_event_types`, `list_custom_entities`, `get_custom_entity`.
+  - **Change** (level *administration*): for each of `role`, `access_rule`, `event_subscription` and `custom_entity`, `preview_<name>_change` says what a change would do, and `apply_<name>_change` makes it. Applying needs the code of the preview, which lasts 15 minutes and is only good for the same client, the same change and an unchanged record.
+  - A new custom entity is saved as a draft, and published with a second change. A change that loses data needs `acceptDataLoss`, and a restart starts only with `restart`.
+  - **Secrets stay out:** signing secrets are never shown, addresses are shown without user name, query and fragment, and an address that has them is refused: type it in the backoffice.
+  - The audit log has every change with the API client, `via: mcp` and the tool.
 - **Web pages:** requests with an `Origin` other than Mzinga's own address are refused. Add others to `MCP_ALLOWED_ORIGINS`, separated by commas.
 
 ## Help pages

@@ -10,6 +10,7 @@ import {
 } from "../utils/ApiClientKeys";
 import { MZingaLogger } from "../utils/MZingaLogger";
 import type { ServeMode } from "../utils/ServeMode";
+import { AddAdministrationTools } from "./AdministrationTools";
 import { DescribeApi } from "./ApiStructure";
 import { MCP_PATH, McpSettings } from "./McpSettings";
 import {
@@ -62,6 +63,7 @@ const callerOf = (
     return null;
   }
   return {
+    id: String(user.id),
     name: user.name || String(user.id),
     roles: roleIds(user.roles),
     level,
@@ -133,7 +135,11 @@ export const McpEndpoints = (
     const caller = callerOf(req, res);
     if (caller) {
       await serve(req, res, () =>
-        CreateBackofficeServer(() => DescribeApi(req, "same"), caller),
+        CreateBackofficeServer(
+          () => DescribeApi(req, "same"),
+          caller,
+          (server) => AddAdministrationTools(server, req, caller),
+        ),
       );
     }
   };
