@@ -386,12 +386,13 @@ export const PIPELINES_HELP: HelpContent = {
       title: "Your first pipeline, step by step",
       steps: [
         "Create the **credential** for the other system first, see the help of **Pipeline credentials**.",
-        "In **Pipelines**, click **Create New** and enter a name. Leave **Enabled** off.",
+        "In **Pipelines**, click **Create New** and enter a name.",
         "Choose the **trigger**.",
-        "Add **one** step and save. Click **Run now** under **Runs**, enter a sample of the event, and open **Details** to see what the step returned. This is a real run: begin with a step that only reads.",
-        "Add the next step. You now know which data it gets.",
+        "Add **one** step that only reads. Turn on **Enabled** and save: only an enabled pipeline can run, but from now on real events start it too. **State in Kestra** must say that it is active. If it says error, the reason is next to it.",
+        "Click **Run now** under **Runs**, enter a sample of the event, and open **Details** to see what the step returned.",
+        "Add the next step. You now know which data it gets. Save, and run it again.",
         "Add the **publications**, and an address under **When a run fails**.",
-        "Turn on **Enabled** and save. **State in Kestra** must say that it is active. If it says error, the reason is next to it.",
+        "Make a last run, and look at the result in the other system.",
       ],
     },
     {
@@ -694,7 +695,7 @@ export const PIPELINES_HELP: HelpContent = {
       title: "Runs: see what happened",
       points: [
         "**Details** shows each step with its result, and the message of the one that failed.",
-        "**Run now** starts a run by hand, also when the pipeline is off. **Run again** repeats one with the same data and the pipeline as it is now, for example after a correction.",
+        "**Run now** starts a run by hand. The pipeline must be enabled. **Run again** repeats one with the same data and the pipeline as it is now, for example after a correction.",
         "**Both are real runs:** they write, send and create.",
         "Runs are kept for a time, 30 days if nobody changed it, with the data that went through them.",
         "**Who can do it:** administrators and `pipelines-admin` with all pipelines, people with a role that **Can define pipelines** with their own.",

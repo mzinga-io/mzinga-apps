@@ -710,7 +710,7 @@ const checkStep = ({ credential, check, works }: ToolGuide): string[] => {
     .filter(({ name }) => check.values[name])
     .map(({ name, label }) => `**${label}** \`${check.values[name]}\``);
   return [
-    `**Try it:** make a pipeline with the trigger **Schedule**, not enabled, and one step **Work tool**: **System** ${label}, **Operation** ${operation}, **Credential** \`${credential.name}\`, ${values.join(", ")}. Then click **Run now**. ${works}`,
+    `**Try it:** make a pipeline `Test` with the trigger **Schedule** and the schedule `0 0 1 1 *`, so that it doesn't start by itself before the next 1 January. Turn on **Enabled** and add one step **Work tool**: **System** ${label}, **Operation** ${operation}, **Credential** \`${credential.name}\`, ${values.join(", ")}. Save, wait until **State in Kestra** is active, and click **Run now**. ${works} Delete the test pipeline afterwards.`,
   ];
 };
 
