@@ -52,6 +52,29 @@ describe("utils", () => {
       expect(RolesRegistry.IsKnown("finance")).toBe(false);
     });
 
+    it("keeps a new role when a read that began before it ends later", async () => {
+      const answers: ((docs: any[]) => void)[] = [];
+      const payload = {
+        collections: { roles: {} },
+        find: () =>
+          new Promise((resolve) => {
+            answers.push((docs) => resolve({ docs }));
+          }),
+      };
+      const older = RolesRegistry.Refresh(payload);
+      const newer = RolesRegistry.Refresh(payload);
+      answers[1]([{ id: "finance" }]);
+      await newer;
+      answers[0]([]);
+      await older;
+      expect(RolesRegistry.IsKnown("finance")).toBe(true);
+      // The next one counts again.
+      const next = RolesRegistry.Refresh(payload);
+      answers[2]([]);
+      await next;
+      expect(RolesRegistry.IsKnown("finance")).toBe(false);
+    });
+
     it("ignores PAYLOAD_PUBLIC_ADDITIONAL_ROLES: only the roles collection counts", () => {
       process.env.PAYLOAD_PUBLIC_ADDITIONAL_ROLES = " finance , ";
       expect(RolesRegistry.IsKnown("finance")).toBe(false);
@@ -208,10 +231,11 @@ describe("utils", () => {
 
     it("Start retries seeding when the first writes fail", async () => {
       const payload = fakePayload();
-      payload.create
-        .mockRejectedValueOnce(
-          new Error("Unable to acquire IX lock on '{Collection : mzinga.roles}' within 5ms"),
-        );
+      payload.create.mockRejectedValueOnce(
+        new Error(
+          "Unable to acquire IX lock on '{Collection : mzinga.roles}' within 5ms",
+        ),
+      );
       await RolesRegistry.Start(payload, {}, { delayMs: 0 });
       expect(payload.store.get("editor")).toEqual(
         expect.objectContaining({ id: "editor", builtIn: true }),

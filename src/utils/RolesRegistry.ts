@@ -1,5 +1,6 @@
 import { MZingaLogger } from "./MZingaLogger";
 import { RetryOptions, RetryStartup } from "./RetryUtils";
+import { ReadOrder } from "./TransactionUtils";
 
 /** Global capabilities a role can grant (see the `roles` collection). */
 export type RoleCapability =
@@ -143,6 +144,7 @@ const parseList = (value: string | undefined): string[] =>
 class Registry {
   private custom = new Map<string, RoleCapabilities>();
   private timer: ReturnType<typeof setInterval> | undefined;
+  private order = new ReadOrder();
 
   /** Every role a user or a definition may refer to. */
   Known(): string[] {
@@ -190,6 +192,7 @@ class Registry {
     if (!payload?.collections?.[ROLES_SLUG]) {
       return;
     }
+    const isNewest = this.order.Begin();
     const result = await payload.find({
       collection: ROLES_SLUG,
       depth: 0,
@@ -197,7 +200,9 @@ class Registry {
       pagination: false,
       ...(req ? { req: Object.create(req) } : {}),
     });
-    this.SetCustomRoles(result?.docs || []);
+    if (isNewest()) {
+      this.SetCustomRoles(result?.docs || []);
+    }
   }
 
   /**
