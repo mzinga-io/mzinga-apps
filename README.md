@@ -569,6 +569,12 @@ Assistants that speak the [Model Context Protocol](https://modelcontextprotocol.
   - **Technically:** OAuth 2.1 authorization code with PKCE. The assistant identifies itself with a [Client ID Metadata Document](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization/client-registration), so nobody registers it; Mzinga reads that document from the internet over https, never from an internal address. Dynamic client registration isn't offered. Access tokens last one hour, only `/api/mcp` accepts them, and only their hashes are stored. `PAYLOAD_PUBLIC_SERVER_URL` must be the public https address of the backoffice, and `/.well-known/oauth-protected-resource` and `/.well-known/oauth-authorization-server` must reach it.
 - **An automation:** send `Authorization: api-clients API-Key <key>`. A login cookie or token isn't accepted. **Access through MCP** on the [API client](#api-clients-application-credentials) says what it may do (none, read, content, administration); it is *None* until an admin changes it, and it never gives more than the roles.
 - **Structure of the API:** `list_collections`, `describe_collection` and `get_openapi` describe what the client's roles allow, never content; `who_am_i` says who the client is. To build a site on Mzinga, use a client with the roles of the site and the level *read*.
+- **Documents of every collection,** custom entities included. The list comes from the running configuration, as in the [API description](#api-description-openapi), so a custom entity is there as soon as it is published, for the callers whose roles allow it.
+  - **Read** (level *read* or more): `search_documents`, `get_document`, `list_versions` and `read_file` (texts and images up to 5 MB).
+  - **Change** (level *content* or more): `save_document` and `upload_file` (up to 10 MB) save a draft where the collection has drafts, `publish_document` publishes and unpublishes, also [each language on its own](#publishing-each-language-on-its-own), `restore_version` and `delete_document`. What makes something public or takes it away needs the `updatedAt` of the document as it was read, so nobody's newer change is lost.
+  - **Records of administration** (level *administration*): `preview_record_change` and `apply_record_change` for users, organizations, projects, environments, assets, scheduled tasks, database indexes and communications.
+  - **Logins stay out:** no passwords, no keys, no email address of an existing user. A new user gets a password that nobody knows, and sets one with *Forgot password*. Hidden fields are never shown and can't be used to search.
+- **Operations** (admins): `read_audit_log` (also roles that can read the audit log), `list_deliveries`, `get_delivery_stats`, `list_instances`; with the level *administration* also `replay_delivery` and `restart_mzinga`, which restarts only with the code of its first call.
 - **Help:** `read_help` gives the assistant the [help pages](#help-pages), one part at a time.
 - **Administration tools** (API clients with the `admin` role):
   - **Read** (level *read* or more): `list_roles`, `list_access_rules`, `list_event_subscriptions`, `list_event_types`, `list_custom_entities`, `get_custom_entity`.
@@ -589,6 +595,7 @@ The backoffice has a help page for everything an administrator sets up. A link a
 |---|---|
 | Custom entities | The syntax of a definition, every type of field, and which changes need a restart |
 | Users, Roles, API clients, Access rules, Permissions | Who may do what; for access rules, filters with their effect on sample documents |
+| AI assistants | How to connect one, what to ask, and how to stay safe |
 | Audit log, Event subscriptions, Database indexes, Scheduled tasks | What they do and how to set them up |
 | Pipelines, Pipeline credentials, JSONata | Every option, how to sign in to each system step by step, and whole pipelines such as the automatic translation |
 

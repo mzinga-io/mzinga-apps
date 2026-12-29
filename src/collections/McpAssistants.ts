@@ -1,4 +1,5 @@
 import type { CollectionConfig } from "mzinga/types";
+import { HelpInList } from "../components/HelpLink";
 import { ASSISTANTS_SLUG } from "../mcp/signin/SignInModel";
 import { MCP_LEVELS } from "../mcp/McpSettings";
 import { Roles } from "../utils/AccessUtils";
@@ -26,6 +27,7 @@ const McpAssistants: CollectionConfig = {
   slug: ASSISTANTS_SLUG,
   labels: { singular: "Connected assistant", plural: "Connected assistants" },
   admin: {
+    components: { BeforeListTable: [HelpInList("assistants")] },
     useAsTitle: "name",
     defaultColumns: ["name", "user", "level", "lastUsedAt", "createdAt"],
     group: "Admin",

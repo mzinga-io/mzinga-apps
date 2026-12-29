@@ -13,6 +13,7 @@ import {
   SCHEDULED_TASKS_HELP,
   USERS_HELP,
 } from "./pages/Administration";
+import { ASSISTANTS_HELP } from "./pages/Assistants";
 import { CUSTOM_ENTITIES_HELP } from "./pages/CustomEntities";
 import { PIPELINE_CREDENTIALS_HELP } from "./pages/PipelineCredentials";
 import { PIPELINES_HELP } from "./pages/Pipelines";
@@ -20,6 +21,7 @@ import { PIPELINES_HELP } from "./pages/Pipelines";
 export const HELP_PAGES: HelpContent[] = [
   ACCESS_RULES_HELP,
   API_CLIENTS_HELP,
+  ASSISTANTS_HELP,
   AUDIT_LOG_HELP,
   CUSTOM_ENTITIES_HELP,
   DB_INDEXES_HELP,

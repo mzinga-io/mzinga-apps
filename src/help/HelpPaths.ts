@@ -5,6 +5,7 @@
 export const HELP_TITLES = {
   "access-rules": "Access rules",
   "api-clients": "API clients",
+  assistants: "AI assistants",
   "audit-log": "Audit log",
   "custom-entities": "Custom entities",
   "db-indexes": "Database indexes",

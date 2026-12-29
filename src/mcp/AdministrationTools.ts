@@ -63,6 +63,8 @@ export type Kind = {
   idIsMade?: boolean;
   about: string;
   value: Schema;
+  /** Needed next to action and id. */
+  extra?: Schema;
   options?: Schema;
   prepare: Prepare;
 };
@@ -177,6 +179,7 @@ const KINDS: Kind[] = [
 const changeOf = (input: any): Change => ({
   action: input.action,
   id: input.id,
+  ...(input.collection ? { collection: input.collection } : {}),
   ...(input.action === "save" ? { value: input.value } : {}),
 });
 
@@ -234,7 +237,11 @@ export const AddChangeTools = (
 
   for (const kind of kinds) {
     const { name, label, prepare } = kind;
-    const needed = kind.idIsMade ? ["action"] : ["action", "id"];
+    const needed = [
+      "action",
+      ...(kind.idIsMade ? [] : ["id"]),
+      ...Object.keys(kind.extra || {}),
+    ];
     const change = {
       action: {
         type: "string",
@@ -243,6 +250,7 @@ export const AddChangeTools = (
           "save creates it, or changes the given fields of an existing one",
       },
       id: text(kind.id),
+      ...kind.extra,
       value: { ...kind.value, description: "Required to save" },
     };
     /** A preview is worth something only for this client, change and state. */
