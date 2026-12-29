@@ -7,22 +7,22 @@ import {
 import { DescribeEntity, ListEntities } from "./ApiStructure";
 import type { McpLevel } from "./McpSettings";
 
-const readOnly = {
+export const readOnly = {
   readOnlyHint: true,
   destructiveHint: false,
   idempotentHint: true,
   openWorldHint: false,
 };
-const noInput = fromJsonSchema<Record<string, never>>({
+export const noInput = fromJsonSchema<Record<string, never>>({
   type: "object",
   properties: {},
   additionalProperties: false,
 });
 
-const answer = (value: object): CallToolResult => ({
+export const answer = (value: object): CallToolResult => ({
   content: [{ type: "text", text: JSON.stringify(value) }],
 });
-const refusal = (message: string): CallToolResult => ({
+export const refusal = (message: string): CallToolResult => ({
   isError: true,
   content: [{ type: "text", text: message }],
 });
@@ -98,6 +98,7 @@ export const CreatePublicServer = (describe: Describe): McpServer => {
 };
 
 export type BackofficeCaller = {
+  id: string;
   name: string;
   roles: string[];
   level: McpLevel;
@@ -106,12 +107,13 @@ export type BackofficeCaller = {
 export const CreateBackofficeServer = (
   describe: Describe,
   caller: BackofficeCaller,
+  addTools: (server: McpServer) => void = () => undefined,
 ): McpServer => {
   const server = new McpServer(
     { name: "mzinga-backoffice", version: "1" },
     {
       instructions:
-        "Works with this Mzinga as the API client whose key is used: its roles decide what is possible.",
+        "Works with this Mzinga as the API client whose key is used: its roles decide what is possible. To change something, call the preview tool, show its result to the person you work for, and call the apply tool only when they agree. Never ask for passwords, keys or other secrets: a person types them in the backoffice.",
     },
   );
   server.registerTool(
@@ -131,5 +133,6 @@ export const CreateBackofficeServer = (
       }),
   );
   addStructureTools(server, describe, "this API client");
+  addTools(server);
   return server;
 };
