@@ -31,6 +31,8 @@ import { EnvUtils } from "./utils/EnvUtils";
 import { MZingaLogger } from "./utils/MZingaLogger";
 import { AttachAuditHooks } from "./audit/AuditHooks";
 import { AdminConfigState } from "./customizations/AdminConfigState";
+import { PublishByLanguage } from "./publishing/PublishingCollections";
+import { WithPublishByLanguage } from "./publishing/PublishingDatabase";
 import { LoadCustomCollections } from "./customizations/ServerCustomCollections";
 import {
   CUSTOM_COLLECTIONS_PATH,
@@ -75,18 +77,20 @@ if (POSTGRES_URI && !MONGODB_URI) {
   );
 }
 const dbConfig = {
-  db: mongooseAdapter({
-    url: MONGODB_URI,
-    ...(isReadPreferenceSecondary()
-      ? {
-          connectOptions: {
-            autoIndex:
-              EnvUtils.GetAsBoolean(Env.MONGOOSE_ENABLE_AUTO_INDEX) || false,
-            autoCreate: false,
-          },
-        }
-      : {}),
-  }),
+  db: WithPublishByLanguage(
+    mongooseAdapter({
+      url: MONGODB_URI,
+      ...(isReadPreferenceSecondary()
+        ? {
+            connectOptions: {
+              autoIndex:
+                EnvUtils.GetAsBoolean(Env.MONGOOSE_ENABLE_AUTO_INDEX) || false,
+              autoCreate: false,
+            },
+          }
+        : {}),
+    }),
+  ),
 };
 
 const config = {
@@ -317,7 +321,16 @@ const buildConfigAsync = async () => {
       .filter((c) => c && !c.extends)
       .map((c) => c.slug),
   );
-  config.plugins = await utils.GetEnabledPlugins(additionalCollections);
+  config.plugins = [
+    ...(await utils.GetEnabledPlugins(additionalCollections)),
+    // Last: built-in collections, plugins and custom entities are all there.
+    (incoming) => ({
+      ...incoming,
+      collections: (incoming.collections || []).map((c) =>
+        PublishByLanguage(c),
+      ),
+    }),
+  ];
   const builtConfig = await buildConfig(config);
   builtConfig.collections = utils
     .FilterInvalidRelationships(builtConfig.collections)
@@ -333,7 +346,7 @@ const buildConfigAsync = async () => {
   SetCustomEntityTransforms({
     transform: (current, definition) =>
       utils.AttachIngestionEndpoints([
-        utils.TransformCollection(current, definition),
+        PublishByLanguage(utils.TransformCollection(current, definition)),
       ])[0],
     attach: (collection) => {
       utils.AttachWebHooks([collection]);

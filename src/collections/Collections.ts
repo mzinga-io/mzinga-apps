@@ -78,7 +78,7 @@ const Collections: CollectionConfig = {
       admin: {
         isSortable: true,
         allowCreate: EnvUtils.GetAsBoolean(
-          Env.PAYLOAD_PUBLIC_COLLECTIONS_ITEMS_ALLOW_CREATE
+          Env.PAYLOAD_PUBLIC_COLLECTIONS_ITEMS_ALLOW_CREATE,
         ),
       },
     },

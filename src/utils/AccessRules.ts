@@ -1,7 +1,48 @@
+import { validOperators } from "mzinga/dist/types/constants";
 import type { Where } from "mzinga/types";
 import { FieldPaths } from "./FieldPaths";
 
 export const ACCESS_RULES_SLUG = "access-rules";
+
+/**
+ * What is wrong with the form of a filter. The database ignores a condition
+ * whose form it doesn't know, and the rule would then limit nothing.
+ */
+export const FindFilterProblem = (where: unknown): string | null => {
+  if (!where || typeof where !== "object" || Array.isArray(where)) {
+    return 'A filter is an object, such as { "status": { "equals": "open" } }.';
+  }
+  const conditions = Object.entries(where);
+  if (!conditions.length) {
+    return "A filter needs at least one condition.";
+  }
+  for (const [name, value] of conditions) {
+    if (["and", "or"].includes(name.toLowerCase())) {
+      if (!Array.isArray(value) || !value.length) {
+        return `"${name}" needs a list of filters.`;
+      }
+      const problem = value.map(FindFilterProblem).find(Boolean);
+      if (problem) {
+        return problem;
+      }
+      continue;
+    }
+    const operators =
+      value && typeof value === "object" && !Array.isArray(value)
+        ? Object.keys(value)
+        : [];
+    if (!operators.length) {
+      return `"${name}" needs an operator, such as { "${name}": { "equals": … } }.`;
+    }
+    const unknown = operators.find(
+      (operator) => !(validOperators as readonly string[]).includes(operator),
+    );
+    if (unknown) {
+      return `"${unknown}" (in "${name}") isn't an operator. Use one of: ${validOperators.join(", ")}. A field in a group is written with a dot, such as "address.city".`;
+    }
+  }
+  return null;
+};
 
 /**
  * Collections rules can never target, so admins can't lock themselves (or
@@ -24,7 +65,12 @@ export const RULE_OPERATIONS = [
 ] as const;
 export const RULE_FIELD_OPERATIONS = ["create", "read", "update"];
 /** Operations where a rule can add a filter; the others accept `deny` only. */
-export const RULE_FILTER_OPERATIONS = ["read", "update", "delete", "readVersions"];
+export const RULE_FILTER_OPERATIONS = [
+  "read",
+  "update",
+  "delete",
+  "readVersions",
+];
 
 export type RuleOperation = (typeof RULE_OPERATIONS)[number];
 export type RuleEffect = "deny" | "filter";
@@ -120,9 +166,10 @@ export const AccessRules = {
       if (!value || !filters.length) {
         return value;
       }
-      const parts = value === true || typeof value !== "object"
-        ? filters
-        : [value as Where, ...filters];
+      const parts =
+        value === true || typeof value !== "object"
+          ? filters
+          : [value as Where, ...filters];
       return parts.length === 1 ? parts[0] : { and: parts };
     };
     return isPromise(result) ? result.then(combine) : combine(result);
@@ -185,9 +232,9 @@ export const AccessRules = {
   IsAlwaysPresentInGraphQL(field: any): boolean {
     return Boolean(
       field?.required &&
-        !field.localized &&
-        !field.admin?.condition &&
-        !AccessRules.Unwrap(field.access?.read),
+      !field.localized &&
+      !field.admin?.condition &&
+      !AccessRules.Unwrap(field.access?.read),
     );
   },
 
@@ -201,7 +248,10 @@ export const AccessRules = {
     options: { graphQLEnabled?: boolean } = {},
   ): string[] {
     const errors: string[] = [];
-    if (rule.collectionSlug && PROTECTED_COLLECTIONS.includes(rule.collectionSlug)) {
+    if (
+      rule.collectionSlug &&
+      PROTECTED_COLLECTIONS.includes(rule.collectionSlug)
+    ) {
       return [
         `Rules can't target "${rule.collectionSlug}": users, roles, API clients and access rules stay as they are, so admins can't be locked out.`,
       ];
@@ -250,7 +300,10 @@ export const AccessRules = {
       }
     }
     if (rule.effect === "filter") {
-      if (!rule.field && !RULE_FILTER_OPERATIONS.includes(rule.operation as string)) {
+      if (
+        !rule.field &&
+        !RULE_FILTER_OPERATIONS.includes(rule.operation as string)
+      ) {
         errors.push(
           `"${rule.operation}" accepts "deny" only: filters apply to ${RULE_FILTER_OPERATIONS.join(", ")}.`,
         );
@@ -261,7 +314,7 @@ export const AccessRules = {
         Array.isArray(rule.where) ||
         !Object.keys(rule.where).length
       ) {
-        errors.push("A filter rule needs a query in \"where\".");
+        errors.push('A filter rule needs a query in "where".');
       }
     }
     return errors;

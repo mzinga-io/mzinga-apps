@@ -399,6 +399,99 @@ describe("events of pipelines", () => {
     ]);
   });
 
+  describe("languages and own changes", () => {
+    const pipelines = {
+      id: "c1",
+      name: "Kestra pipelines",
+      collection: "api-clients",
+      roles: ["integration"],
+    };
+    const by = (user: unknown, requestedOrigin?: string) => ({
+      user,
+      context: { mzingaEvent: { requestedOrigin, hops: 1 } },
+    });
+    const started = async (
+      trigger: object,
+      req: object,
+      hook = "afterChange",
+      ids = ["a"],
+    ) => {
+      const registry = new WebHookRegistry();
+      registry.SetPipelines(
+        ids.map((id) =>
+          pipeline(id, {
+            trigger: {
+              type: "event",
+              collectionSlug: "contacts",
+              operations: ["update", "delete"],
+              ...trigger,
+            },
+          }),
+        ),
+      );
+      const insert = jest.fn(async (r: any) => r);
+      const before = Outbox.store;
+      Outbox.store = { Insert: insert } as any;
+      try {
+        await new WebHooks({}, registry).CreateDispatcher(
+          "contacts",
+          hook,
+        )({ doc: { id: "1" }, operation: "update", req } as any);
+      } finally {
+        Outbox.store = before;
+      }
+      return insert.mock.calls.flatMap(([r]) =>
+        r.destinations.map((d: any) => d.subscriptionId),
+      );
+    };
+
+    it.each([
+      [["en"], "en", 1],
+      [["en"], "it", 0],
+      [["en", "it"], "it", 1],
+      [[], "it", 1],
+      [undefined, "it", 1],
+      [null, "it", 1],
+      [["en"], "all", 1],
+      [["en"], "*", 1],
+      [["en"], undefined, 1],
+    ])(
+      "with languages %j, saving %s starts %d",
+      async (languages, locale, n) => {
+        expect(await started({ languages }, { locale })).toHaveLength(n);
+      },
+    );
+
+    it("counts deleting a record as a change of every language", async () => {
+      expect(
+        await started({ languages: ["en"] }, { locale: "it" }, "afterDelete"),
+      ).toEqual(["a"]);
+    });
+
+    it("isn't started by its own changes, other pipelines are", async () => {
+      const own = by(pipelines, "pipeline/a");
+      expect(await started({}, own, "afterChange", ["a", "b", "aa"])).toEqual([
+        "b",
+        "aa",
+      ]);
+      expect(await started({}, own, "afterDelete")).toEqual([]);
+      expect(await started({ ownChanges: true }, own)).toEqual(["a"]);
+    });
+
+    it("believes only integrations that they are a pipeline", async () => {
+      for (const user of [
+        { id: "u1", collection: "users" },
+        { ...pipelines, roles: ["editor"] },
+        // The name of an API client is free text.
+        { ...pipelines, roles: [], name: "x:pipeline/a" },
+        null,
+      ]) {
+        expect(await started({}, by(user, "pipeline/a"))).toEqual(["a"]);
+      }
+      expect(await started({}, by(pipelines))).toEqual(["a"]);
+    });
+  });
+
   it("starts the run with the exact event", async () => {
     const fetchFn = answering(200);
     expect(

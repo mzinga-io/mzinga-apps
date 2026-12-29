@@ -7,6 +7,7 @@ import { EnvUtils } from "../utils/EnvUtils";
 import { RolesUtils } from "../utils/RolesUtils";
 import { Media } from "./Media";
 import { Slugs } from "./Slugs";
+import { HelpField, HelpInList } from "../components/HelpLink";
 const Env = ConfigLoader?.LoadEnv() || {};
 export const UserApiKeysEnabled = EnvUtils.GetAsBoolean(
   Env["PAYLOAD_PUBLIC_USER_API_KEYS_ENABLED"],
@@ -61,6 +62,7 @@ const Users: CollectionConfig = {
       : {}),
   },
   admin: {
+    components: { BeforeListTable: [HelpInList("users")] },
     ...collectionUtils.GeneratePreviewConfig(),
     useAsTitle: "email",
     group: "Admin",
@@ -73,6 +75,7 @@ const Users: CollectionConfig = {
     admin: access.GetCanAccessAdminPanel,
   },
   fields: [
+    HelpField("users"),
     // Only with user API keys on: without useAPIKey, core adds no key
     // fields and these would become plain fields.
     ...(UserApiKeysEnabled ? UserApiKeyFields : []),

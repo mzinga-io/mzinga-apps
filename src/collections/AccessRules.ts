@@ -3,6 +3,7 @@ import { APIError } from "mzinga/errors";
 import type { CollectionConfig, PayloadRequest } from "mzinga/types";
 import AccessRulePreviewField from "../components/fields/AccessRulePreviewField";
 import {
+  FindFilterProblem,
   ACCESS_RULES_SLUG,
   AccessRule,
   AccessRules as Rules,
@@ -16,6 +17,7 @@ import { PermissionsMatrix } from "../utils/PermissionsMatrix";
 import { SlugUtils } from "../utils/SlugUtils";
 import { CollectionSlugField } from "../fields/CollectionSlugField";
 import { RefreshWithChange } from "../utils/TransactionUtils";
+import { HelpField, HelpInList } from "../components/HelpLink";
 
 const access = new AccessUtils();
 
@@ -118,6 +120,13 @@ export const ValidateAccessRule = async (
     if (missing.length) {
       errors.push(`Unknown role(s): ${missing.join(", ")}.`);
     }
+  }
+  const formProblem =
+    !errors.length && rule.effect === "filter"
+      ? FindFilterProblem(rule.where)
+      : null;
+  if (formProblem) {
+    errors.push(formProblem);
   }
   if (!errors.length && rule.effect === "filter" && rule.where) {
     try {
@@ -389,6 +398,7 @@ const AccessRules: CollectionConfig = {
   slug: ACCESS_RULES_SLUG,
   labels: { singular: "Access rule", plural: "Access rules" },
   admin: {
+    components: { BeforeListTable: [HelpInList("access-rules")] },
     useAsTitle: "description",
     defaultColumns: [
       "description",
@@ -446,6 +456,7 @@ const AccessRules: CollectionConfig = {
     afterDelete: [refresh],
   },
   fields: [
+    HelpField("access-rules"),
     {
       name: "description",
       type: "text",

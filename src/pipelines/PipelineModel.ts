@@ -1,4 +1,5 @@
 import jsonata from "jsonata";
+import { ChangesData } from "./Sql";
 
 /**
  * Pipelines (KI1): what starts a run, what happens to the data and where the
@@ -82,6 +83,11 @@ export const FILE_TASKS = [
 export const STORAGE_TASKS = ["list", "read", "write", "delete"] as const;
 export type StorageTask = (typeof STORAGE_TASKS)[number];
 export const MAX_FOUND = 1_000;
+/** What a step does in a data lake. */
+export const LAKE_TASKS = ["query", "load"] as const;
+export type LakeTask = (typeof LAKE_TASKS)[number];
+export const LAKE_RESULTS = ["rows", "csv", "json"] as const;
+export const LAKE_FILE_FORMATS = ["csv", "json", "parquet"] as const;
 export type FileTask = (typeof FILE_TASKS)[number];
 /** What a step can create, by the end of the file name. */
 export const CREATE_FORMATS = [
@@ -117,6 +123,9 @@ export type AiTask = (typeof AI_TASKS)[number];
 export const DEFAULT_AI_TOKENS = 4_000;
 export const MAX_AI_TOKENS = 64_000;
 export const MAX_AI_CHOICES = 50;
+export const FORMALITIES = ["default", "more", "less"] as const;
+export type Formality = (typeof FORMALITIES)[number];
+export const MAX_TARGET_LANGUAGES = 10;
 export const MAX_PUBLICATIONS = 10;
 export const MAX_RECIPIENTS = 50;
 export const MAX_EXPRESSION_LENGTH = 20_000;
@@ -125,6 +134,10 @@ export type PipelineTrigger = {
   type: TriggerType;
   collectionSlug?: string | null;
   operations?: EventOperation[] | null;
+  /** Languages whose changes start it; empty for all. */
+  languages?: string[] | null;
+  /** Its own changes start it too; off by default (K48). */
+  ownChanges?: boolean | null;
   schedule?: string | null;
   timezone?: string | null;
   queue?: string | null;
@@ -226,6 +239,31 @@ export type PipelineStorage = {
   file?: string | null;
 };
 
+/** Tables in BigQuery, Athena or MaxCompute. */
+export type PipelineLake = {
+  task: LakeTask;
+  /** Says which system it is. */
+  credential: string;
+  /** Dataset (BigQuery), database (Athena) or project (MaxCompute). */
+  database: string;
+  /** query: one statement, with :names for the values. */
+  sql?: string | null;
+  /** JSONata, query: an object with the values; empty: all that the step gets. */
+  values?: string | null;
+  /** query: a list for the next step, or a file. */
+  result?: (typeof LAKE_RESULTS)[number] | null;
+  /** load. */
+  table?: string | null;
+  source?: "rows" | "file" | null;
+  /** JSONata, load: a list of objects; empty: all that the step gets. */
+  rows?: string | null;
+  /** JSONata, load: the file; empty: `file`. Only BigQuery. */
+  file?: string | null;
+  fileFormat?: (typeof LAKE_FILE_FORMATS)[number] | null;
+  /** load: the rows that are there go. Only BigQuery. */
+  replace?: boolean | null;
+};
+
 /** An operation of a work tool, as a step or as a target. */
 export type PipelineConnectorCall = {
   blockType: "connector";
@@ -257,6 +295,7 @@ export type PipelineActionStep = Conditional & { name: string } & (
     | ({ blockType: "ai" } & PipelineAi)
     | ({ blockType: "file" } & PipelineFile)
     | ({ blockType: "storage" } & PipelineStorage)
+    | ({ blockType: "lake" } & PipelineLake)
     | Omit<PipelineConnectorCall, "name">
   );
 
@@ -271,11 +310,58 @@ export type PipelineForEachStep = Conditional & {
   pauseSeconds?: number | null;
 };
 
-export type PipelineStep = PipelineActionStep | PipelineForEachStep;
+/** Writes a document in other languages, with DeepL or an AI. */
+export type PipelineTranslateStep = Conditional & {
+  name: string;
+  blockType: "translate";
+  collectionSlug: string;
+  /** JSONata: the ID of the document; empty: the one of the event. */
+  document?: string | null;
+  from: string;
+  to: string[];
+  /** Names of fields; empty: every text that has languages. */
+  fields?: string[] | null;
+  /** DeepL, or a provider for AI steps. */
+  credential: string;
+  model?: string | null;
+  /** For an AI, next to what Mzinga tells it. */
+  instructions?: string | null;
+  /** For DeepL. */
+  glossary?: string | null;
+  formality?: Formality | null;
+  /** Also texts that a person corrected; off by default (K49). */
+  replaceCorrections?: boolean | null;
+  /** Empty: draft (K50). */
+  saveAs?: SaveAs | null;
+};
+
+export type PipelineStep =
+  PipelineActionStep | PipelineForEachStep | PipelineTranslateStep;
+
+/** How a target "Mzinga" finds its record. */
+export const RECORD_KEYS = ["externalId", "id"] as const;
+
+/**
+ * In collections with drafts. keep: a published document stays published, and
+ * one with a draft gets a newer draft; draft: always a draft; publish:
+ * publishes the document, with everything its draft has.
+ */
+export const SAVE_AS = ["keep", "draft", "publish"] as const;
+export type SaveAs = (typeof SAVE_AS)[number];
+
+export type PipelineToMzinga = {
+  collectionSlug: string;
+  /** externalId, the default: creates or changes; id: only changes. */
+  findBy?: (typeof RECORD_KEYS)[number] | null;
+  /** Language to write; empty: the default one. */
+  language?: string | null;
+  /** Only with findBy "id"; empty: keep. */
+  saveAs?: SaveAs | null;
+};
 
 export type PipelinePublication = Conditional &
   (
-    | { blockType: "mzinga"; collectionSlug: string }
+    | ({ blockType: "mzinga" } & PipelineToMzinga)
     | ({
         blockType: "http";
         method: (typeof HTTP_METHODS)[number];
@@ -324,11 +410,59 @@ export type Pipeline = {
 
 /** The trigger fields each type uses; the others are emptied on save. */
 const TRIGGER_FIELDS: Record<TriggerType, (keyof PipelineTrigger)[]> = {
-  event: ["collectionSlug", "operations"],
+  event: ["collectionSlug", "operations", "languages", "ownChanges"],
   schedule: ["schedule", "timezone"],
   amqp: ["queue", "credential"],
   kafka: ["topic", "credential"],
 };
+
+/** `known`: the languages of this Mzinga; not given when they can't be read. */
+export const ValidateLanguages = (
+  value: unknown,
+  known?: string[],
+): true | string => {
+  const list = (value as unknown[]) || [];
+  if (
+    !Array.isArray(list) ||
+    !list.every((v) => typeof v === "string" && /^[A-Za-z0-9_-]{1,35}$/.test(v))
+  ) {
+    return "Use a list of languages, e.g. it, en.";
+  }
+  const unknown = known?.length
+    ? list.filter((v) => !known.includes(v as string))
+    : [];
+  return unknown.length
+    ? `Not a language of this Mzinga: ${unknown.join(", ")}. Use: ${known.join(", ")}.`
+    : true;
+};
+
+/** What a translation writes: not the language it reads. */
+export const ValidateTargetLanguages = (
+  value: unknown,
+  from: unknown,
+  known?: string[],
+): true | string => {
+  const list = Array.isArray(value) ? value : value ? [value] : [];
+  if (!list.length || list.length > MAX_TARGET_LANGUAGES) {
+    return `Choose 1 to ${MAX_TARGET_LANGUAGES} languages.`;
+  }
+  return list.includes(from)
+    ? "Translate into another language."
+    : ValidateLanguages(list, known);
+};
+
+/** Names of fields, e.g. `title` or `body.columns.richText`. */
+export const ValidateFieldNames = (value: unknown): true | string =>
+  (Array.isArray(value) ? value : value ? [value] : []).every((name) =>
+    /^[A-Za-z0-9_-]{1,100}(\.[A-Za-z0-9_-]{1,100}){0,9}$/.test(String(name)),
+  )
+    ? true
+    : "Use the names of fields, e.g. title or body.";
+
+export const ValidateGlossary = (value: unknown): true | string =>
+  !value || /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(String(value))
+    ? true
+    : "Use the ID of the glossary, as DeepL gives it.";
 
 /** Leaves nothing behind from a trigger type chosen before. */
 export const CleanTrigger = (
@@ -341,7 +475,7 @@ export const CleanTrigger = (
   const cleaned: Record<string, unknown> = { ...trigger };
   for (const field of Object.values(TRIGGER_FIELDS).flat()) {
     if (!used.includes(field)) {
-      cleaned[field] = field === "operations" ? [] : null;
+      cleaned[field] = ["operations", "languages"].includes(field) ? [] : null;
     }
   }
   return cleaned as Partial<PipelineTrigger>;
@@ -394,8 +528,9 @@ const ITEM_STEP_TYPES = [
   "ai",
   "file",
   "storage",
+  "lake",
 ];
-const STEP_TYPES = [...ITEM_STEP_TYPES, "forEach"];
+const STEP_TYPES = [...ITEM_STEP_TYPES, "forEach", "translate"];
 const PUBLICATION_TYPES = [
   "mzinga",
   "http",
@@ -467,9 +602,11 @@ export const ValidatePublications = (
     Array.isArray(list) &&
     list.some(
       (s) =>
-        ["http", "connector"].includes(s?.blockType) ||
+        ["http", "connector", "translate"].includes(s?.blockType) ||
         (s?.blockType === "file" && s.task === "save") ||
         (s?.blockType === "storage" && ["write", "delete"].includes(s.task)) ||
+        (s?.blockType === "lake" &&
+          (s.task === "load" || ChangesData(s.sql))) ||
         callsApi(s?.steps),
     );
   return count > 0 || callsApi(steps)

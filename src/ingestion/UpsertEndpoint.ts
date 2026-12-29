@@ -37,7 +37,7 @@ export type UpsertResponse = {
   results: ItemResult[];
 };
 
-type Item = Record<string, unknown> & { op?: unknown };
+export type Item = Record<string, unknown> & { op?: unknown };
 
 const errorBody = (message: string) => ({ errors: [{ message }] });
 
@@ -45,7 +45,7 @@ const isExternalId = (value: unknown): value is string | number =>
   (typeof value === "string" && value.trim() !== "") ||
   (typeof value === "number" && Number.isFinite(value));
 
-const errorMessage = (error: unknown): string => {
+export const errorMessage = (error: unknown): string => {
   const e = error as { message?: string; data?: unknown };
   const details = Array.isArray((e?.data as { errors?: unknown[] })?.errors)
     ? ` ${JSON.stringify((e.data as { errors: unknown[] }).errors)}`
@@ -94,10 +94,12 @@ type IndexState = { ready?: Promise<void>; failedAt?: number; error?: string };
  * apply, and each write has its own transaction.
  */
 export class UpsertEndpoint {
+  /** In the scope of the idempotency key, after the slug. */
+  protected readonly scope: string = "";
   private index: IndexState = {};
 
   constructor(
-    private readonly settings: IngestionSettings,
+    protected readonly settings: IngestionSettings,
     private readonly env: Record<string, unknown> = process.env,
   ) {}
 
@@ -234,7 +236,7 @@ export class UpsertEndpoint {
   }
 
   /** Unique index on the external id; values that aren't strings or numbers are left out. */
-  private EnsureIndex(req: PayloadRequest): Promise<void> {
+  protected EnsureIndex(req: PayloadRequest): Promise<void> {
     const state = this.index;
     if (
       state.failedAt &&
@@ -285,6 +287,14 @@ export class UpsertEndpoint {
       return;
     }
     const body = (req.body || {}) as { docs?: unknown; events?: unknown };
+    // An unknown language would otherwise be written as the default one.
+    const requested = req.query?.locale;
+    if (requested && !req.locale) {
+      res
+        .status(400)
+        .json(errorBody(`Not a language of this Mzinga: ${requested}.`));
+      return;
+    }
     const validation = this.Validate(body);
     if (typeof validation === "string") {
       res.status(400).json(errorBody(validation));
@@ -319,8 +329,12 @@ export class UpsertEndpoint {
     }
 
     const store = GetIdempotencyStore(req.payload, this.env);
-    const scope = `${this.settings.slug}:${ResolveOrigin(req.user)}`;
-    const claim = await store.Claim(scope, key, RequestHash(body));
+    const scope = `${this.settings.slug}:${this.scope}${ResolveOrigin(req.user)}`;
+    const claim = await store.Claim(
+      scope,
+      key,
+      RequestHash(requested ? { body, locale: requested } : body),
+    );
     if (claim.kind === "replay") {
       res.set("Idempotent-Replayed", "true");
       res.status(claim.response.status).json(claim.response.body);
@@ -356,7 +370,7 @@ export class UpsertEndpoint {
     res.status(200).json(result);
   }
 
-  private Validate(body: {
+  protected Validate(body: {
     docs?: unknown;
     events?: unknown;
   }): { docs: Item[]; events: EventMode } | string {
@@ -427,7 +441,7 @@ export class UpsertEndpoint {
     };
   }
 
-  private async RunItem(
+  protected async RunItem(
     req: PayloadRequest,
     item: Item,
     index: number,

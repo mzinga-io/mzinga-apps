@@ -44,7 +44,12 @@ export type ResolvedEventContext = {
   origin: string;
   hops: number;
   correlationId?: string;
+  /** Language of the request; ALL_LOCALES for every language. */
+  locale?: string;
 };
+
+/** The write concerns every language. */
+export const ALL_LOCALES = "all";
 
 const TOKEN = /^[A-Za-z0-9._:/@-]{1,128}$/;
 const MAX_HOPS_HEADER = 1000;
@@ -140,6 +145,25 @@ export const ResolveOrigin = (
   return `user:${user.id}`;
 };
 
+/**
+ * How a pipeline names itself in `X-Mzinga-Origin`, so that it isn't started
+ * by its own changes (K48).
+ */
+export const PipelineOrigin = (pipelineId: string): string =>
+  `pipeline/${pipelineId}`;
+
+/** False for callers without the `integration` role: ResolveOrigin drops their header. */
+export const IsFromPipeline = (origin: string, pipelineId: string): boolean =>
+  origin.startsWith("integration:") &&
+  origin.endsWith(`:${PipelineOrigin(pipelineId)}`);
+
+const localeOf = (locale: unknown): string | undefined =>
+  locale === "*"
+    ? ALL_LOCALES
+    : typeof locale === "string" && locale
+      ? locale
+      : undefined;
+
 const activeTraceId = (): string | undefined => {
   const traceId = trace.getActiveSpan()?.spanContext().traceId;
   return traceId && !/^0+$/.test(traceId) ? traceId : undefined;
@@ -147,14 +171,21 @@ const activeTraceId = (): string | undefined => {
 
 /** Event context of a hook call, from its `req` and `context` arguments. */
 export const ResolveEventContext = (args: {
-  req?: { user?: Caller | null; payloadAPI?: string; context?: unknown };
+  req?: {
+    user?: Caller | null;
+    payloadAPI?: string;
+    context?: unknown;
+    locale?: unknown;
+  };
   context?: unknown;
 }): ResolvedEventContext => {
   const contexts = [args.context, args.req?.context];
   const eventContext = (contexts
     .map((c) => (c as Record<string, unknown>)?.[EVENT_CONTEXT_KEY])
     .find(Boolean) || {}) as EventRequestContext;
+  const locale = localeOf(args.req?.locale);
   return {
+    ...(locale ? { locale } : {}),
     origin: ResolveOrigin(args.req?.user, eventContext, args.req?.payloadAPI),
     hops: eventContext.hops || 0,
     correlationId: eventContext.correlationId || activeTraceId(),

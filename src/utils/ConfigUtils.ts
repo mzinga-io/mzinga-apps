@@ -45,6 +45,8 @@ import {
 import { PIPELINE_PREVIEW_ENDPOINT } from "../pipelines/PipelinePreview";
 import { PIPELINE_RUN_ENDPOINTS } from "../pipelines/PipelineRunEndpoints";
 import { GetIngestionSettings } from "../ingestion/IngestionSettings";
+import { TranslationEndpoints } from "../translation/TranslationEndpoints";
+import { ChangeEndpoint } from "../ingestion/ChangeEndpoint";
 import { SaveFileEndpoint } from "../ingestion/SaveFileEndpoint";
 import { UpsertEndpoint } from "../ingestion/UpsertEndpoint";
 import type {
@@ -413,12 +415,13 @@ export class ConfigUtils {
           ...extendBaseCollection.admin,
           ..._extends.admin,
         };
-        if (_extends.safeAdminHidden) {
-          extendBaseCollection.admin.hidden = evaluateSafeFn(
-            _extends.safeAdminHidden,
-          );
-          delete _extends.safeAdminHidden;
+        // As JSON, `admin.hidden` can be a function in a text. Definitions are
+        // loaded with it in `safeAdminHidden` (DefinitionConfig).
+        const hidden = _extends.safeAdminHidden || _extends.admin?.hidden;
+        if (typeof hidden === "string" && hidden) {
+          extendBaseCollection.admin.hidden = evaluateSafeFn(hidden);
         }
+        delete _extends.safeAdminHidden;
         extendBaseCollection.fields = this.ToggleHiddenFields(
           extendBaseCollection.fields,
           _extends.hiddenFields,
@@ -681,6 +684,22 @@ export class ConfigUtils {
       ];
     }
   }
+  /** Adds POST /api/<slug>/change and /translation, for pipelines. */
+  private AttachChangeEndpoint(collection: CollectionConfig) {
+    const endpoints = Array.isArray(collection.endpoints)
+      ? collection.endpoints
+      : [];
+    if (
+      ArePipelinesEnabled(this.config.Env) &&
+      !endpoints.some((e) => e.path === "/change")
+    ) {
+      collection.endpoints = [
+        new ChangeEndpoint(collection.slug).ToEndpoint(),
+        ...TranslationEndpoints(collection.slug),
+        ...endpoints,
+      ];
+    }
+  }
   /** Adds POST /api/<slug>/save-file to collections with files, for pipelines. */
   private AttachSaveFileEndpoint(collection: CollectionConfig) {
     const endpoints = Array.isArray(collection.endpoints)
@@ -704,6 +723,7 @@ export class ConfigUtils {
    */
   AttachIngestionEndpoints(collections: CollectionConfig[]) {
     for (const collection of collections) {
+      this.AttachChangeEndpoint(collection);
       this.AttachSaveFileEndpoint(collection);
       this.AttachRunEndpoints(collection);
       const settings = GetIngestionSettings(collection);

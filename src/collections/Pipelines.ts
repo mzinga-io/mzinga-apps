@@ -1,3 +1,4 @@
+import type { CredentialUse } from "../pipelines/CredentialModel";
 import httpStatus from "http-status";
 import APIError from "mzinga/dist/errors/APIError";
 import ValidationError from "mzinga/dist/errors/ValidationError";
@@ -17,9 +18,11 @@ import PipelineActivationField, {
 } from "../components/fields/PipelineActivationField";
 import PipelineCredentialField from "../components/fields/PipelineCredentialField";
 import PipelineInputHelpField from "../components/fields/PipelineInputHelpField";
+import PipelineLanguagesField from "../components/fields/PipelineLanguagesField";
 import PipelineOperationField from "../components/fields/PipelineOperationField";
 import PipelineRunsField from "../components/fields/PipelineRunsField";
 import PipelineValuesField from "../components/fields/PipelineValuesField";
+import { ValidateDatabase, ValidateTable } from "../pipelines/Sql";
 import { CheckUrlPolicy } from "../events/subscriptions/SubscriptionModel";
 import {
   CollectionSlugField,
@@ -41,9 +44,16 @@ import {
 } from "../pipelines/connectors";
 import { CredentialProblems } from "../pipelines/PipelineCredentialCheck";
 import {
+  Formality,
+  ValidateFieldNames,
+  ValidateGlossary,
+  ValidateTargetLanguages,
   AI_TASKS,
   AiTask,
   StorageTask,
+  LakeTask,
+  LAKE_RESULTS,
+  LAKE_FILE_FORMATS,
   CleanTrigger,
   CONTENT_TYPES,
   CREATE_FORMATS,
@@ -83,11 +93,14 @@ import {
   ValidateAiClasses,
   ValidateAiFieldName,
   PIPELINES_SLUG,
+  RECORD_KEYS,
+  SAVE_AS,
   TRIGGER_TYPES,
   ValidateAmqpName,
   ValidateCredentialName,
   ValidateHeaderName,
   ValidateHeaderNameSyntax,
+  ValidateLanguages,
   ValidateHeaderValue,
   ValidateJsonata,
   ValidatePageNext,
@@ -103,6 +116,7 @@ import {
   ValidateTimezone,
 } from "../scheduler/CronSchedule";
 import { AccessUtils, Roles } from "../utils/AccessUtils";
+import { HelpField, HelpInList } from "../components/HelpLink";
 import { Slugs } from "./Slugs";
 
 const access = new AccessUtils();
@@ -320,7 +334,12 @@ export const ValidateTargetCollection = (
   args?: ValidateArgs,
 ): string | true => {
   const valid = ValidatePipelineCollection(value, args);
-  if (valid !== true || !args?.payload?.collections) {
+  if (
+    valid !== true ||
+    !args?.payload?.collections ||
+    // By Mzinga ID, every collection is possible.
+    args.siblingData?.findBy === "id"
+  ) {
     return valid;
   }
   const settings = GetIngestionSettings(
@@ -328,7 +347,7 @@ export const ValidateTargetCollection = (
   );
   return settings && !("error" in settings)
     ? true
-    : `"${value}" can't be written to by external ID: set custom.externalIdField in its definition.`;
+    : `"${value}" can't be written to by external ID: set custom.externalIdField in its definition, or find the record by its Mzinga ID.`;
 };
 
 /** Only while the step does one of these things. */
@@ -370,7 +389,7 @@ const forTrigger =
 
 /** `kind`: the credentials offered; "trigger" follows the trigger's type. */
 const credentialField = (
-  kind: "http" | "amqp" | "kafka" | "smtp" | "ai" | "storage" | "trigger",
+  kind: CredentialUse["kind"] | "trigger",
   required: boolean,
   description?: string,
   field: Partial<TextField> = {},
@@ -1135,10 +1154,297 @@ const actionSteps: Block[] = [
       } as Field,
     ],
   },
+  {
+    slug: "lake",
+    interfaceName: "PipelineLakeStep",
+    labels: { singular: "Data lake", plural: "Data lakes" },
+    fields: [
+      { name: "name", type: "text", required: true, maxLength: 120 },
+      stepCondition,
+      {
+        name: "task",
+        label: "What to do",
+        type: "select",
+        required: true,
+        defaultValue: "query",
+        options: [
+          { label: "Run a query", value: "query" },
+          { label: "Load rows into a table", value: "load" },
+        ] satisfies { label: string; value: LakeTask }[],
+        admin: {
+          description:
+            "The next step gets input, which is what this step got, and: rows; file; changed; or loaded.",
+        },
+      },
+      credentialField(
+        "lake",
+        true,
+        "Of Google Cloud (BigQuery), AWS (Athena), Alibaba Cloud (MaxCompute), Databricks, Microsoft Fabric or Trino: it says which one is used.",
+      ),
+      {
+        name: "database",
+        label: "Dataset, database, schema or project",
+        type: "text",
+        required: true,
+        validate: ValidateDatabase as any,
+        admin: {
+          description:
+            "One that the credential allows. Tables without another name in front are read here; in Fabric, write the schema in front. In Databricks and Trino with the catalog: main.sales.",
+        },
+      },
+      {
+        name: "sql",
+        label: "SQL",
+        type: "code",
+        validate: ((value: unknown, { siblingData }: any) =>
+          siblingData?.task !== "query" ||
+          (typeof value === "string" && value.trim())
+            ? true
+            : "This field is required.") as any,
+        admin: {
+          language: "sql",
+          description:
+            "One statement. Write :name where a value goes, never the value itself: SELECT * FROM orders WHERE country = :country AND id IN :ids. The credential says whether it may change data.",
+          condition: (_, step) => step?.task === "query",
+        },
+      },
+      {
+        ...optionalJsonata("values", "Values (JSONata)", ""),
+        admin: {
+          description:
+            'An object with a value for each :name, e.g. { "country": data.doc.country, "ids": rows.id }. A list becomes (1, 2, 3). Empty: all that this step gets.',
+          components: { Field: JsonataField },
+          condition: (_, step) => step?.task === "query",
+        },
+      } as Field,
+      {
+        name: "result",
+        label: "Rows go on as",
+        type: "select",
+        defaultValue: "rows",
+        options: [
+          { label: "A list, at most 1,000 rows", value: "rows" },
+          { label: "A CSV file", value: "csv" },
+          { label: "A file with one JSON object for each line", value: "json" },
+        ] satisfies { label: string; value: (typeof LAKE_RESULTS)[number] }[],
+        admin: {
+          description:
+            "Between two data lakes, use JSON: it goes by the names of the columns, whose order in a CSV file can change.",
+          condition: (_, step) => step?.task === "query",
+        },
+      },
+      {
+        name: "table",
+        type: "text",
+        validate: ((value: unknown, { siblingData }: any) =>
+          siblingData?.task === "load" ? ValidateTable(value) : true) as any,
+        admin: {
+          description: "It must be there already.",
+          condition: (_, step) => step?.task === "load",
+        },
+      },
+      {
+        name: "source",
+        label: "Load",
+        type: "select",
+        defaultValue: "rows",
+        options: [
+          { label: "A list", value: "rows" },
+          { label: "A file (only BigQuery)", value: "file" },
+        ],
+        admin: { condition: (_, step) => step?.task === "load" },
+      },
+      {
+        ...optionalJsonata("rows", "Rows (JSONata)", ""),
+        admin: {
+          description:
+            "A list of objects: the names of the columns, with their values. Empty: all that this step gets. At most 1,000, except in BigQuery.",
+          components: { Field: JsonataField },
+          condition: (_, step) =>
+            step?.task === "load" && step?.source !== "file",
+        },
+      } as Field,
+      {
+        ...optionalJsonata("file", "File (JSONata)", ""),
+        admin: {
+          description: "Empty: file, from the step before.",
+          components: { Field: JsonataField },
+          condition: (_, step) =>
+            step?.task === "load" && step?.source === "file",
+        },
+      } as Field,
+      {
+        name: "fileFormat",
+        type: "select",
+        defaultValue: "csv",
+        options: [
+          { label: "CSV, with the names in the first line", value: "csv" },
+          { label: "One JSON object for each line", value: "json" },
+          { label: "Parquet", value: "parquet" },
+        ] satisfies {
+          label: string;
+          value: (typeof LAKE_FILE_FORMATS)[number];
+        }[],
+        admin: {
+          condition: (_, step) =>
+            step?.task === "load" && step?.source === "file",
+        },
+      },
+      {
+        name: "replace",
+        label: "Replace the rows that are there",
+        type: "checkbox",
+        defaultValue: false,
+        admin: {
+          description: "Only BigQuery. Off: the rows are added.",
+          condition: (_, step) => step?.task === "load",
+        },
+      },
+    ],
+  },
 ];
+
+const translateStep: Block = {
+  slug: "translate",
+  interfaceName: "PipelineTranslateStep",
+  labels: { singular: "Translation", plural: "Translations" },
+  fields: [
+    { name: "name", type: "text", required: true, maxLength: 120 },
+    stepCondition,
+    pipelineCollection(
+      "The collection of the document. The API client of the pipelines needs a role that may change it. The next step gets { input, translations }: for each language, the fields that were written, and the ones that were left with the reason.",
+    ),
+    optionalJsonata(
+      "document",
+      "Document (JSONata)",
+      "The ID of the document. Empty: data.doc.id, the document of the event.",
+    ),
+    {
+      name: "from",
+      label: "From",
+      type: "text",
+      required: true,
+      validate: ((value: unknown, { config }: any) =>
+        value
+          ? ValidateLanguages([value], config?.localization?.localeCodes)
+          : "Choose a language.") as any,
+      admin: {
+        components: { Field: PipelineLanguagesField },
+        description:
+          "With an event, choose the same language in the trigger, so that only changes of these texts start the pipeline.",
+      },
+    },
+    {
+      name: "to",
+      label: "To",
+      type: "text",
+      hasMany: true,
+      required: true,
+      validate: ((value: unknown, { config, siblingData }: any) =>
+        ValidateTargetLanguages(
+          value,
+          siblingData?.from,
+          config?.localization?.localeCodes,
+        )) as any,
+      admin: { components: { Field: PipelineLanguagesField } },
+    },
+    credentialField(
+      "translate",
+      true,
+      "DeepL, or a provider for AI steps. The texts are sent there.",
+    ),
+    {
+      name: "fields",
+      type: "text",
+      hasMany: true,
+      validate: ValidateFieldNames as any,
+      admin: {
+        description:
+          "Optional. Only these fields, e.g. title, summary, body. Empty: every text that has languages. Addresses, code and choices are never translated.",
+      },
+    },
+    {
+      name: "saveAs",
+      label: "Save as",
+      type: "select",
+      defaultValue: "draft",
+      options: [
+        { label: "Draft, for a person to publish", value: "draft" },
+        { label: "Published", value: "publish" },
+        {
+          label: "As it is now: published stays published, a draft a draft",
+          value: "keep",
+        },
+      ] satisfies { label: string; value: (typeof SAVE_AS)[number] }[],
+      admin: {
+        description:
+          "For collections with drafts. Stories publish each language on its own. In other collections a draft has all languages: publishing it, here or by hand, publishes every change that it has.",
+      },
+    },
+    {
+      name: "replaceCorrections",
+      label: "Replace corrections too",
+      type: "checkbox",
+      defaultValue: false,
+      admin: {
+        description:
+          "Off: a text that a person wrote or corrected in the other language stays, also when the original changes.",
+      },
+    },
+    {
+      type: "collapsible",
+      label: "Style",
+      admin: { initCollapsed: true },
+      fields: [
+        {
+          name: "formality",
+          type: "select",
+          defaultValue: "default",
+          options: [
+            { label: "As DeepL chooses", value: "default" },
+            { label: "Formal", value: "more" },
+            { label: "Informal", value: "less" },
+          ] satisfies { label: string; value: Formality }[],
+          admin: {
+            description: "Only DeepL, in the languages where it is possible.",
+          },
+        },
+        {
+          name: "glossary",
+          label: "Glossary ID",
+          type: "text",
+          validate: ValidateGlossary as any,
+          admin: {
+            description:
+              "Only DeepL. Optional: names and words with a fixed translation.",
+          },
+        },
+        {
+          name: "model",
+          type: "text",
+          maxLength: 200,
+          admin: {
+            description:
+              "Only AI. One of the credential's models. Empty: the first of them.",
+          },
+        },
+        {
+          name: "instructions",
+          type: "textarea",
+          maxLength: 5000,
+          admin: {
+            description:
+              "Only AI. Optional, e.g. Use a friendly tone. Don't translate Mzinga.",
+          },
+        },
+      ],
+    },
+  ],
+};
 
 const steps: Block[] = [
   ...actionSteps,
+  translateStep,
   {
     slug: "forEach",
     interfaceName: "PipelineForEachStep",
@@ -1216,9 +1522,58 @@ const publications: Block[] = (
       fields: [
         {
           ...pipelineCollection(
-            "Creates or updates records by external ID. The result is one record or a list; each one needs the collection's external ID field.",
+            "The result is one record or a list. Each one needs the field that finds it: the collection's external ID field, or id.",
           ),
           validate: ValidateTargetCollection,
+        },
+        {
+          name: "findBy",
+          label: "Find the record by",
+          type: "select",
+          defaultValue: "externalId",
+          options: [
+            {
+              label: "External ID: changes the record, or creates it",
+              value: "externalId",
+            },
+            { label: "Mzinga ID: only changes it", value: "id" },
+          ] satisfies {
+            label: string;
+            value: (typeof RECORD_KEYS)[number];
+          }[],
+        },
+        {
+          name: "language",
+          type: "text",
+          validate: ((value: unknown, { config }: any) =>
+            ValidateLanguages(
+              value ? [value] : [],
+              config?.localization?.localeCodes,
+            )) as any,
+          admin: {
+            components: { Field: PipelineLanguagesField },
+            description:
+              "The language to write. Only the fields in the result change, and the other languages stay. Empty: the default language.",
+          },
+        },
+        {
+          name: "saveAs",
+          label: "Save as",
+          type: "select",
+          defaultValue: "keep",
+          options: [
+            {
+              label: "As it is now: published stays published, a draft a draft",
+              value: "keep",
+            },
+            { label: "Draft", value: "draft" },
+            { label: "Published", value: "publish" },
+          ] satisfies { label: string; value: (typeof SAVE_AS)[number] }[],
+          admin: {
+            condition: (_, siblingData) => siblingData?.findBy === "id",
+            description:
+              "For collections with drafts. Stories publish each language on its own. In other collections a draft has all languages: publishing it, here or by hand, publishes every change that it has.",
+          },
         },
       ],
     },
@@ -1340,6 +1695,7 @@ const Pipelines: CollectionConfig = {
   slug: PIPELINES_SLUG,
   labels: { singular: "Pipeline", plural: "Pipelines" },
   admin: {
+    components: { BeforeListTable: [HelpInList("pipelines")] },
     useAsTitle: "name",
     defaultColumns: ["name", "activation", "owner", "updatedAt"],
     group: "Pipelines",
@@ -1367,6 +1723,7 @@ const Pipelines: CollectionConfig = {
     afterRead: [AddActivation],
   },
   fields: [
+    HelpField("pipelines"),
     { name: "name", type: "text", required: true, maxLength: 120 },
     { name: "description", type: "textarea", maxLength: 2000 },
     {
@@ -1449,6 +1806,31 @@ const Pipelines: CollectionConfig = {
               : `Choose at least one of: ${EVENT_OPERATIONS.join(", ")}.`;
           }) as any,
           admin: { condition: triggerIs("event") },
+        },
+        {
+          name: "languages",
+          type: "text",
+          hasMany: true,
+          validate: forTrigger(["event"], (value, { config }) =>
+            ValidateLanguages(value, config?.localization?.localeCodes),
+          ) as any,
+          admin: {
+            condition: triggerIs("event"),
+            components: { Field: PipelineLanguagesField },
+            description:
+              "Starts only when one of these languages is saved. Empty: any language. Deleting a record always counts.",
+          },
+        },
+        {
+          name: "ownChanges",
+          label: "Also start on its own changes",
+          type: "checkbox",
+          defaultValue: false,
+          admin: {
+            condition: triggerIs("event"),
+            description:
+              "Normally a pipeline isn't started by what it writes itself. Other pipelines are.",
+          },
         },
         {
           name: "schedule",

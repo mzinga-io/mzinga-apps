@@ -191,6 +191,8 @@ describe("events v2 (EV1)", () => {
           context: { [EVENT_CONTEXT_KEY]: { hops: 3, correlationId: "c-9" } },
         }),
       ).toEqual({ origin: "user:u1", hops: 3, correlationId: "c-9" });
+      expect(ResolveEventContext({ req: { locale: "it" } }).locale).toBe("it");
+      expect(ResolveEventContext({ req: { locale: "*" } }).locale).toBe("all");
       expect(ResolveEventContext({})).toEqual({
         origin: "anonymous",
         hops: 0,
@@ -228,6 +230,17 @@ describe("events v2 (EV1)", () => {
         data,
       });
       expect(envelope.data).toBe(data);
+    });
+
+    it("has the language that was saved, when it is known", () => {
+      const build = (locale?: string) =>
+        BuildEnvelope({
+          type: "X",
+          data: {},
+          context: { origin: "system", hops: 0, locale },
+        });
+      expect(build("it").locale).toBe("it");
+      expect(build()).not.toHaveProperty("locale");
     });
 
     it("builds the subject from the first document with an id", () => {

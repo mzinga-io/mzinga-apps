@@ -4,6 +4,7 @@ import { AUDIT_LOG_SLUG, AUDIT_WRITE_CONTEXT } from "../../audit/AuditLog";
 import AuditLogFilters from "../../components/AuditLogFilters";
 import AuditActorCell from "../../components/fields/AuditActorCell";
 import { AccessUtils, Roles } from "../../utils/AccessUtils";
+import { HelpField, HelpInList } from "../../components/HelpLink";
 
 const canRead = ({ req }) =>
   Boolean(
@@ -33,7 +34,7 @@ const AuditLog: CollectionConfig = {
   },
   admin: {
     group: "Admin",
-    components: { BeforeListTable: [AuditLogFilters] },
+    components: { BeforeListTable: [HelpInList("audit-log"), AuditLogFilters] },
     useAsTitle: "action",
     defaultColumns: [
       "createdAt",
@@ -62,6 +63,7 @@ const AuditLog: CollectionConfig = {
     ],
   },
   fields: [
+    HelpField("audit-log"),
     {
       name: "action",
       type: "text",

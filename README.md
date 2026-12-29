@@ -22,7 +22,10 @@ Mzinga is built on [Mzinga Core](https://github.com/mzinga-io/mzinga-core), the 
 - **Single sign-on:** OIDC login (Zitadel, Keycloak or another provider) for the admin panel, plus bearer tokens and service accounts for applications.
 - **API clients:** application credentials with their own roles, separate from user accounts.
 - **Event-driven integration:** event subscriptions (no restart) to RabbitMQ and HTTP webhooks, CloudEvents envelope v2, guaranteed delivery through a transactional outbox.
-- **Pipelines (preview):** move and transform data between Mzinga and other systems without code, with [Kestra](https://kestra.io): events, schedules, RabbitMQ or Kafka start a run; steps transform data, call APIs, loop over lists and ask AI models. Off by default. See [Pipelines](#pipelines).
+- **Pipelines:** move and transform data between Mzinga and other systems without code, with [Kestra](https://kestra.io): events, schedules, RabbitMQ or Kafka start a run; steps transform data and files, call APIs, loop over lists, translate documents, ask AI models, and work with other systems: [work tools](#work-tools) such as Jira and GitHub, CRM and service desks such as Salesforce and ServiceNow, [cloud storage](#cloud-storage) and [data lakes](#data-lakes). Off by default. See [Pipelines](#pipelines).
+- **Languages:** contents in several languages, [each published on its own](#publishing-each-language-on-its-own), with optional [automatic translation](#translations).
+- **API description and SDK:** every instance describes its API in [OpenAPI](#api-description-openapi), custom entities included; a typed [TypeScript SDK](#typescript-sdk).
+- **Help pages:** the admin panel [explains](#help-pages) custom entities, access rules, pipelines and the rest of the administration, with samples.
 - **Real-time updates:** `MZINGA_MODE=realtime` pushes changes to Socket.IO clients, filtered by each client's own access.
 - **Scheduled tasks:** cron-style tasks fired by Mzinga itself.
 - **Audit log:** every change and administrative action, with its details.
@@ -304,6 +307,33 @@ With `AUDIT_LOG_STDOUT=true` (off by default; chart value `auditLog.stdout`), Mz
 - **Independent of `PAYLOAD_LOG_LEVEL`.**
 - **Personal data:** lines hold names or email addresses of users. Consider it for access to the aggregator and its retention.
 
+### Publishing each language on its own
+
+Stories are on a site only in the languages they are published in. A story that is published only in English isn't in the Italian list, its Italian address answers `404`, and as a related document only its ID is there.
+
+In the backoffice, choose the language at the top. **Publish Italian** publishes the texts of that language; changes in the others stay a draft. **Publish all languages** publishes every language that has a title. The sidebar shows the state of each language, and takes one off the site.
+
+A custom entity does the same with drafts, a localized field and this in its definition:
+
+```json
+{ "custom": { "publishByLanguage": true } }
+```
+
+| Request | Effect |
+| --- | --- |
+| `PATCH /api/stories/<id>?locale=it` with `"_status": "published"` | Publishes Italian |
+| the same with `&publish=all` | Publishes all languages with a title |
+| the same with `&publish=remove` | Takes Italian off the site; its text stays as a draft. The last language unpublishes the document |
+| `"_status": "draft"` without `draft=true` | Unpublishes every language |
+| `GET /api/stories/<id>/languages` | State of each language: `published`, `changed`, `draft` or `empty`. For logged-in users who may see versions |
+
+- **`publishedLanguages`** in each document says where it is published. Mzinga sets it.
+- **Shared content:** blocks, images, dates and other fields without a language are the same everywhere. They are published with the next language, whichever it is.
+- **A single missing text** still falls back to the default language.
+- **Who sees what:** the rule is for anonymous readers, and for logged-in users who only see published documents. A request with `locale=all` gets the document with the texts that are published.
+- **Documents from before 2.5** are on the site in the languages with a title, without a migration.
+- **Restoring a version** brings back the languages that it had.
+
 ### Restarting an instance
 
 The **Restart instance** button on the dashboard (admins) and `POST /api/management/v1/instances/restart` (management API, admins; `POST /api/admin/restart-instance` was removed in Mzinga apps 2.0) do a rolling restart of the tenant's Mzinga Deployments, the same as `kubectl rollout restart`: pods are replaced one at a time, so with two or more replicas there is no downtime. The response (`202`) carries an `operationId`, and every restart is recorded in the audit log.
@@ -409,7 +439,7 @@ Safeguards:
 
 - Rules never apply to callers with the `admin` role, and can't target `users`, `roles`, `api-clients` or `access-rules`, so admins can't be locked out.
 - **Preview the effect** on the rule form (or `POST /api/access-rules/preview` with the rule) shows the permission cells the rule would change, without saving.
-- Filters are checked on save by running them once against the collection: unknown fields or operators are refused. Filters use fixed values. For `readVersions`, use version paths: `{"version.isPrivate": {"equals": false}}`.
+- Filters are checked on save: their form and operators, and once against the collection for the names of the fields. A rule with a wrong filter that was saved by an older version still counts, but limits less than it should: the log names it. Filters use fixed values. For `readVersions`, use version paths: `{"version.isPrivate": {"equals": false}}`.
 - Read rules can't target a required, non-localized field without its own read rule: GraphQL declares it always present, so hiding it would break GraphQL responses (allowed when GraphQL is disabled).
 - Local API calls with `overrideAccess` (webhooks, seeds, migrations, scripts) skip access functions, so they skip rules too.
 
@@ -505,6 +535,19 @@ const { docs } = await mzinga.find("stories", { limit: 10 });
 ```
 
 The types hold only what that API client can use. `--check` fails in CI when they are out of date. See [TypeScript SDK](https://docs.mzinga.io/rest-api/sdk).
+
+## Help pages
+
+The backoffice has a help page for everything an administrator sets up. A link above each list and at the top of each form opens it:
+
+| Page | What it explains |
+|---|---|
+| Custom entities | The syntax of a definition, every type of field, and which changes need a restart |
+| Users, Roles, API clients, Access rules, Permissions | Who may do what; for access rules, filters with their effect on sample documents |
+| Audit log, Event subscriptions, Database indexes, Scheduled tasks | What they do and how to set them up |
+| Pipelines, Pipeline credentials, JSONata | Every option, how to sign in to each system step by step, and whole pipelines such as the automatic translation |
+
+They are at `/assets/help/<page>.html` on the backoffice, in English, and need no login. The texts are in `src/help/pages`: the unit tests check their samples against the real forms, so a change that makes a page wrong is noticed.
 
 ## Deployment modes
 
@@ -737,8 +780,8 @@ Environment variable subscriptions and UI subscriptions are combined. When both 
 - When the specified event occurs (e.g., the `lastExecution` field is updated), Mzinga sends a notification to the configured HTTP endpoint or publishes an event to RabbitMQ.
 - The payload includes details about the event, such as the data, document, operation type, and more.
 - RabbitMQ events are published to the `mzinga_events` topic exchange, with the `HOOKSURL_...` key as routing key. They are also routed to the durable `mzinga_events_durable` exchange.
-- If RabbitMQ is unreachable, the event is skipped and logged, and the write still succeeds. Publishing resumes when the connection is back.
-- HTTP notifications are sent once, without retries. Guaranteed delivery is planned.
+- Events go through the outbox by default, so Mzinga sends them again when RabbitMQ or an endpoint doesn't answer. See [Guaranteed delivery](#guaranteed-delivery-outbox).
+- With `HOOKS_V1_VIA_OUTBOX=false`, v1 notifications are sent once: when the target can't be reached, the event is skipped and logged, and the write still succeeds.
 
 ### Envelope v2 (default)
 
@@ -759,6 +802,7 @@ v2 sends a [CloudEvents 1.0](https://cloudevents.io/) event in structured mode, 
   "origin": "user:<id>",
   "hops": 0,
   "correlationid": "<correlation id>",
+  "locale": "it",
   "schemaversion": "2",
   "data": {
     "hook": {
@@ -780,6 +824,7 @@ v2 sends a [CloudEvents 1.0](https://cloudevents.io/) event in structured mode, 
 - **`origin`** says who caused the write: `user:<id>`, `apikey:<id>` (user API key), `apiclient:<name>`, `integration:<name>` (API client with the `integration` role), `anonymous`, or `system` (Local API). Only an `integration` API client can add to it, with the `X-Mzinga-Origin` header (`integration:<name>:<header>`).
 - **`hops` and loops:** a consumer that writes back to Mzinga because of an event sends `X-Mzinga-Hops: <hops + 1>` (and `X-Correlation-Id: <correlationid>`). When a write arrives with `hops` at or above `HOOKS_MAX_HOPS` (default `5`), its v2 events are skipped and a warning is logged. v1 events are always sent.
 - **`correlationid`** comes from `X-Correlation-Id`, otherwise from the OpenTelemetry trace, otherwise it is the event `id`.
+- **`locale`** (since 2.5) is the language that was saved, or `all` when the change has every language or deletes the document. It is absent when the language isn't known.
 
 ### Message samples: an alert, v1 and v2
 
@@ -1005,7 +1050,7 @@ Statuses: `pending`, `delivered`, `dead` (gave up after `OUTBOX_MAX_ATTEMPTS`), 
 
 - `BEFOREVALIDATE`, `BEFORECHANGE`, `AFTERCHANGE`, `AFTERREAD` (field-level)
 - `BEFOREOPERATION`, `BEFOREVALIDATE`, `BEFORECHANGE`, `AFTERCHANGE`, `BEFOREREAD`, `AFTERREAD`, `BEFOREDELETE`, `AFTERDELETE`, `AFTERERROR`, `BEFORELOGIN`, `AFTERLOGIN`, `AFTERLOGOUT`, `AFTERME`, `AFTERREFRESH`, `AFTERFORGOTPASSWORD` (collection-level)
-- `AFTERERROR` needs Mzinga core 1.1.0 or later (this app uses 1.2.0); core 1.0.5 and earlier reject `afterError` hooks on collections and ignore the subscription. It fires for errors returned by the REST API (not GraphQL), and its payload contains the error name and message.
+- `AFTERERROR` needs Mzinga core 1.1.0 or later (every 2.x version has it). It fires for errors returned by the REST API (not GraphQL), and its payload contains the error name and message.
 - Read hooks (`BEFOREREAD`, `AFTERREAD`) fire on every read, so use them sparingly.
 
 ---
@@ -1029,15 +1074,15 @@ The Helm chart's `time-based-executions` CronJob, which touched every task every
 
 ## Pipelines
 
-> **Preview, from Mzinga 2.3:** details can still change. Off by default: `kestra.enabled` in the Helm chart installs Kestra and sets `KESTRA_ENABLED=true` and the [other settings](#how-pipelines-run) on api and backoffice. Mzinga then adds the **Pipelines** collection (`/api/pipelines`). Without it, nothing changes.
+> Off by default: `kestra.enabled` in the Helm chart installs Kestra and sets `KESTRA_ENABLED=true` and the [other settings](#how-pipelines-run) on api and backoffice. Mzinga then adds the **Pipelines** collection (`/api/pipelines`). Without it, nothing changes.
 
 A pipeline says what starts a run, how the data is transformed and where the result goes. [Kestra](https://kestra.io) runs it; users only work in Mzinga.
 
 | Part | Choices |
 |---|---|
-| `trigger` | `event` (records created, updated or deleted in a collection), `schedule` (cron), `amqp` (queue), `kafka` (topic). Optional `condition`: a JSONata expression that must be true |
-| `steps` | Up to 20, one after the other: `jsonata` (a [JSONata](https://docs.jsonata.org) transformation), `http` (calls an API and passes the answer on), `connector` (a [work tool](#work-tools)), `ai` (asks an [AI model](#ai-steps)), `file` (works with [files](#files-in-pipelines)), `storage` (files in the [storage of a cloud](#cloud-storage)) or `forEach` (runs steps [for each item of a list](#for-each-item-of-a-list)) |
-| `publications` | Up to ten, or none when a step calls an API, saves a file or changes one in a cloud: `mzinga` (a collection with an [external ID](#bulk-upsert-by-external-id)), `http`, `amqp`, `kafka`, `email` |
+| `trigger` | `event` (records created, updated or deleted in a collection), `schedule` (cron), `amqp` (queue), `kafka` (topic). Events can be limited to some `languages`. Optional `condition`: a JSONata expression that must be true |
+| `steps` | Up to 20, one after the other: `jsonata` (a [JSONata](https://docs.jsonata.org) transformation), `http` (calls an API and passes the answer on), `connector` (a [work tool](#work-tools)), `ai` (asks an [AI model](#ai-steps)), `file` (works with [files](#files-in-pipelines)), `storage` (files in the [storage of a cloud](#cloud-storage)), `lake` (SQL in a [data lake](#data-lakes)) or `forEach` (runs steps [for each item of a list](#for-each-item-of-a-list)) |
+| `publications` | Up to ten, or none when a step calls an API, saves a file, changes one in a cloud or changes a data lake: `mzinga` ([a collection](#writing-to-mzinga)), `http`, `amqp`, `kafka`, `email` |
 | `onError` | Email addresses to notify |
 
 ```json
@@ -1077,8 +1122,28 @@ A pipeline says what starts a run, how the data is transformed and where the res
 - **Credentials** are referenced by name, see [below](#pipeline-credentials). Passwords and keys don't belong in a pipeline: URLs with a password and fixed headers such as `Authorization` are refused.
 - **No Kestra expressions:** `{{`, `{%` and `{#` are refused in every text, and spaces, tabs and line breaks in every URL.
 - **Time limit:** a transformation or condition may take one minute.
-- **Loops:** requests of a pipeline that starts on an event carry `X-Mzinga-Hops` and `X-Correlation-Id`. When they change something in Mzinga that starts the pipeline again, it stops at `HOOKS_MAX_HOPS`. A loop through RabbitMQ or Kafka isn't noticed: don't let a pipeline publish to what starts it.
+- **Languages:** with `languages`, an event starts the pipeline only when one of these languages was saved. A change of every language, and deleting a record, always count. The event has the language in `locale`.
+- **Loops:** a pipeline isn't started by its own changes, only by those of others, unless `ownChanges` is true. Mzinga recognises them by the API client of the pipelines, or by another one with the `integration` role in an API call. Requests of a pipeline that starts on an event also carry `X-Mzinga-Hops` and `X-Correlation-Id`: when pipelines start each other, or `ownChanges` is on, the loop stops at `HOOKS_MAX_HOPS`. A loop through RabbitMQ or Kafka isn't noticed: don't let a pipeline publish to what starts it.
 - **Versions:** the last 50 are kept. Restoring one brings back the definition; the owner and `enabled` stay as they are.
+
+### Writing to Mzinga
+
+The target `mzinga` writes the result, one record or a list, to a collection:
+
+| Setting | Choices |
+| --- | --- |
+| `findBy` | `externalId` (default): changes the record with this [external ID](#bulk-upsert-by-external-id), or creates it. `id`: changes the document with this Mzinga ID, in any collection, and never creates one |
+| `language` | The language to write, e.g. `it`. Empty: the default language |
+| `saveAs` | Only with `findBy: "id"`, in collections with drafts. `keep` (default): a published document stays published, and one with a draft gets a newer draft. `draft`: always a draft. `publish`: publishes the document |
+
+```json
+{ "blockType": "mzinga", "collectionSlug": "stories", "findBy": "id", "language": "it", "saveAs": "draft" }
+```
+
+- **Only the fields in the result change.** Other fields and other languages stay.
+- **Publishing** publishes only the language that is written, in stories and in collections with [`publishByLanguage`](#publishing-each-language-on-its-own). In other collections a draft has all languages: who publishes the document later, for example after a change in English, publishes the Italian draft with it.
+- **A published document must be complete** in the language that is written: when a required field is empty there, the run fails and names the field. Send all required fields, or save as a draft.
+- Through the API: `POST /api/<collection>/change?locale=it` with `{ "docs": [{ "id": "…", … }], "saveAs": "keep" }`, while pipelines are on. Up to 500 documents, a result for each, and safe to repeat with an `Idempotency-Key`, as for the [upsert](#bulk-upsert-by-external-id).
 
 ### Work tools
 
@@ -1106,10 +1171,24 @@ The step and the target **Work tool** hold ready-made operations. Choose the sys
 }
 ```
 
+Business systems work in the same way, from Mzinga 2.5:
+
+| System | Operations | Credential |
+| --- | --- | --- |
+| Salesforce (`salesforce`) | Find (SOQL), read, create, change and delete records of any object; create or change by external ID | `oauth2` with the client credentials flow, on your My Domain address |
+| HubSpot (`hubspot`) | Find, read, create, change and delete companies, contacts, deals, tickets and custom records; link two records | `bearer`: a service key, or the token of a private app |
+| Dynamics 365, Dataverse (`dynamics`) | Find (OData), read, create, change and delete rows of any table; create or change by alternate key | `oauth2` with Microsoft Entra; scope `https://<environment>/.default` |
+| ServiceNow (`serviceNow`) | Find (encoded query), read, create, change and delete records of any table; incidents; comments and work notes | `oauth2` with the client credentials grant, or `basic` |
+| Jira Service Management Cloud (`jiraService`) | Service desks, request types and their fields; find, read and create requests; comments; status; approvals | `basic`: email address and API token |
+
 - **The next step** gets the same as after an API call: `{ input, response: { status, headers, body } }`. Lists are read with all their pages, and `body` is then the list.
 - **The same rules** as for an API call apply: allowed servers, repeats, and secrets only in credentials. Data in an address stays inside its part of the path.
 - **Teams:** Microsoft lets only a signed-in person send through Graph, so a pipeline sends to a workflow with the trigger "When a Teams webhook request is received". Its address holds a secret: leave out `&sig=…` and put the value in the credential.
 - **Azure DevOps:** "Find work items" returns IDs only, and "Read work items" takes at most 200 of them. The comments use a preview version of Microsoft's API.
+- **Safe to repeat:** prefer "Create or change … by external ID" (Salesforce) or "by key" (Dynamics 365) to "Create": a run that is started again then doesn't make a second record.
+- **Texts in a search:** a value from your data becomes part of the search. Escape its quotes, `$replace($replace(name, "\\", "\\\\"), "'", "\\'")` for Salesforce and `$replace(name, "'", "''")` for Dynamics 365, or somebody else's text can change what is found.
+- **ServiceNow** can ignore a condition with a wrong field name, and then returns more records. Try a search before you use its result to change something.
+- **HubSpot** gives at most 10,000 records for one search.
 - **Something missing?** Use an API call. New operations are descriptions in `src/pipelines/connectors`.
 
 ### Files in pipelines
@@ -1184,6 +1263,43 @@ Every CSV file in a folder becomes documents of a collection:
 - **Errors** are repeated up to five times, for about a minute, also when a file doesn't exist. An attempt may take ten minutes.
 - **Size:** there is no limit for a file that is read. It goes through the disk of Kestra, so use `size` in a condition when files can be very large.
 - **Credentials:** see [below](#pipeline-credentials). They name the buckets that pipelines may use.
+
+### Data lakes
+
+The step **Data lake** runs SQL and loads rows. The type of its credential says where: `google` is BigQuery, `aws` is Athena, `alibaba` is MaxCompute; `databricks`, `fabric` (the warehouse of Microsoft Fabric) and `trino` are what they say. Tables of Iceberg, Delta Lake and Hudi are read and written through the system that knows them.
+
+`database` is the dataset, database or project whose tables need no other name in front. In Databricks and Trino it is a catalog with a schema: `main.sales`. In Fabric it is the schema for `load`; in SQL, write the schema in front of each table, because Fabric takes `dbo` when there is none.
+
+| `task` | What | The next step gets |
+| --- | --- | --- |
+| `query` | Runs one statement, `sql` | `rows`: a list. With `result` set to `csv` or `json`: `file`, as in [Files in pipelines](#files-in-pipelines). When the SQL changes data: `changed` |
+| `load` | Adds `rows`, a list of objects, to `table` | `loaded`: `{ table, rows }` |
+
+The orders of a customer, whenever the customer changes:
+
+```json
+{
+  "steps": [
+    {
+      "blockType": "lake", "name": "Orders", "task": "query", "credential": "warehouse", "database": "sales",
+      "sql": "SELECT id, total FROM orders WHERE customer = :customer AND status IN :open ORDER BY id LIMIT 100",
+      "values": "{ \"customer\": data.doc.code, \"open\": [\"new\", \"paid\"] }"
+    },
+    { "blockType": "jsonata", "name": "Summary", "expression": "{ \"customer\": input.data.doc.code, \"open\": $sum(rows.total) }" }
+  ],
+  "publications": [{ "blockType": "mzinga", "collectionSlug": "customer-summaries" }]
+}
+```
+
+- **Values:** write `:name` in the SQL and give the value in `values` (JSONata; without it, all that the step gets). A value is a text, a number, `true`, `false`, `null` or a list of them, and stays a value whatever is in it. A name without a value stops the step. The name of a table or column can't be a value.
+- **Dates** go as texts: `WHERE day >= CAST(:from AS DATE)`.
+- **What SQL may do:** `SELECT` and `WITH`; with a credential that may change data also `INSERT`, `UPDATE`, `DELETE` and `MERGE`. One statement for each step, only on the datasets of the credential, and no backslash between quotes. Create tables in the data lake itself. In MaxCompute, `UPDATE`, `DELETE` and `MERGE` need a transactional or Delta table; in Athena, an Iceberg table; in Trino, it depends on the connector.
+- **Fabric:** words that begin a statement of T-SQL, such as `USE` or `OPEN`, are refused, because T-SQL runs several statements without a `;`. When one is a name, write `[open]`. `true` and `false` become `1` and `0`.
+- **Many rows:** a list has at most 1,000 rows, otherwise the step fails instead of passing on a part. A file has no limit.
+- **CSV files** have the names of the columns in the first line. From Athena the columns can be in another order than in the query. Between two data lakes, use `json`: it goes by name.
+- **Loading:** BigQuery takes a list of any length, or with `source` set to `file` a file (`fileFormat`: `csv`, `json` or `parquet`; the columns of a CSV file go by position), and with `replace` the new rows take the place of all others. The others take at most 1,000 rows at once, through an `INSERT`: for more, write files with the step [Cloud storage](#cloud-storage).
+- **Errors:** a query that only reads is repeated up to five times. A change or a load is not, because it could be made twice. Each may take 30 minutes.
+- **Cost:** see `queryGigabytes` and `queryResults` in the [credentials](#pipeline-credentials).
 
 ### For each item of a list
 
@@ -1290,6 +1406,39 @@ The credential has the type `ai`: the provider, its key and the `models` that pi
 
 Only `admin` can set the address for `ollama` and `compatible`: it may be an internal server, and Kestra's block on internal addresses doesn't cover AI calls. `HOOKS_ALLOWED_URL_PATTERNS` counts for all providers.
 
+### Translations
+
+A step with `blockType: "translate"` writes a document in other languages, with [DeepL](https://developers.deepl.com/docs) or an AI. It keeps the layout, bold words, links and images.
+
+```json
+{
+  "name": "Stories into Italian",
+  "trigger": { "type": "event", "collectionSlug": "stories", "operations": ["create", "update"], "languages": ["en"] },
+  "steps": [
+    { "blockType": "translate", "name": "Italian", "collectionSlug": "stories", "from": "en", "to": ["it"], "credential": "deepl" }
+  ]
+}
+```
+
+| Setting | Choices |
+| --- | --- |
+| `from`, `to` | The language to read, and one to ten to write. Choose `from` in the trigger's `languages` too, so that only changes of these texts start the pipeline |
+| `credential` | Type `deepl`, or one for [AI steps](#ai-steps). The texts are sent there |
+| `document` | JSONata for the ID. Empty: `data.doc.id`, the document of the event |
+| `fields` | Names, e.g. `["title", "body"]`. Empty: every text, long text and rich text that has languages, also in blocks and lists |
+| `saveAs` | `draft` (default), `publish` or `keep`, as in [Writing to Mzinga](#writing-to-mzinga) |
+| `replaceCorrections` | `false` (default): a text that a person wrote or corrected stays, also when the original changes |
+| `formality`, `glossary` | Only DeepL: `more` or `less`, where the language has it; the ID of a glossary |
+| `model`, `instructions` | Only AI: one of the credential's models; what else it should know, e.g. names that stay as they are |
+
+- **Only what changed is translated.** Mzinga remembers which text it translated, and what it wrote. This saves cost and keeps the wording stable.
+- **Corrections** count for each text field; in a story, each column is one.
+- **Checked:** when a text, a link or a bold word is missing in the translation, the run fails and nothing is written.
+- **Never translated:** addresses, code, numbers and choices.
+- **The next step gets** `{ input, translations }`. Each translation has `language`, `written` with the names of the fields, and `left` with the fields that stayed and the `reason`: `corrected`, `unchanged`, or `changed` when somebody saved the original in the meantime.
+- **A machine makes mistakes:** let a person read the draft.
+- **At most** one million characters for each document and language.
+
 ### How pipelines run
 
 Mzinga turns each pipeline into a Kestra flow, about a second after you save it. Kestra's flows always follow Mzinga: changes made in Kestra are overwritten, and an empty Kestra gets all of them again.
@@ -1317,7 +1466,7 @@ In the backoffice, the pipeline form offers only the credentials that fit each p
 Under each JSONata field of the form:
 
 - **Try it** shows the result for sample data that you enter, or for the data of the last run. Kestra does the work, so the result is the one of a real run. It calls nothing, works before saving, and keeps no data. An expression may take ten seconds here.
-- **Help for JSONata** opens a page with explanations and samples: `/assets/help/jsonata.html` on the backoffice.
+- **Help for JSONata** opens a page with explanations and samples: `/assets/help/jsonata.html` on the backoffice. The [other help pages](#help-pages) explain the options, the sign-in to each system and whole samples.
 
 Through the API: `POST /api/pipelines/preview` with `{ "expression": "…", "data": … }`, for everyone who may create pipelines. The answer is `{ "ok": true, "result": …, "isEmpty": false }` or `{ "ok": false, "message": "…" }`.
 
@@ -1380,10 +1529,14 @@ The **Pipeline credentials** collection (`/api/pipeline-credentials`) holds what
 | `login` | A login request: every run sends `loginFields` to `loginUrl` and uses the token from the answer |
 | `amqp`, `kafka`, `smtp` | The connection to a broker or mail server |
 | `ai` | The key of an [AI provider](#ai-steps) |
-| `aws` | An access key, for S3 and Bedrock |
-| `google` | The key file of a service account, for Cloud Storage and Vertex AI |
+| `aws` | An access key, for S3, Athena and Bedrock |
+| `google` | The key file of a service account, for Cloud Storage, BigQuery and Vertex AI |
 | `azure-storage` | The key of a storage account, or a SAS token |
-| `alibaba` | An access key, for OSS |
+| `alibaba` | An access key, for OSS and MaxCompute |
+| `deepl` | The key of a DeepL account; `deeplPlan` is `free` or `pro` |
+| `databricks` | An access token, for the SQL warehouse at `host` and `httpPath` |
+| `fabric` | An app registration in Microsoft Entra ID (`tenantId`, `clientId`, client secret), for the warehouse `warehouseId` at `sqlEndpointId` |
+| `trino` | A user name, and a password if the server asks for one |
 
 For an API that gives a new token for a user name and password:
 
@@ -1411,9 +1564,14 @@ Pipelines then only name it: `"credential": "orders-api"`. With `"tokenIn": "hea
 - **Secret values are never stored in the database and never returned.** They go to the Kubernetes Secret that Kestra reads. `storedSecrets` says which ones have a value. Leave a secret out of an update to keep it.
 - **Saving a secret restarts Kestra**, which takes about a minute. Other changes don't.
 - **Servers:** a credential is only sent to its `hosts` (`api.example.com`, or `*.example.com` for the names below it); a pipeline that names another server is refused. Adding a server, or changing where a token is requested or which broker is used, needs the secrets again.
-- **Clouds:** `buckets` and `models` are the only ones that pipelines may use; an `aws` or `google` credential needs at least one of the two. Give the key no more rights than that. With `storageAddress`, an `aws` credential works with another server that speaks S3, such as MinIO; only `admin` can set it.
+- **Clouds:** `buckets` and `models` are the only ones that pipelines may use; an `aws` or `google` credential needs at least one of these or `datasets`. Give the key no more rights than that. With `storageAddress`, an `aws` credential works with another server that speaks S3, such as MinIO; only `admin` can set it.
+- **Data lakes:** `datasets` are the only datasets (BigQuery), databases (Athena), projects (MaxCompute) or schemas (Fabric: `dbo`; Databricks and Trino: `main.sales`) that pipelines may use, and `lakeAccess` says whether they may only `read` or also `change` data. Mzinga checks this in the SQL; views and functions in the data lake can read elsewhere, so give the account itself the same limits.
+  - BigQuery: a query that would read more than `queryGigabytes` (100 by default) fails without a cost.
+  - Databricks, Fabric and Trino: set limits for time and cost there.
+  - Trino: a password needs `tls`, with a certificate from a public authority.
+  - Athena: `queryResults` is the folder in S3 where it writes the rows, e.g. `s3://example-results/athena/`; let a rule of the bucket delete them. Kestra can't limit the cost of a query: do it in Athena's workgroup.
 - **Google:** from the key file, Mzinga keeps only what signing in needs, and always signs in at Google. Files for other kinds of accounts are refused.
-- **Internal servers:** only `admin` can name an internal server for `amqp`, `kafka` and `smtp`: a private address, a name without a domain, or one that ends with `.local`, `.internal` or `.svc`. Kestra's block on internal addresses covers HTTP only; the network policy of the Helm chart protects the rest.
+- **Internal servers:** only `admin` can name an internal server for `amqp`, `kafka`, `smtp` and `trino`: a private address, a name without a domain, or one that ends with `.local`, `.internal` or `.svc`. Kestra's block on internal addresses covers HTTP only; the network policy of the Helm chart protects the rest.
 - `HOOKS_ALLOWED_URL_PATTERNS` counts for every server of a credential, brokers and mail servers included.
 - `name` and `type` can't be changed. A credential that a pipeline uses can't be deleted (`409`).
 - Only where the [Helm chart](https://github.com/mzinga-io/helm-charts) installed Kestra (`kestra.enabled`): elsewhere saving a secret answers `501`. When Kubernetes refuses the change, the answer is `502` and nothing is saved.

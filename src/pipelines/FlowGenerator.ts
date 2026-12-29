@@ -1,3 +1,4 @@
+import { PipelineOrigin } from "../events/EventContext";
 import { ConnectorRequest, FindConnectorProblems } from "./connectors";
 import {
   AiProvider,
@@ -15,6 +16,8 @@ import {
   FormBody,
   OneFile,
 } from "./FileTasks";
+import { lakeStepTasks } from "./LakeTasks";
+import { translateTasks } from "./TranslateTasks";
 import {
   awsConnection,
   googleConnection,
@@ -238,6 +241,11 @@ const signIn = (id: string, credential?: CredentialDoc): SignIn => {
       };
     case "api-key":
       return { tasks: [], ...send(own("apiKey")) };
+    case "deepl":
+      return {
+        tasks: [],
+        headers: { authorization: `"DeepL-Auth-Key " ~ ${own("apiKey")}` },
+      };
     case "headers":
       return {
         tasks: [],
@@ -437,6 +445,8 @@ const httpTasks = (
 )`;
   const own: Record<string, string> = {
     ...auth.headers,
+    // Mzinga doesn't start a pipeline for its own changes.
+    "x-mzinga-origin": text(PipelineOrigin(context.pipelineId)),
     ...(context.correlation
       ? {
           "x-correlation-id": context.correlation,
@@ -813,6 +823,15 @@ const actionTasks = (
       correlation: context.correlation,
     });
   }
+  if (step.blockType === "lake") {
+    return lakeStepTasks(
+      step,
+      id,
+      from,
+      context.credentials.get(step.credential),
+      context.pipelineId,
+    );
+  }
   if (step.blockType === "storage") {
     return storageStepTasks(
       step,
@@ -831,7 +850,7 @@ const actionTasks = (
  * items only once: with its number, each one is different.
  */
 const forEachTasks = (
-  step: PipelineForEachStep,
+  step: Omit<PipelineForEachStep, "name" | "blockType">,
   id: string,
   from: string,
   context: Context,
@@ -915,7 +934,11 @@ const stepTasks = (
   const tasks = (own: string) =>
     step.blockType === "forEach"
       ? forEachTasks(step, own, from, context)
-      : actionTasks(step, own, from, context, item);
+      : step.blockType === "translate"
+        ? translateTasks(step, own, from, context, (batches, loop, list) =>
+            forEachTasks(batches, loop, list, context),
+          )
+        : actionTasks(step, own, from, context, item);
   if (!step.condition) {
     return tasks(id);
   }
@@ -1020,8 +1043,16 @@ const publicationTasks = (
           type: TYPE.upsert,
           url: settings.mzingaUrl,
           collection: publication.collectionSlug,
+          ...(publication.language ? { locale: publication.language } : {}),
+          ...(publication.findBy === "id"
+            ? {
+                byId: true,
+                saveAs: (publication.saveAs || "keep").toUpperCase(),
+              }
+            : {}),
           apiKey: `{{ ${secret(MZINGA_KEY_SECRET)} }}`,
           records: from,
+          origin: PipelineOrigin(context.pipelineId),
           idempotencyKey: `{{ ${key} }}`,
           ...(correlation
             ? {

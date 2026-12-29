@@ -10,9 +10,12 @@ import type {
   Field,
 } from "mzinga/types";
 import SecretValueField from "../components/fields/SecretValueField";
+import { ValidateDatasets } from "../pipelines/Sql";
 import { CheckUrlPolicy } from "../events/subscriptions/SubscriptionModel";
 import {
   AI_PROVIDERS,
+  DEEPL_SERVERS,
+  DeeplPlan,
   AiProvider,
   CleanCredential,
   CREDENTIAL_TYPES,
@@ -30,6 +33,12 @@ import {
   ValidateAiModels,
   ValidateBootstrapServers,
   ValidateBuckets,
+  ValidateDatabricksServer,
+  ValidateGuid,
+  ValidateHttpPath,
+  ValidateLakeScopes,
+  ValidateQueryResults,
+  ValidateSqlEndpoint,
   ValidateHosts,
   ValidateRegion,
   ValidateSendName,
@@ -48,6 +57,7 @@ import {
 import { AccessUtils, Roles } from "../utils/AccessUtils";
 import { MZingaLogger } from "../utils/MZingaLogger";
 import { SetOwner } from "./Pipelines";
+import { HelpField, HelpInList } from "../components/HelpLink";
 import { Slugs } from "./Slugs";
 
 const access = new AccessUtils();
@@ -338,17 +348,27 @@ const aiProvider = (value: unknown): true | string => {
 
 /** The tenant's list of allowed servers counts for the clouds' own ones too. */
 const cloudServers = ({ type, region, ...data }: any): true | string => {
-  const [storage, ai] = {
+  const [storage, ai, lake] = {
     aws: [
       `s3.${region}.amazonaws.com`,
       `bedrock-runtime.${region}.amazonaws.com`,
+      `athena.${region}.amazonaws.com`,
     ],
-    google: ["storage.googleapis.com", `${region}-aiplatform.googleapis.com`],
-    alibaba: [`oss-${region}.aliyuncs.com`],
+    google: [
+      "storage.googleapis.com",
+      `${region}-aiplatform.googleapis.com`,
+      "bigquery.googleapis.com",
+    ],
+    alibaba: [
+      `oss-${region}.aliyuncs.com`,
+      undefined,
+      `service.${region}.maxcompute.aliyun.com`,
+    ],
   }[type as "aws" | "google" | "alibaba"];
   return allowedServers(() => true)([
     ...(data.buckets?.length && !data.storageAddress ? [storage] : []),
     ...(data.models?.length && region && ai ? [ai] : []),
+    ...(data.datasets?.length ? [lake] : []),
   ]);
 };
 
@@ -410,6 +430,7 @@ const PipelineCredentials: CollectionConfig = {
   slug: PIPELINE_CREDENTIALS_SLUG,
   labels: { singular: "Pipeline credential", plural: "Pipeline credentials" },
   admin: {
+    components: { BeforeListTable: [HelpInList("pipeline-credentials")] },
     useAsTitle: "name",
     defaultColumns: ["name", "type", "owner", "secretsUpdatedAt"],
     group: "Pipelines",
@@ -430,6 +451,7 @@ const PipelineCredentials: CollectionConfig = {
     afterDelete: [RemoveCredentialSecrets],
   },
   fields: [
+    HelpField("pipeline-credentials"),
     {
       name: "name",
       type: "text",
@@ -474,10 +496,14 @@ const PipelineCredentials: CollectionConfig = {
         kafka: "Kafka connection",
         smtp: "Mail server",
         ai: "AI provider",
-        aws: "Amazon Web Services: S3, Bedrock",
-        google: "Google Cloud: Cloud Storage, Vertex AI",
+        aws: "Amazon Web Services: S3, Athena, Bedrock",
+        google: "Google Cloud: Cloud Storage, BigQuery, Vertex AI",
         "azure-storage": "Azure Blob Storage",
-        alibaba: "Alibaba Cloud: OSS",
+        alibaba: "Alibaba Cloud: OSS, MaxCompute",
+        deepl: "DeepL",
+        databricks: "Databricks",
+        fabric: "Microsoft Fabric: warehouse",
+        trino: "Trino",
       } satisfies Record<CredentialType, string>),
       admin: { description: "It can't be changed later." },
     },
@@ -529,6 +555,23 @@ const PipelineCredentials: CollectionConfig = {
         ["aws", "google"].includes(data?.type) && !value?.length
           ? true
           : ValidateAiModels(value),
+    ),
+    plain(
+      {
+        name: "deeplPlan",
+        label: "Account",
+        type: "select",
+        options: options({
+          free: "DeepL API Free: the key ends in :fx",
+          pro: "DeepL API Pro",
+        } satisfies Record<DeeplPlan, string>),
+      },
+      (value) => {
+        const server = DEEPL_SERVERS[value as DeeplPlan];
+        return server
+          ? allowedServers(() => true)(server)
+          : "This field is required.";
+      },
     ),
     plain({ name: "accountName", label: "Storage account" }, (value) => {
       const valid = typeof value === "string" && /^[a-z0-9]{3,24}$/.test(value);
@@ -609,6 +652,65 @@ const PipelineCredentials: CollectionConfig = {
     ),
     plain(
       {
+        name: "datasets",
+        label: "Data lake: datasets, databases, schemas or projects",
+        hasMany: true,
+        admin: {
+          description:
+            "The only ones that pipelines may use: datasets of BigQuery, databases of Athena, projects of MaxCompute, schemas of Fabric, and in Databricks and Trino a catalog with a schema, such as main.sales. Give the account there the same limits: they are the ones that hold.",
+        },
+      },
+      (value, data) => {
+        const scopes = ValidateLakeScopes(value, data?.type);
+        const valid = scopes === true ? ValidateDatasets(value) : scopes;
+        return valid === true &&
+          data?.type === "google" &&
+          data.datasets?.length
+          ? cloudServers(data)
+          : valid;
+      },
+    ),
+    plain(
+      {
+        name: "lakeAccess",
+        label: "Data lake: pipelines may",
+        type: "select",
+        defaultValue: "read",
+        options: options({ read: "Only read", change: "Read and change" }),
+      },
+      (value) => (value ? oneOf("read", "change")(value) : true),
+    ),
+    plain(
+      {
+        name: "queryGigabytes",
+        label: "BigQuery: most gigabytes for a query",
+        type: "number",
+        defaultValue: 100,
+        admin: {
+          description:
+            "BigQuery bills what a query reads. One that would read more fails, without a cost.",
+        },
+      },
+      (value, data) =>
+        !data?.datasets?.length ||
+        (typeof value === "number" && value > 0 && value <= 1_000_000)
+          ? true
+          : "Use a number from 0.01 to 1,000,000.",
+    ),
+    plain(
+      {
+        name: "queryResults",
+        label: "Athena: folder for the results",
+        admin: {
+          description:
+            "Athena writes the rows of every query here, e.g. s3://my-bucket/athena/. Let a rule of the bucket delete them. Set a limit for the cost in Athena's workgroup.",
+        },
+      },
+      (value, data) =>
+        value || data?.datasets?.length ? ValidateQueryResults(value) : true,
+    ),
+    plain(
+      {
         name: "hosts",
         label: "Servers",
         hasMany: true,
@@ -676,7 +778,7 @@ const PipelineCredentials: CollectionConfig = {
     ),
     plain({ name: "tokenUrl", label: "Token URL" }, signInUrl),
     plain({ name: "clientId", label: "Client ID" }, required),
-    secret("clientSecret", "Client secret", "oauth2"),
+    secret("clientSecret", "Client secret", "oauth2", "fabric"),
     plain({ name: "scope", label: "Scope" }, optional),
     plain({ name: "audience", label: "Audience" }, optional),
     plain(
@@ -691,7 +793,43 @@ const PipelineCredentials: CollectionConfig = {
       },
       oneOf("basic", "body"),
     ),
-    plain({ name: "host", label: "Server" }, allowedServers(ValidateServer)),
+    plain({ name: "host", label: "Server" }, (value, data) =>
+      allowedServers(
+        data?.type === "databricks" ? ValidateDatabricksServer : ValidateServer,
+      )(value),
+    ),
+    plain(
+      {
+        name: "httpPath",
+        label: "HTTP path",
+        admin: {
+          description:
+            "Of the SQL warehouse, in its connection details, e.g. /sql/1.0/warehouses/abc123.",
+        },
+      },
+      ValidateHttpPath,
+    ),
+    plain({ name: "tenantId", label: "Tenant ID" }, ValidateGuid),
+    plain(
+      {
+        name: "sqlEndpointId",
+        label: "SQL endpoint",
+        admin: {
+          description:
+            "The first part of the warehouse's SQL connection string, before .datawarehouse.fabric.microsoft.com.",
+        },
+      },
+      (value) => {
+        const valid = ValidateSqlEndpoint(value);
+        return valid === true
+          ? allowedServers(() => true)([
+              `${value}.datawarehouse.fabric.microsoft.com`,
+              "login.microsoftonline.com",
+            ])
+          : valid;
+      },
+    ),
+    plain({ name: "warehouseId", label: "Warehouse ID" }, ValidateGuid),
     plain({ name: "port", type: "number" }, port),
     plain({ name: "virtualHost", defaultValue: "/" }, optional),
     plain({ name: "tls", label: "TLS", type: "checkbox", defaultValue: true }),
@@ -741,10 +879,10 @@ const PipelineCredentials: CollectionConfig = {
         ? optional(value)
         : required(value),
     ),
-    secret("password", "Password", "basic", "amqp", "kafka", "smtp"),
+    secret("password", "Password", "basic", "amqp", "kafka", "smtp", "trino"),
     secret("storageKey", "Account key or SAS token", "azure-storage"),
-    secret("token", "Token", "bearer"),
-    secret("apiKey", "Key", "api-key", "ai"),
+    secret("token", "Token", "bearer", "databricks"),
+    secret("apiKey", "Key", "api-key", "ai", "deepl"),
     secretList(
       "secretHeaders",
       "Headers",

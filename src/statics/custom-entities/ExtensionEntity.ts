@@ -3,9 +3,6 @@ import { CollectionConfigWithExtends } from "../../types";
 const ExtensionEntity = {
   extends: {
     collection: "extendable-collection",
-    safeAdminHidden: `function (args) {
-        return !args.user?.roles?.includes("admin");
-      }`,
     access: {
       read: `function (args) {
         const { req } = args;

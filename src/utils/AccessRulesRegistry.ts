@@ -1,6 +1,12 @@
-import { ACCESS_RULES_SLUG, AccessRule, AccessRules } from "./AccessRules";
+import {
+  FindFilterProblem,
+  ACCESS_RULES_SLUG,
+  AccessRule,
+  AccessRules,
+} from "./AccessRules";
 import { FieldPaths } from "./FieldPaths";
 import { MZingaLogger } from "./MZingaLogger";
+import { ReadOrder } from "./TransactionUtils";
 
 const DEFAULT_REFRESH_INTERVAL_MS = 30_000;
 const STARTUP_ATTEMPTS = 3;
@@ -57,6 +63,7 @@ class Registry {
   private loaded: AccessRule[] = [];
   private index = new Map<string, AccessRule[]>();
   private installed = new Map<string, Installed>();
+  private order = new ReadOrder();
   private warned = new Set<string>();
   private timer: ReturnType<typeof setInterval> | undefined;
   private state: "idle" | "ready" | "failed" = "idle";
@@ -116,6 +123,14 @@ class Registry {
       if (errors.length) {
         this.warnOnce(`Rule "${rule.key}" isn't applied: ${errors.join(" ")}`);
         continue;
+      }
+      // Saved before this was checked. The rest of the filter still counts.
+      const problem =
+        rule.effect === "filter" ? FindFilterProblem(rule.where) : null;
+      if (problem) {
+        this.warnOnce(
+          `Rule "${rule.key}" doesn't limit as it should. Correct its filter: ${problem}`,
+        );
       }
       valid.push(rule);
       const key = keyOf(rule.collectionSlug, rule.operation, rule.field);
@@ -224,7 +239,11 @@ class Registry {
 
   /** With `req`, reads inside the transaction of that request. */
   async Refresh(payload: any, req?: any): Promise<void> {
+    const isNewest = this.order.Begin();
     const rules = await this.Load(payload, req);
+    if (!isNewest()) {
+      return;
+    }
     this.loaded = rules;
     this.SetRules(rules, payload?.config);
     this.state = "ready";

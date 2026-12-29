@@ -21,6 +21,11 @@ export type EventEnvelope = {
   origin: string;
   hops: number;
   correlationid: string;
+  /**
+   * Language that was saved, `all` when the save has every language. Absent when
+   * it isn't known.
+   */
+  locale?: string;
   schemaversion: string;
   data: unknown;
 };
@@ -71,6 +76,9 @@ export const BuildEnvelope = (options: {
   };
   if (options.subject) {
     envelope.subject = options.subject;
+  }
+  if (options.context.locale) {
+    envelope.locale = options.context.locale;
   }
   return envelope;
 };
