@@ -243,6 +243,11 @@ const resetWithoutLogin = async (
  * alone must not be enough: the person logs in afterwards.
  */
 const resetPassword = async (req: any, res: Response, next: any) => {
+  // Anything else could be read differently here and in core.
+  if (typeof req.body?.token !== "string") {
+    fail(res, 400, "The token is missing.");
+    return;
+  }
   if (!(await protectedAccountOf(req.payload, req.body?.token))) {
     next();
     return;
