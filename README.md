@@ -278,6 +278,28 @@ A role without capabilities grants nothing on its own: use it in custom entity `
 
 **Removed variables.** Mzinga apps 2.0 no longer reads `PAYLOAD_PUBLIC_ADDITIONAL_ROLES`, `PAYLOAD_PUBLIC_ADMIN_PANEL_ROLES`, `PAYLOAD_PUBLIC_CONTENT_WRITE_ROLES` or `PAYLOAD_PUBLIC_API_KEY_SELF_SERVICE_ROLES`: roles and their capabilities live only in the `roles` collection. Their values are copied there once, at the first start of 2.0 (see [Upgrading from 0.x](#upgrading-from-0x)), and a warning is logged while they're still set.
 
+### Second step at login
+
+People with a password in Mzinga can protect their account with a code: from an authenticator app (Google Authenticator, Microsoft Authenticator or any other that knows [RFC 6238](https://www.rfc-editor.org/rfc/rfc6238)), or by email. Logins with an external provider aren't touched: the provider has its own second step.
+
+- **Each person** turns it on in the own account, and gets ten recovery codes, good once each.
+- **Needs a second step at login** (`secondStepRequired`) on a [role](#roles-and-access), built-in ones too, makes it a must: who has none yet sets it up at the next login. Sessions that are open go on until they end.
+- **An administrator** can turn it off for a person who lost everything, on the form of the user.
+- Codes by email need a mail service (`SENDGRID_API_KEY`). Without it only the app is offered.
+- After five wrong codes the account waits for 15 minutes. Changing the second step needs the password and a code. A new password through the email link doesn't log in, so the mailbox alone isn't enough.
+- The secret of the app is encrypted with `MZINGA_SECRETS_KEY` (see [Event subscriptions](#event-subscriptions); without it, with a key made from `MZINGA_SECRET`). Of all codes only hashes are stored, in the MongoDB collection `mzinga_second_step`, which no API shows. **After a new `MZINGA_SECRET`** recovery codes don't work any more, and without `MZINGA_SECRETS_KEY` the apps don't either: set that key before you ask people to use an app.
+- [API clients](#api-clients-application-credentials) have no second step.
+
+**Your own login form.** `POST /api/users/login` answers `401` when more than the password is needed, with `errors[0].data.secondStep`:
+
+| Answer | What to do |
+|---|---|
+| `{ "needs": "code", "methods": ["app"] }` | Ask for the code, and send the login again with `secondStepCode` (a code of the app, of the mail, or a recovery code) |
+| `methods` has `email`, and no `sent` | Send the login again with `"secondStepMail": true` to have a code sent by email |
+| `{ "needs": "setup", "setupTicket": "…" }` | The role needs it and it isn't set up: send the person to the login page of the backoffice, or use `POST /api/users/second-step/start` (`setupTicket`, `method`) and `/confirm` (`setupTicket`, `method`, `code`), and log in again with the `secondStepTicket` of the answer |
+
+In GraphQL, send the code in the header `x-mzinga-second-step`. A status `429` means too many wrong codes.
+
 ### Audit log
 
 Mzinga records changes to every collection, logins and operations in the **Audit log** collection (Admin group, `audit-log`). Nobody can create, change or delete entries through the API, GraphQL or the backoffice, admins included: only Mzinga writes them.

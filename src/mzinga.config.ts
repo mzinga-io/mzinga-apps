@@ -16,6 +16,10 @@ import Icon from "./components/graphics/Icon";
 import Logo from "./components/graphics/Logo";
 import ConnectAssistantView from "./components/views/ConnectAssistantView";
 import ConnectSystemView from "./components/views/ConnectSystemView";
+import LoginView from "./components/views/LoginView";
+import SecondStepView from "./components/views/SecondStepView";
+import { SecondStepMutations } from "./secondStep/SecondStep";
+import { SECOND_STEP_PATH } from "./secondStep/SecondStepModel";
 import { CONNECT_PATH } from "./pipelines/setup/SetupGuides";
 import ApiDocsNavLink from "./components/views/ApiDocsNavLink";
 import PermissionsNavLink from "./components/views/PermissionsNavLink";
@@ -173,6 +177,13 @@ const config = {
         },
         // A credential, or `new/<guide>`, follows in the address.
         ConnectSystem: { Component: ConnectSystemView, path: CONNECT_PATH },
+        // In the place of core's page: it also asks for the second step.
+        Login: { Component: LoginView, path: "/login", exact: true },
+        SecondStep: {
+          Component: SecondStepView,
+          path: SECOND_STEP_PATH,
+          exact: true,
+        },
         // The ID of the request follows.
         ConnectAssistant: {
           Component: ConnectAssistantView,
@@ -230,6 +241,7 @@ const config = {
             [path.resolve(__dirname, "pipelines/PipelinePreview")]: false,
             // The MCP server and its SDK: server only.
             [path.resolve(__dirname, "mcp/McpEndpoint")]: false,
+            [path.resolve(__dirname, "secondStep/SecondStep")]: false,
             [path.resolve(__dirname, "mcp/signin/SignInEndpoints")]: false,
             payload: path.resolve("./node_modules/mzinga"),
           },
@@ -269,6 +281,9 @@ const config = {
     outputFile: path.resolve(__dirname, "payload-types.ts"),
   },
   graphQL: {
+    ...(typeof window === "undefined"
+      ? { mutations: SecondStepMutations as any }
+      : {}),
     schemaOutputFile: path.resolve(__dirname, "generated-schema.graphql"),
     disable:
       Env.GRAPHQL_DISABLE || !ServeModes.ServesHttpApi(serveMode) || false,
