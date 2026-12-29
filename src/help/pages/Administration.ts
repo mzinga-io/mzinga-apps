@@ -56,6 +56,20 @@ export const USERS_HELP: HelpContent = {
       ],
     },
     {
+      id: "second-step",
+      title: "A second step at login",
+      intro:
+        "With it, a password alone isn't enough: the person also enters a code from their phone or their mail. For people who log in with an external provider, set it up there.",
+      points: [
+        "**Turn it on for yourself:** open your account (top right), and in **Second step at login** click **Set it up**. The page shows every step.",
+        "**The app is better than email.** Use Google Authenticator, Microsoft Authenticator or another one. Who can read your mail can also reset your password, so codes by email protect you less.",
+        "**Keep the recovery codes** where you keep your passwords. Each one lets you in once, when the phone isn't there.",
+        "**Make everybody use it:** in Admin > Roles, turn on **Needs a second step at login**. Who has none yet sets it up at the next login. Whoever is logged in stays logged in.",
+        "**Somebody lost the phone and the codes?** An administrator opens the user and clicks **Turn off**. Check first that it is really that person who asks. After it, they set it up again.",
+        "After five wrong codes, the account waits for a quarter of an hour.",
+      ],
+    },
+    {
       id: "leave",
       title: "When somebody leaves",
       points: [
@@ -110,7 +124,8 @@ export const ROLES_HELP: HelpContent = {
     {
       id: "built-in",
       title: "Roles that are always there",
-      intro: "They can't be changed or deleted.",
+      intro:
+        "They can't be changed or deleted. Only **Needs a second step at login** can be turned on and off.",
       table: {
         head: ["Role", "Can do", "Opens the backoffice"],
         rows: [

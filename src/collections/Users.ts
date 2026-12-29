@@ -8,6 +8,12 @@ import { RolesUtils } from "../utils/RolesUtils";
 import { Media } from "./Media";
 import { Slugs } from "./Slugs";
 import { HelpField, HelpInList } from "../components/HelpLink";
+import SecondStepField from "../components/fields/SecondStepField";
+import {
+  AskSecondStep,
+  ForgetSecondStep,
+  SecondStepEndpoints,
+} from "../secondStep/SecondStep";
 const Env = ConfigLoader?.LoadEnv() || {};
 export const UserApiKeysEnabled = EnvUtils.GetAsBoolean(
   Env["PAYLOAD_PUBLIC_USER_API_KEYS_ENABLED"],
@@ -50,6 +56,11 @@ const UserApiKeyFields: Field[] = [
   },
 ];
 const collectionUtils = new CollectionUtils(Slugs.Users);
+const HasOwnPasswords = !EnvUtils.GetAsBoolean(
+  Env["PAYLOAD_PUBLIC_DISABLE_LOCAL_STRATEGY"],
+);
+// The browser has no use for the server's part.
+const secondStep = HasOwnPasswords && typeof window === "undefined";
 const Users: CollectionConfig = {
   slug: Slugs.Users,
   auth: {
@@ -74,8 +85,21 @@ const Users: CollectionConfig = {
     // auto-created by SSO.
     admin: access.GetCanAccessAdminPanel,
   },
+  endpoints: secondStep ? SecondStepEndpoints : [],
+  hooks: secondStep
+    ? { beforeLogin: [AskSecondStep], afterDelete: [ForgetSecondStep] }
+    : {},
   fields: [
     HelpField("users"),
+    ...(HasOwnPasswords
+      ? [
+          {
+            name: "secondStep",
+            type: "ui",
+            admin: { components: { Field: SecondStepField } },
+          } as Field,
+        ]
+      : []),
     // Only with user API keys on: without useAPIKey, core adds no key
     // fields and these would become plain fields.
     ...(UserApiKeysEnabled ? UserApiKeyFields : []),
