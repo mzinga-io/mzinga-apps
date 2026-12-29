@@ -1,12 +1,10 @@
 import type { ServeMode } from "../utils/ServeMode";
 
 /**
- * Settings of the MCP servers (decisions MCP1 to MCP8). Also bundled in the
+ * Settings of the MCP server (decisions MCP1 to MCP11). Also bundled in the
  * admin UI, through the API clients: keep it free of Node imports.
  */
 export const MCP_PATH = "/mcp";
-
-export type McpServerKind = "public" | "backoffice";
 
 /** What an API client may do through MCP, on top of its roles (MCP5). */
 export const MCP_LEVELS = [
@@ -23,18 +21,9 @@ const isOn = (value: string | undefined): boolean =>
   ["true", "1"].includes((value || "").trim().toLowerCase());
 
 export const McpSettings = {
-  /**
-   * The server this process has, if any: the public one next to the frontend
-   * API, the other one in the backoffice. Both are off by default (MCP4).
-   */
-  ServerFor(mode: ServeMode, env: Env): McpServerKind | null {
-    if (mode === "api") {
-      return isOn(env.MCP_PUBLIC_ENABLED) ? "public" : null;
-    }
-    if (mode === "backoffice") {
-      return isOn(env.MCP_BACKOFFICE_ENABLED) ? "backoffice" : null;
-    }
-    return null;
+  /** Only in the backoffice, and off by default (MCP4, MCP11). */
+  IsOn(mode: ServeMode, env: Env): boolean {
+    return mode === "backoffice" && isOn(env.MCP_BACKOFFICE_ENABLED);
   },
 
   /** Web pages that may call the server: Mzinga's own address and MCP_ALLOWED_ORIGINS. */

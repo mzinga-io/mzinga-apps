@@ -1,6 +1,5 @@
 import { createMcpHandler } from "@modelcontextprotocol/server";
 import { toNodeHandler } from "@modelcontextprotocol/node";
-import type { OpenAPIDocument } from "@mzinga/openapi";
 import type { Response } from "express";
 import type { Endpoint } from "mzinga/config";
 import type { PayloadRequest } from "mzinga/types";
@@ -14,15 +13,8 @@ import { AddAdministrationTools } from "./AdministrationTools";
 import { DescribeApi } from "./ApiStructure";
 import { AddHelpTools } from "./HelpTools";
 import { MCP_PATH, McpSettings } from "./McpSettings";
-import {
-  type BackofficeCaller,
-  CreateBackofficeServer,
-  CreatePublicServer,
-} from "./McpServers";
+import { type BackofficeCaller, CreateBackofficeServer } from "./McpServers";
 import { AddPipelineTools } from "./PipelineTools";
-
-/** The public description is the same for everyone: made once in this time. */
-export const PUBLIC_DESCRIPTION_MS = 10_000;
 
 const fail = (res: Response, status: number, message: string) =>
   res
@@ -93,27 +85,14 @@ const serve = async (
   }
 };
 
-/** `/api/mcp`, when this process has an MCP server. */
+/** `/api/mcp`, when this process has the MCP server. */
 export const McpEndpoints = (
   mode: ServeMode,
   env: Record<string, string | undefined>,
 ): Endpoint[] => {
-  const kind = McpSettings.ServerFor(mode, env);
-  if (!kind) {
+  if (!McpSettings.IsOn(mode, env)) {
     return [];
   }
-  let publicDescription: Promise<OpenAPIDocument> | null = null;
-  let publicUntil = 0;
-  const describePublic = (req: PayloadRequest) => {
-    if (!publicDescription || Date.now() >= publicUntil) {
-      publicUntil = Date.now() + PUBLIC_DESCRIPTION_MS;
-      publicDescription = DescribeApi(req, "anonymous");
-      publicDescription.catch(() => {
-        publicDescription = null;
-      });
-    }
-    return publicDescription;
-  };
 
   const post = async (req: PayloadRequest, res: Response) => {
     res.set("Cache-Control", "no-store");
@@ -127,18 +106,11 @@ export const McpEndpoints = (
       fail(res, 403, "This origin isn't allowed");
       return;
     }
-    if (kind === "public") {
-      // Credentials are ignored: everyone gets the anonymous view (MCP7).
-      await serve(req, res, () =>
-        CreatePublicServer(() => describePublic(req)),
-      );
-      return;
-    }
     const caller = callerOf(req, res);
     if (caller) {
       await serve(req, res, () =>
         CreateBackofficeServer(
-          () => DescribeApi(req, "same"),
+          () => DescribeApi(req),
           caller,
           (server) => {
             AddHelpTools(server, req);

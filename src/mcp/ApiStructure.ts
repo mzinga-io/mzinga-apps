@@ -1,11 +1,8 @@
 import { createOpenAPIDocument, type OpenAPIDocument } from "@mzinga/openapi";
 import { getAccessResults } from "mzinga/auth";
 import type { PayloadRequest } from "mzinga/types";
-import { API_CLIENTS_SLUG } from "../utils/ApiClientKeys";
 
 const TITLE = "Mzinga content API";
-/** Internal collections, which an anonymous caller has no use for. */
-const NOT_PUBLIC = [API_CLIENTS_SLUG, "payload-preferences"];
 const METHODS = ["get", "post", "put", "patch", "delete"];
 const SCHEMA_REF = /^#\/components\/([^/]+)\/([^/]+)$/;
 
@@ -19,22 +16,11 @@ export type EntitySummary = {
  * The request the permissions are computed for. Its body is the MCP message,
  * which access functions would take for the data of a document.
  */
-export const RequestOf = (
-  req: PayloadRequest,
-  caller: "anonymous" | "same",
-): PayloadRequest =>
+export const RequestOf = (req: PayloadRequest): PayloadRequest =>
   Object.create(req, {
     body: { value: undefined, writable: true },
     query: { value: {}, writable: true },
     context: { value: {}, writable: true },
-    ...(caller === "anonymous"
-      ? {
-          user: { value: null, writable: true },
-          headers: { value: {}, writable: true },
-          rawHeaders: { value: [], writable: true },
-          cookies: { value: {}, writable: true },
-        }
-      : {}),
   });
 
 type EntityAccess = Record<string, { permission?: boolean } | undefined>;
@@ -69,16 +55,12 @@ const withAllowedEndpoints = <
  */
 export const DescribeApi = async (
   req: PayloadRequest,
-  caller: "anonymous" | "same",
 ): Promise<OpenAPIDocument> => {
-  const permissions = await getAccessResults({ req: RequestOf(req, caller) });
+  const permissions = await getAccessResults({ req: RequestOf(req) });
   const { config, db } = req.payload;
-  const anonymous = caller === "anonymous";
   return createOpenAPIDocument(
     {
       ...config,
-      // Endpoints outside collections have no permissions to look at.
-      endpoints: anonymous ? [] : config.endpoints,
       collections: config.collections.map((collection) =>
         withAllowedEndpoints(
           collection,
@@ -96,7 +78,6 @@ export const DescribeApi = async (
       info: { title: TITLE },
       defaultIDType: db.defaultIDType,
       permissions,
-      ...(anonymous ? { exclude: NOT_PUBLIC } : {}),
     },
   );
 };
