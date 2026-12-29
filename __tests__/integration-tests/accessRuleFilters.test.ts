@@ -19,7 +19,9 @@ const call = async (method: string, path: string, body?: unknown) => {
     },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
-  return { status: res.status, json: (await res.json()) as any };
+  // A collection that isn't registered yet answers with an HTML page.
+  const json = (await res.json().catch(() => undefined)) as any;
+  return { status: res.status, json };
 };
 
 /** `where[or][0][country][equals]=ch` */
@@ -49,6 +51,7 @@ describe("filters in the help of access rules", () => {
       },
       _status: "published",
     });
+    expect(created.status).toBe(201);
     id = created.json.doc.id;
     for (let i = 0; i < 40; i++) {
       if ((await call("GET", `/${slug}?limit=1`)).status === 200) break;
