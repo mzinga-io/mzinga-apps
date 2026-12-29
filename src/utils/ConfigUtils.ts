@@ -415,12 +415,13 @@ export class ConfigUtils {
           ...extendBaseCollection.admin,
           ..._extends.admin,
         };
-        if (_extends.safeAdminHidden) {
-          extendBaseCollection.admin.hidden = evaluateSafeFn(
-            _extends.safeAdminHidden,
-          );
-          delete _extends.safeAdminHidden;
+        // As JSON, `admin.hidden` can be a function in a text. Definitions are
+        // loaded with it in `safeAdminHidden` (DefinitionConfig).
+        const hidden = _extends.safeAdminHidden || _extends.admin?.hidden;
+        if (typeof hidden === "string" && hidden) {
+          extendBaseCollection.admin.hidden = evaluateSafeFn(hidden);
         }
+        delete _extends.safeAdminHidden;
         extendBaseCollection.fields = this.ToggleHiddenFields(
           extendBaseCollection.fields,
           _extends.hiddenFields,

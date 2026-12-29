@@ -92,9 +92,12 @@ export const ValidateDefinition = async <T extends DefinitionData>(
       400,
     );
   }
-  const transformed = utils.TransformCollection(payload.config, {
-    ...json,
-  } as any);
+  // An extension changes the collection it extends: here, only copies.
+  const collections = (payload.config.collections || []).map((c) => ({ ...c }));
+  const transformed = utils.TransformCollection(
+    { ...payload.config, collections } as typeof payload.config,
+    JSON.parse(JSON.stringify(json)),
+  );
   const { warning } = await collectionSchema.validateAsync(transformed, {
     abortEarly: false,
     allowUnknown: false,
