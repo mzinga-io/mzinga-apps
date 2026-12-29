@@ -149,20 +149,14 @@ const post = (url: string, headers: Record<string, string> = {}) =>
   });
 
 describe("MCP settings", () => {
-  it("is off by default, and one server for each mode", () => {
+  it("is off by default, and only in the backoffice", () => {
     const on = { MCP_PUBLIC_ENABLED: "true", MCP_BACKOFFICE_ENABLED: "true" };
     for (const mode of ["api", "backoffice", "realtime"] as const) {
       expect(McpEndpoints(mode, {})).toEqual([]);
     }
-    expect(McpSettings.ServerFor("api", on)).toBe("public");
-    expect(McpSettings.ServerFor("backoffice", on)).toBe("backoffice");
-    expect(McpSettings.ServerFor("realtime", on)).toBeNull();
-    expect(
-      McpSettings.ServerFor("api", { MCP_BACKOFFICE_ENABLED: "1" }),
-    ).toBeNull();
-    expect(
-      McpSettings.ServerFor("backoffice", { MCP_PUBLIC_ENABLED: "1" }),
-    ).toBeNull();
+    expect(McpEndpoints("backoffice", on)).not.toEqual([]);
+    expect(McpEndpoints("api", on)).toEqual([]);
+    expect(McpEndpoints("realtime", on)).toEqual([]);
   });
 
   it("gives no access to a client without a level, or with an unknown one", () => {
@@ -173,142 +167,7 @@ describe("MCP settings", () => {
   });
 });
 
-describe("Public MCP server", () => {
-  let server: Awaited<ReturnType<typeof start>>;
-  beforeAll(async () => {
-    server = await start("api", { MCP_PUBLIC_ENABLED: "true" });
-  });
-  afterAll(() => server.stop());
-  beforeEach(() => {
-    find.mockClear();
-    seen.length = 0;
-  });
-
-  it("has only the tools that describe the API", async () => {
-    const client = await connect(server.url);
-    const { tools } = await client.listTools();
-    expect(tools.map((t) => t.name).sort()).toEqual([
-      "describe_collection",
-      "get_openapi",
-      "list_collections",
-    ]);
-    expect(tools.every((t) => t.annotations?.readOnlyHint)).toBe(true);
-    await client.close();
-  });
-
-  it("lists what an anonymous caller can use, and nothing else", async () => {
-    const client = await connect(server.url);
-    const { value } = await call(client, "list_collections");
-    expect(value.collections.map((c: any) => c.name)).toEqual([
-      "forms",
-      "stories",
-    ]);
-    const stories = value.collections.find((c: any) => c.name === "stories");
-    expect(new Set(stories.operations.map((o: any) => o.method))).toEqual(
-      new Set(["GET"]),
-    );
-    await client.close();
-  });
-
-  it("describes the fields an anonymous caller can read", async () => {
-    const client = await connect(server.url);
-    const { text } = await call(client, "describe_collection", {
-      name: "stories",
-    });
-    expect(text).toContain('"title"');
-    expect(text).not.toContain('"notes"');
-    expect(text).not.toContain('"internal"');
-    expect(text).not.toContain("salaries");
-    await client.close();
-  });
-
-  it("leaves out endpoints that a collection adds, when the caller can't use them", async () => {
-    const client = await connect(server.url);
-    const { value } = await call(client, "get_openapi");
-    expect(
-      Object.keys(value.paths).filter((p) => p.includes("byslug")),
-    ).toEqual(["/stories/byslug/{slug}"]);
-    await client.close();
-  });
-
-  it("leaves out internal collections", async () => {
-    const client = await connect(server.url);
-    const { text } = await call(client, "get_openapi");
-    expect(text).not.toContain("/payload-preferences");
-    await client.close();
-  });
-
-  it("answers the same for a collection that is closed and one that doesn't exist", async () => {
-    const client = await connect(server.url);
-    const closed = await call(client, "describe_collection", {
-      name: "salaries",
-    });
-    const missing = await call(client, "describe_collection", {
-      name: "nothing",
-    });
-    expect(closed.error).toBe(true);
-    expect(closed).toEqual(missing);
-    await client.close();
-  });
-
-  it("ignores every credential", async () => {
-    // Not from the memory of the tests before: a new server.
-    const fresh = await start("api", { MCP_PUBLIC_ENABLED: "true" });
-    const admin = await connect(fresh.url, {
-      Authorization: "api-clients API-Key admin",
-    });
-    const first = await call(admin, "get_openapi");
-    expect(seen.length).toBeGreaterThan(0);
-    expect(seen.every(({ user }) => user === null)).toBe(true);
-    await admin.close();
-    await fresh.stop();
-    const anonymous = await connect(server.url);
-    expect((await call(anonymous, "get_openapi")).text).toBe(first.text);
-    expect(first.text).not.toContain("salaries");
-    await anonymous.close();
-  });
-
-  it("never reads a document", async () => {
-    const client = await connect(server.url);
-    const answers = [
-      await call(client, "list_collections"),
-      await call(client, "get_openapi"),
-      await call(client, "describe_collection", { name: "stories" }),
-    ];
-    expect(find).not.toHaveBeenCalled();
-    expect(JSON.stringify(answers)).not.toContain("SECRET-CONTENT");
-    await client.close();
-  });
-
-  it("refuses pages of other sites", async () => {
-    expect(
-      (await post(server.url, { Origin: "https://evil.example" })).status,
-    ).toBe(403);
-    expect((await post(server.url, { Origin: "null" })).status).toBe(403);
-    expect(
-      (await post(server.url, { Origin: "https://api.example.com" })).status,
-    ).toBe(200);
-    expect((await post(server.url)).status).toBe(200);
-  });
-
-  it("lets nobody keep a connection open", async () => {
-    const client = new Client(
-      { name: "test", version: "1" },
-      { versionNegotiation: { mode: { pin: "2026-07-28" } } },
-    );
-    await client.connect(
-      new StreamableHTTPClientTransport(new URL(server.url)),
-    );
-    await expect(client.listen({ toolsListChanged: true })).rejects.toThrow(
-      /limit/i,
-    );
-    await client.close();
-  });
-
-  it.each(["GET", "DELETE"])("has no sessions (%s)", async (method) => {
-    expect((await fetch(server.url, { method })).status).toBe(405);
-  });
-});
+const READER = { Authorization: "api-clients API-Key reader" };
 
 describe("Backoffice MCP server", () => {
   let server: Awaited<ReturnType<typeof start>>;
@@ -382,5 +241,87 @@ describe("Backoffice MCP server", () => {
       mcpAccess: "read",
     });
     await client.close();
+  });
+
+  it("describes the fields the client can read", async () => {
+    const client = await connect(server.url, READER);
+    const { text } = await call(client, "describe_collection", {
+      name: "stories",
+    });
+    expect(text).toContain('"title"');
+    expect(text).not.toContain('"notes"');
+    expect(text).not.toContain('"internal"');
+    expect(text).not.toContain("salaries");
+    await client.close();
+  });
+
+  it("leaves out endpoints that a collection adds, when the caller can't use them", async () => {
+    const client = await connect(server.url, READER);
+    const { value } = await call(client, "get_openapi");
+    expect(
+      Object.keys(value.paths).filter((p) => p.includes("byslug")),
+    ).toEqual(["/stories/byslug/{slug}", "/payload-preferences/byslug/{slug}"]);
+    await client.close();
+  });
+
+  it("answers the same for a collection that is closed and one that doesn't exist", async () => {
+    const client = await connect(server.url, READER);
+    const closed = await call(client, "describe_collection", {
+      name: "salaries",
+    });
+    const missing = await call(client, "describe_collection", {
+      name: "nothing",
+    });
+    expect(closed.error).toBe(true);
+    expect(closed).toEqual(missing);
+    await client.close();
+  });
+
+  it("never reads a document", async () => {
+    find.mockClear();
+    const client = await connect(server.url, READER);
+    const answers = [
+      await call(client, "list_collections"),
+      await call(client, "get_openapi"),
+      await call(client, "describe_collection", { name: "stories" }),
+    ];
+    expect(find).not.toHaveBeenCalled();
+    expect(JSON.stringify(answers)).not.toContain("SECRET-CONTENT");
+    await client.close();
+  });
+
+  it("refuses pages of other sites", async () => {
+    expect(
+      (await post(server.url, { ...READER, Origin: "https://evil.example" }))
+        .status,
+    ).toBe(403);
+    expect((await post(server.url, { ...READER, Origin: "null" })).status).toBe(
+      403,
+    );
+    expect(
+      (await post(server.url, { ...READER, Origin: "https://api.example.com" }))
+        .status,
+    ).toBe(200);
+    expect((await post(server.url, READER)).status).toBe(200);
+  });
+
+  it("lets nobody keep a connection open", async () => {
+    const client = new Client(
+      { name: "test", version: "1" },
+      { versionNegotiation: { mode: { pin: "2026-07-28" } } },
+    );
+    await client.connect(
+      new StreamableHTTPClientTransport(new URL(server.url), {
+        requestInit: { headers: READER },
+      }),
+    );
+    await expect(client.listen({ toolsListChanged: true })).rejects.toThrow(
+      /limit/i,
+    );
+    await client.close();
+  });
+
+  it.each(["GET", "DELETE"])("has no sessions (%s)", async (method) => {
+    expect((await fetch(server.url, { method })).status).toBe(405);
   });
 });

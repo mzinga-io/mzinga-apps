@@ -29,17 +29,14 @@ export const refusal = (message: string): CallToolResult => ({
 
 type Describe = () => Promise<OpenAPIDocument>;
 
-/** The tools of both servers: the structure of the API, never a document. */
-const addStructureTools = (
-  server: McpServer,
-  describe: Describe,
-  whose: string,
-) => {
+/** The structure of the API, never a document. */
+const addStructureTools = (server: McpServer, describe: Describe) => {
   server.registerTool(
     "list_collections",
     {
       title: "List collections",
-      description: `Lists the collections and globals of this Mzinga that ${whose} can use, with their REST operations. Structure only, no content.`,
+      description:
+        "Lists the collections and globals of this Mzinga that this API client can use, with their REST operations. Structure only, no content.",
       inputSchema: noInput,
       annotations: readOnly,
     },
@@ -49,7 +46,8 @@ const addStructureTools = (
     "describe_collection",
     {
       title: "Describe a collection",
-      description: `Describes one collection or global in OpenAPI 3.0: fields, types, allowed values, and the operations that ${whose} can use. Structure only, no content.`,
+      description:
+        "Describes one collection or global in OpenAPI 3.0: fields, types, allowed values, and the operations that this API client can use. Structure only, no content.",
       inputSchema: fromJsonSchema<{ name: string }>({
         type: "object",
         properties: {
@@ -76,25 +74,13 @@ const addStructureTools = (
     "get_openapi",
     {
       title: "Get the OpenAPI description",
-      description: `The whole description of the REST API in OpenAPI 3.0, with what ${whose} can use. It can be long: to look at one collection use describe_collection.`,
+      description:
+        "The whole description of the REST API in OpenAPI 3.0, with what this API client can use. It can be long: to look at one collection use describe_collection.",
       inputSchema: noInput,
       annotations: readOnly,
     },
     async () => answer(await describe()),
   );
-};
-
-/** MCP7: the structure of the API that an anonymous caller may use. No data. */
-export const CreatePublicServer = (describe: Describe): McpServer => {
-  const server = new McpServer(
-    { name: "mzinga-public", version: "1" },
-    {
-      instructions:
-        "Describes the public REST API of this Mzinga, to build sites and apps on it. It has no tool that reads content.",
-    },
-  );
-  addStructureTools(server, describe, "an anonymous caller");
-  return server;
 };
 
 export type BackofficeCaller = {
@@ -132,7 +118,7 @@ export const CreateBackofficeServer = (
         mcpAccess: caller.level,
       }),
   );
-  addStructureTools(server, describe, "this API client");
+  addStructureTools(server, describe);
   addTools(server);
   return server;
 };

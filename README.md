@@ -536,18 +536,12 @@ const { docs } = await mzinga.find("stories", { limit: 10 });
 
 The types hold only what that API client can use. `--check` fails in CI when they are out of date. See [TypeScript SDK](https://docs.mzinga.io/rest-api/sdk).
 
-### MCP servers for AI assistants
+### MCP server for AI assistants
 
-Assistants that speak the [Model Context Protocol](https://modelcontextprotocol.io) can connect to `/api/mcp` (Streamable HTTP, protocol versions 2025 and 2026-07-28). There are two servers, both **off by default**:
+Assistants that speak the [Model Context Protocol](https://modelcontextprotocol.io) can connect to `/api/mcp` of the backoffice (`MZINGA_MODE=backoffice`; Streamable HTTP, protocol versions 2025 and 2026-07-28). It is **off by default**: turn it on with `MCP_BACKOFFICE_ENABLED=true`.
 
-| Server | Runs in | Turn on with | Caller | What it does |
-|---|---|---|---|---|
-| Public | `MZINGA_MODE=api` | `MCP_PUBLIC_ENABLED=true` | Always anonymous | Describes the API that an anonymous caller may use. **Structure only, never content** |
-| Backoffice | `MZINGA_MODE=backoffice` | `MCP_BACKOFFICE_ENABLED=true` | An API client | Describes the API that the client's roles allow; with the admin role, also reads and changes roles, access rules, event subscriptions, custom entities, pipelines and their credentials |
-
-- **Tools:** `list_collections`, `describe_collection` and `get_openapi`; in the backoffice also `who_am_i`.
-- **Public server:** a key or a session changes nothing in its answers. Names, descriptions and choices of fields are part of the structure: don't write anything internal in them on a collection that anonymous callers can use.
-- **Backoffice server:** send `Authorization: api-clients API-Key <key>`. A login isn't accepted. **Access through MCP** on the [API client](#api-clients-application-credentials) says what it may do (none, read, content, administration); it is *None* until an admin changes it, and it never gives more than the roles.
+- **Caller:** send `Authorization: api-clients API-Key <key>`. A login isn't accepted. **Access through MCP** on the [API client](#api-clients-application-credentials) says what it may do (none, read, content, administration); it is *None* until an admin changes it, and it never gives more than the roles.
+- **Structure of the API:** `list_collections`, `describe_collection` and `get_openapi` describe what the client's roles allow, never content; `who_am_i` says who the client is. To build a site on Mzinga, use a client with the roles of the site and the level *read*.
 - **Help:** `read_help` gives the assistant the [help pages](#help-pages), one part at a time.
 - **Administration tools** (API clients with the `admin` role):
   - **Read** (level *read* or more): `list_roles`, `list_access_rules`, `list_event_subscriptions`, `list_event_types`, `list_custom_entities`, `get_custom_entity`.
