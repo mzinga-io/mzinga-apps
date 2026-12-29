@@ -12,12 +12,14 @@ import { MZingaLogger } from "../utils/MZingaLogger";
 import type { ServeMode } from "../utils/ServeMode";
 import { AddAdministrationTools } from "./AdministrationTools";
 import { DescribeApi } from "./ApiStructure";
+import { AddHelpTools } from "./HelpTools";
 import { MCP_PATH, McpSettings } from "./McpSettings";
 import {
   type BackofficeCaller,
   CreateBackofficeServer,
   CreatePublicServer,
 } from "./McpServers";
+import { AddPipelineTools } from "./PipelineTools";
 
 /** The public description is the same for everyone: made once in this time. */
 export const PUBLIC_DESCRIPTION_MS = 10_000;
@@ -138,7 +140,11 @@ export const McpEndpoints = (
         CreateBackofficeServer(
           () => DescribeApi(req, "same"),
           caller,
-          (server) => AddAdministrationTools(server, req, caller),
+          (server) => {
+            AddHelpTools(server, req);
+            AddAdministrationTools(server, req, caller);
+            AddPipelineTools(server, req, caller);
+          },
         ),
       );
     }

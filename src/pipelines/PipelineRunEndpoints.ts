@@ -2,7 +2,7 @@ import type { Response } from "express";
 import type { Payload } from "mzinga";
 import type { Endpoint } from "mzinga/config";
 import type { PayloadRequest } from "mzinga/types";
-import { RecordAudit } from "../audit/AuditLog";
+import { AUDIT_DETAILS_CONTEXT, RecordAudit } from "../audit/AuditLog";
 import { Fail, IntParam } from "../management/ManagementApi";
 import { MZingaLogger } from "../utils/MZingaLogger";
 import { EVENT_INPUT, MESSAGE_INPUT } from "./FlowGenerator";
@@ -309,7 +309,11 @@ const audit = async (
         collection: PIPELINES_SLUG,
         documentId: String(pipeline.id),
         outcome,
-        details: { ...details, ...(run ? { newRun: run } : {}) },
+        details: {
+          ...(req.context?.[AUDIT_DETAILS_CONTEXT] as object),
+          ...details,
+          ...(run ? { newRun: run } : {}),
+        },
       } as any,
       { user: req.user as any },
     );

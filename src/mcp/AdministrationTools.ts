@@ -26,12 +26,12 @@ import {
   PrepareCustomEntity,
   PrepareEventSubscription,
   PrepareRole,
-  Refusal,
   SafeSubscription,
   ToolRequest,
   Without,
 } from "./AdministrationChanges";
 import { McpSettings } from "./McpSettings";
+import { Refusal } from "./Refusal";
 import {
   answer,
   type BackofficeCaller,
@@ -41,21 +41,26 @@ import {
 } from "./McpServers";
 import { IsPreviewCode, MakePreviewCode, PREVIEW_MS } from "./PreviewCode";
 
-type Schema = Record<string, unknown>;
-const object = (properties: Schema, required: string[] = []): Schema => ({
+export type Schema = Record<string, unknown>;
+export const object = (
+  properties: Schema,
+  required: string[] = [],
+): Schema => ({
   type: "object",
   properties,
   required,
   additionalProperties: false,
 });
-const text = (description: string) => ({ type: "string", description });
-const flag = (description: string) => ({ type: "boolean", description });
+export const text = (description: string) => ({ type: "string", description });
+export const flag = (description: string) => ({ type: "boolean", description });
 
-type Kind = {
+export type Kind = {
   /** In the names of the tools: `preview_<name>_change`. */
   name: string;
   label: string;
   id: string;
+  /** Something new gets its id from Mzinga. */
+  idIsMade?: boolean;
   about: string;
   value: Schema;
   options?: Schema;
@@ -176,7 +181,7 @@ const changeOf = (input: any): Change => ({
 });
 
 /** Runs a tool; an error is told without anything internal. */
-const guarded =
+export const guarded =
   <T>(tool: string, run: (input: T) => Promise<object>) =>
   async (input: T): Promise<CallToolResult> => {
     try {
@@ -197,6 +202,132 @@ const guarded =
     }
   };
 
+/** Adds tools that only read. */
+export const ReadTools =
+  (server: McpServer, req: PayloadRequest) =>
+  <T = Record<string, never>>(
+    name: string,
+    title: string,
+    description: string,
+    run: (toolReq: PayloadRequest, input: T) => Promise<object>,
+    inputSchema: any = noInput,
+  ) =>
+    server.registerTool(
+      name,
+      { title, description, inputSchema, annotations: readOnly },
+      guarded<T>(name, (input) => run(ToolRequest(req, name), input)) as any,
+    );
+
+/**
+ * A preview and an apply tool for each kind (MCP5), for API clients with the
+ * level "administration".
+ */
+export const AddChangeTools = (
+  server: McpServer,
+  req: PayloadRequest,
+  caller: BackofficeCaller,
+  kinds: Kind[],
+) => {
+  if (!McpSettings.Allows(caller.level, "administration")) {
+    return;
+  }
+
+  for (const kind of kinds) {
+    const { name, label, prepare } = kind;
+    const needed = kind.idIsMade ? ["action"] : ["action", "id"];
+    const change = {
+      action: {
+        type: "string",
+        enum: ["save", "delete"],
+        description:
+          "save creates it, or changes the given fields of an existing one",
+      },
+      id: text(kind.id),
+      value: { ...kind.value, description: "Required to save" },
+    };
+    /** A preview is worth something only for this client, change and state. */
+    const contentOf = (asked: Change, state: unknown) => [
+      caller.id,
+      name,
+      asked,
+      state,
+    ];
+    const previewTool = `preview_${name}_change`;
+    const applyTool = `apply_${name}_change`;
+
+    server.registerTool(
+      previewTool,
+      {
+        title: `Preview a change of ${label}`,
+        description: `Checks a change of ${label} and says what it would do. Changes nothing. ${kind.about}`,
+        inputSchema: fromJsonSchema<any>(object(change, needed) as any),
+        annotations: readOnly,
+      },
+      guarded(previewTool, async (input: any) => {
+        const asked = changeOf(input);
+        const { preview, state } = await prepare(
+          ToolRequest(req, previewTool),
+          asked,
+        );
+        if (preview.operation === "none") {
+          return { ...preview, note: "Nothing would change." };
+        }
+        return {
+          ...preview,
+          previewCode: MakePreviewCode(
+            req.payload.secret,
+            contentOf(asked, state),
+          ),
+          validForMinutes: PREVIEW_MS / 60_000,
+        };
+      }),
+    );
+    server.registerTool(
+      applyTool,
+      {
+        title: `Apply a change of ${label}`,
+        description: `Makes a change of ${label} that ${previewTool} showed. Send exactly the same action, id and value, with its previewCode, after a person agreed. Refused when something changed since the preview.`,
+        inputSchema: fromJsonSchema<any>(
+          object(
+            {
+              ...change,
+              previewCode: text(`From ${previewTool}`),
+              ...kind.options,
+            },
+            [...needed, "previewCode"],
+          ) as any,
+        ),
+        annotations: {
+          readOnlyHint: false,
+          destructiveHint: true,
+          idempotentHint: false,
+          openWorldHint: false,
+        },
+      },
+      guarded(applyTool, async (input: any) => {
+        const asked = changeOf(input);
+        const { state, apply } = await prepare(
+          ToolRequest(req, applyTool),
+          asked,
+        );
+        if (
+          !IsPreviewCode(
+            req.payload.secret,
+            input.previewCode,
+            contentOf(asked, state),
+          )
+        ) {
+          throw new Refusal(
+            `Nothing was changed: the preview is too old, is of another change, or something changed since. Call ${previewTool} again.`,
+          );
+        }
+        const { acceptDataLoss, restart } = input as ApplyOptions;
+        return { applied: true, ...(await apply({ acceptDataLoss, restart })) };
+      }),
+    );
+  }
+};
+
 /**
  * Tools for roles, access rules, event subscriptions and custom entities
  * (MCP5): a change is previewed, then applied with the code of the preview.
@@ -210,19 +341,7 @@ export const AddAdministrationTools = (
   if (!caller.roles.includes("admin")) {
     return;
   }
-
-  const addRead = <T = Record<string, never>>(
-    name: string,
-    title: string,
-    description: string,
-    run: (toolReq: PayloadRequest, input: T) => Promise<object>,
-    inputSchema: any = noInput,
-  ) =>
-    server.registerTool(
-      name,
-      { title, description, inputSchema, annotations: readOnly },
-      guarded<T>(name, (input) => run(ToolRequest(req, name), input)) as any,
-    );
+  const addRead = ReadTools(server, req);
 
   const pageSchema = fromJsonSchema<{ page?: number }>(
     object({ page: { type: "integer", minimum: 1 } }) as any,
@@ -312,103 +431,5 @@ export const AddAdministrationTools = (
     slugSchema,
   );
 
-  if (!McpSettings.Allows(caller.level, "administration")) {
-    return;
-  }
-
-  for (const kind of KINDS) {
-    const { name, label, prepare } = kind;
-    const change = {
-      action: {
-        type: "string",
-        enum: ["save", "delete"],
-        description:
-          "save creates it, or changes the given fields of an existing one",
-      },
-      id: text(kind.id),
-      value: { ...kind.value, description: "Required to save" },
-    };
-    /** A preview is worth something only for this client, change and state. */
-    const contentOf = (asked: Change, state: unknown) => [
-      caller.id,
-      name,
-      asked,
-      state,
-    ];
-    const previewTool = `preview_${name}_change`;
-    const applyTool = `apply_${name}_change`;
-
-    server.registerTool(
-      previewTool,
-      {
-        title: `Preview a change of ${label}`,
-        description: `Checks a change of ${label} and says what it would do. Changes nothing. ${kind.about}`,
-        inputSchema: fromJsonSchema<any>(
-          object(change, ["action", "id"]) as any,
-        ),
-        annotations: readOnly,
-      },
-      guarded(previewTool, async (input: any) => {
-        const asked = changeOf(input);
-        const { preview, state } = await prepare(
-          ToolRequest(req, previewTool),
-          asked,
-        );
-        if (preview.operation === "none") {
-          return { ...preview, note: "Nothing would change." };
-        }
-        return {
-          ...preview,
-          previewCode: MakePreviewCode(
-            req.payload.secret,
-            contentOf(asked, state),
-          ),
-          validForMinutes: PREVIEW_MS / 60_000,
-        };
-      }),
-    );
-    server.registerTool(
-      applyTool,
-      {
-        title: `Apply a change of ${label}`,
-        description: `Makes a change of ${label} that ${previewTool} showed. Send exactly the same action, id and value, with its previewCode, after a person agreed. Refused when something changed since the preview.`,
-        inputSchema: fromJsonSchema<any>(
-          object(
-            {
-              ...change,
-              previewCode: text(`From ${previewTool}`),
-              ...kind.options,
-            },
-            ["action", "id", "previewCode"],
-          ) as any,
-        ),
-        annotations: {
-          readOnlyHint: false,
-          destructiveHint: true,
-          idempotentHint: false,
-          openWorldHint: false,
-        },
-      },
-      guarded(applyTool, async (input: any) => {
-        const asked = changeOf(input);
-        const { state, apply } = await prepare(
-          ToolRequest(req, applyTool),
-          asked,
-        );
-        if (
-          !IsPreviewCode(
-            req.payload.secret,
-            input.previewCode,
-            contentOf(asked, state),
-          )
-        ) {
-          throw new Refusal(
-            `Nothing was changed: the preview is too old, is of another change, or something changed since. Call ${previewTool} again.`,
-          );
-        }
-        const { acceptDataLoss, restart } = input as ApplyOptions;
-        return { applied: true, ...(await apply({ acceptDataLoss, restart })) };
-      }),
-    );
-  }
+  AddChangeTools(server, req, caller, KINDS);
 };
