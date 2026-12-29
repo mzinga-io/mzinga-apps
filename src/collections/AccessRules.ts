@@ -3,6 +3,7 @@ import { APIError } from "mzinga/errors";
 import type { CollectionConfig, PayloadRequest } from "mzinga/types";
 import AccessRulePreviewField from "../components/fields/AccessRulePreviewField";
 import {
+  FindFilterProblem,
   ACCESS_RULES_SLUG,
   AccessRule,
   AccessRules as Rules,
@@ -118,6 +119,13 @@ export const ValidateAccessRule = async (
     if (missing.length) {
       errors.push(`Unknown role(s): ${missing.join(", ")}.`);
     }
+  }
+  const formProblem =
+    !errors.length && rule.effect === "filter"
+      ? FindFilterProblem(rule.where)
+      : null;
+  if (formProblem) {
+    errors.push(formProblem);
   }
   if (!errors.length && rule.effect === "filter" && rule.where) {
     try {

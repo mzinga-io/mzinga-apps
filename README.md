@@ -436,7 +436,7 @@ Safeguards:
 
 - Rules never apply to callers with the `admin` role, and can't target `users`, `roles`, `api-clients` or `access-rules`, so admins can't be locked out.
 - **Preview the effect** on the rule form (or `POST /api/access-rules/preview` with the rule) shows the permission cells the rule would change, without saving.
-- Filters are checked on save by running them once against the collection: unknown fields or operators are refused. Filters use fixed values. For `readVersions`, use version paths: `{"version.isPrivate": {"equals": false}}`.
+- Filters are checked on save: their form and operators, and once against the collection for the names of the fields. A rule with a wrong filter that was saved by an older version still counts, but limits less than it should: the log names it. Filters use fixed values. For `readVersions`, use version paths: `{"version.isPrivate": {"equals": false}}`.
 - Read rules can't target a required, non-localized field without its own read rule: GraphQL declares it always present, so hiding it would break GraphQL responses (allowed when GraphQL is disabled).
 - Local API calls with `overrideAccess` (webhooks, seeds, migrations, scripts) skip access functions, so they skip rules too.
 
