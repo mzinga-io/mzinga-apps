@@ -68,7 +68,19 @@ describe("filters in the help of access rules", () => {
     await call("DELETE", `/customEntities/${id}`);
   });
 
-  it.each(Object.values(FILTERS).flat())(
+  /** Several conditions side by side: each of them counts. */
+  const SIDE_BY_SIDE: [unknown, string[]][] = [
+    [{ price: { greater_than: 100, less_than: 200 } }, ["Offer"]],
+    [
+      {
+        name: { like: "c" },
+        and: [{ country: { equals: "it" } }],
+      },
+      ["Price list"],
+    ],
+  ];
+
+  it.each([...Object.values(FILTERS).flat(), ...SIDE_BY_SIDE])(
     "%j leaves %j",
     async (where, names) => {
       const { json } = await call(
