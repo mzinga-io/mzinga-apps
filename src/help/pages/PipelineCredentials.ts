@@ -115,7 +115,11 @@ export const TOOL_GUIDES: ToolGuide[] = [
     check: {
       system: "github",
       operation: "listIssues",
-      values: { owner: "example-org", repository: "example-app", state: "open" },
+      values: {
+        owner: "example-org",
+        repository: "example-app",
+        state: "open",
+      },
     },
     works: "The result has the open issues in `response.body`.",
     mistakes: [
@@ -512,7 +516,8 @@ export const TOOL_GUIDES: ToolGuide[] = [
       operation: "findRecords",
       values: {
         table: "incident",
-        query: "active=true^sys_created_onONToday@javascript:gs.beginningOfToday()@javascript:gs.endOfToday()",
+        query:
+          "active=true^sys_created_onONToday@javascript:gs.beginningOfToday()@javascript:gs.endOfToday()",
         columns: "number, short_description",
       },
     },
@@ -610,7 +615,7 @@ export const OTHER_CREDENTIALS = {
   aws: {
     name: "aws-reports",
     type: "aws",
-    accessKeyId: "[ACCESS_KEY_ID]",
+    accessKeyId: "EXAMPLEKEYID",
     secretAccessKey: "[SECRET_ACCESS_KEY]",
     region: "eu-west-1",
     buckets: ["example-reports"],
@@ -877,7 +882,7 @@ export const PIPELINE_CREDENTIALS_HELP: HelpContent = {
       },
       points: [
         "**Client authentication:** if the token URL answers `invalid_client`, try the other choice. Microsoft and Salesforce take **In the body**.",
-        "**Name of the token** for a login: the path in the answer. For `{ \"data\": { \"accessToken\": \"…\" } }` it is `data.accessToken`.",
+        '**Name of the token** for a login: the path in the answer. For `{ "data": { "accessToken": "…" } }` it is `data.accessToken`.',
       ],
       examples: [
         {
@@ -944,10 +949,7 @@ export const PIPELINE_CREDENTIALS_HELP: HelpContent = {
             "Amazon Bedrock",
             "Type **Amazon Web Services** with region and models",
           ],
-          [
-            "Google Vertex AI",
-            "Type **Google Cloud** with region and models",
-          ],
+          ["Google Vertex AI", "Type **Google Cloud** with region and models"],
         ],
       },
       points: [
@@ -990,10 +992,7 @@ export const PIPELINE_CREDENTIALS_HELP: HelpContent = {
             "Microsoft Fabric",
             "Tenant ID, client ID and secret of an Entra application, the first part of the SQL connection string, and the ID of the warehouse",
           ],
-          [
-            "Trino",
-            "Server, port and user name; a password only with TLS",
-          ],
+          ["Trino", "Server, port and user name; a password only with TLS"],
         ],
       },
       points: [

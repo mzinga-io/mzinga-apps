@@ -14,6 +14,8 @@ import {
   USERS_HELP,
 } from "./pages/Administration";
 import { CUSTOM_ENTITIES_HELP } from "./pages/CustomEntities";
+import { PIPELINE_CREDENTIALS_HELP } from "./pages/PipelineCredentials";
+import { PIPELINES_HELP } from "./pages/Pipelines";
 
 export const HELP_PAGES: HelpContent[] = [
   ACCESS_RULES_HELP,
@@ -23,6 +25,8 @@ export const HELP_PAGES: HelpContent[] = [
   DB_INDEXES_HELP,
   EVENT_SUBSCRIPTIONS_HELP,
   PERMISSIONS_HELP,
+  PIPELINE_CREDENTIALS_HELP,
+  PIPELINES_HELP,
   ROLES_HELP,
   SCHEDULED_TASKS_HELP,
   USERS_HELP,

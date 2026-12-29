@@ -681,7 +681,7 @@ export const CUSTOM_ENTITIES_HELP: HelpContent = {
         "**A field that you remove** is gone from the form, but the API still returns its old values, to everybody who may read the document. If nobody should see them any more, empty them before you remove the field.",
         "**A field with another type** can make old documents hard to open or save. Better add a new field, copy the values, then remove the old one.",
         "**A new required field:** old documents stay as they are, but need a value at their next save.",
-        "**`localized` on an existing field:** the old value counts for every language until the document is saved. Then it belongs only to the language in which it was saved. Don't turn `localized` off again: the values would then look like `{ \"en\": … }`.",
+        '**`localized` on an existing field:** the old value counts for every language until the document is saved. Then it belongs only to the language in which it was saved. Don\'t turn `localized` off again: the values would then look like `{ "en": … }`.',
         "**`unique`** needs values that are different already. While there are duplicates, it has no effect, without a message: look for them first.",
         "**Without `unique` again,** the database still refuses duplicates, until somebody deletes the index of the field there.",
         "**A deleted entity** disappears from the API, but its documents stay in the database. **Deleted definitions** above the list brings it back, with its documents.",

@@ -158,9 +158,7 @@ if (ServeModes.ServesAdmin(serveMode)) {
   app.use("/monaco-editor", MonacoLanguageFiles(monacoDir));
   app.use("/monaco-editor", express.static(monacoDir));
   HelpRoutes().forEach(([path, handler]) => app.get(path, handler));
-  if (ArePipelinesEnabled(process.env)) {
-    app.get(JSONATA_HELP_PATH, JsonataHelpPage());
-  }
+  app.get(JSONATA_HELP_PATH, JsonataHelpPage());
   app.use(
     `/${envConfigFileName}`,
     express.static(envConfigPath, {

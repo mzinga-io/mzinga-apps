@@ -1,4 +1,5 @@
 import type { HelpContent } from "../HelpHtml";
+import { FILTER_PARTS } from "./AccessRuleFilters";
 
 /** Samples that the unit tests check against the real rules. */
 export const ACCESS_RULE_SAMPLES = {
@@ -329,7 +330,7 @@ export const ACCESS_RULES_HELP: HelpContent = {
             "Adds visitors without an account to the roles you chose",
           ],
           ["Effect", "**Deny**, or **Filter**: only the documents that match"],
-          ["Filter", "The query, as JSON"],
+          ["Filter", "Which documents stay, as JSON. See **Filters** below"],
           ["Enabled", "Turn a rule off without losing it"],
         ],
       },
@@ -348,41 +349,15 @@ export const ACCESS_RULES_HELP: HelpContent = {
         },
       ],
     },
-    {
-      id: "filter",
-      title: "Write a filter",
-      table: {
-        head: ["Filter", "Documents"],
-        rows: [
-          ['`{ "status": { "equals": "open" } }`', "With this value"],
-          ['`{ "status": { "not_equals": "draft" } }`', "With another value"],
-          [
-            '`{ "country": { "in": ["it", "ch"] } }`',
-            "With one of these values",
-          ],
-          [
-            '`{ "price": { "less_than": 100 } }`',
-            "Below a number. Also `greater_than`, `less_than_equal`, `greater_than_equal`",
-          ],
-          ['`{ "photo": { "exists": true } }`', "With any value"],
-          [
-            '`{ "and": [ …, … ] }` or `{ "or": [ …, … ] }`',
-            "With all, or one, of several filters",
-          ],
-        ],
-      },
-      points: [
-        "**Fixed values only.** “Their own documents” isn't possible here: write that in the `safeAccess` of the custom entity.",
-        '**For read versions,** begin the path with `version`: `{ "version.isPrivate": { "equals": false } }`.',
-        "**Mzinga tries the filter when you save** and refuses fields and operators that don't exist.",
-      ],
-    },
+    ...FILTER_PARTS,
     {
       id: "together",
       title: "Several rules",
       points: [
         "Every rule that matches counts, on top of the access of the collection. Their order doesn't matter.",
-        "One **Deny** is enough to forbid something. Several filters must all match.",
+        "One **Deny** is enough to forbid something.",
+        '**Several filters must all match.** A rule for Italy and one for Switzerland leave nothing: write one rule with `{ "country": { "in": ["it", "ch"] } }`.',
+        "**Somebody with two roles** gets the rules of both.",
       ],
     },
     {

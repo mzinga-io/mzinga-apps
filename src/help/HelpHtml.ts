@@ -63,7 +63,7 @@ h1 { font-size: 1.7rem; } h2 { margin-top: 3rem; font-size: 1.35rem; } h3 { marg
 pre, code { font-family: ui-monospace, monospace; font-size: .9em; }
 pre { margin: 0; padding: .5rem .7rem; border-radius: 4px; background: color-mix(in srgb, currentColor 7%, transparent); white-space: pre-wrap; overflow-wrap: anywhere; }
 pre.expression { border-left: 3px solid #2f6feb; }
-li { margin: .25rem 0; }
+li, p, td { overflow-wrap: anywhere; } li { margin: .25rem 0; }
 .table { overflow-x: auto; margin: 1rem 0; }
 table { border-collapse: collapse; width: 100%; } th, td { text-align: left; vertical-align: top; padding: .45rem .7rem .45rem 0; border-bottom: 1px solid color-mix(in srgb, currentColor 18%, transparent); }
 td:first-child { min-width: 9rem; }
@@ -122,13 +122,9 @@ ${page.parts
 <h2 id="${part.id}">${Escaped(part.title)}</h2>
 ${[
   part.intro ? `<p>${Inline(part.intro)}</p>` : "",
-  part.steps
-    ? heading(part.headings?.steps) + list("ol", part.steps)
-    : "",
+  part.steps ? heading(part.headings?.steps) + list("ol", part.steps) : "",
   part.table ? heading(part.headings?.table) + table(part.table) : "",
-  part.points
-    ? heading(part.headings?.points) + list("ul", part.points)
-    : "",
+  part.points ? heading(part.headings?.points) + list("ul", part.points) : "",
   ...(part.examples || []).map(example),
 ]
   .filter(Boolean)

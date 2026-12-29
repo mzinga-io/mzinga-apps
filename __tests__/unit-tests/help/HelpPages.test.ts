@@ -8,6 +8,8 @@ import DBIndexes from "../../../src/collections/Admin/DBIndexes";
 import EventSubscriptions from "../../../src/collections/Admin/EventSubscriptions";
 import ApiClients from "../../../src/collections/ApiClients";
 import CustomEntities from "../../../src/collections/CustomEntities";
+import PipelineCredentials from "../../../src/collections/PipelineCredentials";
+import Pipelines, { CheckDefinition } from "../../../src/collections/Pipelines";
 import Roles from "../../../src/collections/Roles";
 import ScheduledTasks from "../../../src/collections/ScheduledTasks/ScheduledTasks";
 import Users from "../../../src/collections/Users";
@@ -25,6 +27,28 @@ import {
   EXTENSION_SAMPLE,
   FIELD_TYPES,
 } from "../../../src/help/pages/CustomEntities";
+import {
+  FORM_CHOICES,
+  FORM_LABELS,
+  OTHER_CREDENTIALS,
+  TOOL_GUIDES,
+} from "../../../src/help/pages/PipelineCredentials";
+import { PIPELINE_SAMPLES } from "../../../src/help/pages/Pipelines";
+import {
+  CONNECTORS,
+  FindValueProblems,
+} from "../../../src/pipelines/connectors";
+import {
+  CredentialMismatch,
+  CredentialUses,
+  TakeSecrets,
+} from "../../../src/pipelines/CredentialModel";
+import { GenerateFlow } from "../../../src/pipelines/FlowGenerator";
+import {
+  FILTERS,
+  WRONG_FILTERS,
+} from "../../../src/help/pages/AccessRuleFilters";
+import { FindFilterProblem } from "../../../src/utils/AccessRules";
 import { ValidateSchedule } from "../../../src/scheduler/CronSchedule";
 import { ConfigUtils } from "../../../src/utils";
 
@@ -73,9 +97,10 @@ describe("help pages", () => {
   afterEach(() => jest.restoreAllMocks());
 
   it("has one page for each title", () => {
-    expect(HELP_PAGES.map(({ id }) => id).sort()).toEqual(
-      Object.keys(HELP_TITLES).sort(),
-    );
+    // JSONata has a page of its own kind.
+    expect(
+      [...HELP_PAGES.map(({ id }) => id as string), "jsonata"].sort(),
+    ).toEqual(Object.keys(HELP_TITLES).sort());
   });
 
   it.each(HELP_PAGES.map((page) => [page.id, page] as const))(
@@ -125,6 +150,8 @@ describe("help pages", () => {
       Roles,
       ScheduledTasks,
       Users,
+      Pipelines,
+      PipelineCredentials,
     ].map((collection) => [collection.slug, collection] as const),
   )("%s has the link in the list and in the form", (_slug, collection) => {
     expect(
@@ -235,5 +262,208 @@ describe("samples in the help", () => {
     Object.values(ACCESS_RULE_SAMPLES).forEach((rule) =>
       Object.keys(rule).forEach((name) => expect(names).toContain(name)),
     );
+  });
+});
+
+/** What the form says about a document: every field, blocks included. */
+const formProblems = (
+  fields: any[],
+  data: any,
+  root: any = data,
+  path = "",
+): string[] => {
+  const known = new Set<string>(["id", "blockType"]);
+  const problems = fields.flatMap((field): string[] => {
+    if (["row", "collapsible"].includes(field.type)) {
+      const inner = names(field.fields);
+      inner.forEach((name) => known.add(name));
+      return formProblems(field.fields, pick(data, inner), root, path);
+    }
+    if (!field.name || field.type === "ui") return [];
+    known.add(field.name);
+    const at = `${path}${field.name}`;
+    const value = data?.[field.name] ?? field.defaultValue;
+    if (field.type === "group") {
+      return formProblems(field.fields, value || {}, root, `${at}.`);
+    }
+    if (field.type === "blocks" || field.type === "array") {
+      const tooMany = (value || []).length > (field.maxRows ?? Infinity);
+      return [
+        ...(tooMany ? [`${at}: too many`] : []),
+        ...(value || []).flatMap((row: any, i: number) => {
+          const block =
+            field.type === "array"
+              ? field
+              : field.blocks.find((b: any) => b.slug === row.blockType);
+          return block
+            ? formProblems(block.fields, row, root, `${at}.${i}.`)
+            : [`${at}.${i}: no such block`];
+        }),
+      ];
+    }
+    const values = [value].flat().filter((v) => v !== undefined && v !== "");
+    const options = field.options?.map((o: any) => o.value ?? o);
+    const wrongOption =
+      options && values.some((v: any) => v !== null && !options.includes(v));
+    const isShown =
+      field.admin?.condition?.(root, data, { user: null }) !== false;
+    const result =
+      field.validate && isShown
+        ? field.validate(value, {
+            data: root,
+            siblingData: withDefaults(fields, data),
+            config: { localization: { localeCodes: ["en", "it", "de"] } },
+            operation: "create",
+          })
+        : true;
+    return [
+      ...(field.required && isShown && !values.length
+        ? [`${at}: missing`]
+        : []),
+      ...(wrongOption ? [`${at}: not an option`] : []),
+      ...(result === true ? [] : [`${at}: ${result}`]),
+    ];
+  });
+  return [
+    ...problems,
+    ...Object.keys(data || {})
+      .filter((name) => !known.has(name))
+      .map((name) => `${path}${name}: no such field`),
+  ];
+};
+const names = (fields: any[]): string[] =>
+  fields.flatMap((f) => (f.name ? [f.name] : names(f.fields || [])));
+const pick = (data: any, keys: string[]) =>
+  Object.fromEntries(
+    Object.entries(data || {}).filter(([k]) => keys.includes(k)),
+  );
+const withDefaults = (fields: any[], data: any): any => ({
+  ...Object.fromEntries(
+    fields
+      .flatMap((f) => (f.name ? [f] : f.fields || []))
+      .filter((f) => f.defaultValue !== undefined)
+      .map((f) => [f.name, f.defaultValue]),
+  ),
+  ...data,
+});
+
+/** The credentials of the page, as they are stored, by name. */
+const stored = (credential: any) => {
+  const taken = TakeSecrets(copy(credential));
+  expect(taken.problems).toEqual([]);
+  return taken.data as any;
+};
+const allCredentials = [
+  ...TOOL_GUIDES.map(({ credential }) => credential),
+  ...Object.values(OTHER_CREDENTIALS),
+];
+
+describe("samples of credentials", () => {
+  it.each(allCredentials.map((c) => [c.name, c] as const))(
+    "%s can be saved",
+    (_name, credential) => {
+      expect(
+        formProblems(PipelineCredentials.fields, stored(credential)),
+      ).toEqual([]);
+    },
+  );
+
+  it("finds what is wrong in a sample", () => {
+    const [{ credential }] = TOOL_GUIDES;
+    expect(
+      formProblems(PipelineCredentials.fields, {
+        ...stored(credential),
+        hosts: ["https://x"],
+        sendHow: "x",
+      }),
+    ).toEqual([
+      expect.stringContaining("hosts: Not a server name"),
+      "sendHow: no such field",
+    ]);
+  });
+
+  it("every work tool has instructions, with the names of the form", () => {
+    expect(new Set(TOOL_GUIDES.flatMap((g) => g.systems))).toEqual(
+      new Set(Object.keys(CONNECTORS)),
+    );
+    const words = (name: string) =>
+      name.replace(/([A-Z])/g, " $1").replace(/^./, (c) => c.toUpperCase());
+    const find = (name: string): any =>
+      PipelineCredentials.fields.find((f: any) => f.name === name);
+    Object.entries(FORM_LABELS).forEach(([name, label]) =>
+      expect(find(name).label || words(name)).toBe(label),
+    );
+    Object.entries(FORM_CHOICES).forEach(([name, choices]) =>
+      Object.entries(choices).forEach(([value, label]) =>
+        expect(find(name).options).toContainEqual({ value, label }),
+      ),
+    );
+  });
+
+  it.each(TOOL_GUIDES.map((g) => [g.id, g] as const))(
+    "%s: says what to enter, and its test step works",
+    (_id, { credential, enter, url, address, check, systems }) => {
+      // An example isn't what people enter: it needs words.
+      Object.entries(credential).forEach(([field, value]) => {
+        if (
+          field !== "name" &&
+          /example|0000|"\[[A-Z]/.test(JSON.stringify(value))
+        ) {
+          expect([field, enter[field]]).toEqual([field, expect.any(String)]);
+        }
+      });
+      Object.keys(enter).forEach((field) =>
+        expect(FORM_LABELS[field]).toBeDefined(),
+      );
+      expect(systems).toContain(check.system);
+      const step = { blockType: "connector", ...check, url };
+      expect(FindValueProblems(step)).toEqual([]);
+      expect(Boolean(url)).toBe(!CONNECTORS[check.system].defaultUrl);
+      expect(Boolean(address)).toBe(
+        Boolean(url) || credential.name === "gitlab",
+      );
+      const [use] = CredentialUses({
+        steps: [{ ...step, credential: credential.name }],
+      });
+      expect(CredentialMismatch(use, stored(credential))).toBeNull();
+    },
+  );
+});
+
+describe("samples of pipelines", () => {
+  const registry = {
+    name: "registry",
+    type: "bearer",
+    hosts: ["registry.example.com"],
+    token: "x",
+  };
+  const credentials = new Map<string, any>(
+    [...allCredentials, registry].map((c) => [c.name, stored(c)]),
+  );
+
+  it.each(Object.entries(PIPELINE_SAMPLES))(
+    "%s can be saved and becomes a flow",
+    (_id, { pipeline }) => {
+      const checked: any = CheckDefinition({ data: copy(pipeline) } as any);
+      expect(formProblems(Pipelines.fields, copy(pipeline))).toEqual([]);
+      const flow = GenerateFlow({ ...checked, id: "abc" }, credentials, {
+        mzingaUrl: "http://mzinga-api:3000",
+      });
+      expect(flow.tasks.length).toBeGreaterThan(0);
+    },
+  );
+});
+
+describe("filters in the help", () => {
+  it("have a form that rules accept, and the wrong ones don't", () => {
+    Object.values(FILTERS)
+      .flat()
+      .forEach(([where]) => expect(FindFilterProblem(where)).toBeNull());
+    WRONG_FILTERS.forEach(([wrong, , right]) => {
+      expect(FindFilterProblem(right)).toBeNull();
+      if (!("stauts" in (wrong as any))) {
+        expect(FindFilterProblem(wrong)).not.toBeNull();
+      }
+    });
   });
 });

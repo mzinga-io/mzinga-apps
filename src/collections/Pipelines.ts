@@ -116,6 +116,7 @@ import {
   ValidateTimezone,
 } from "../scheduler/CronSchedule";
 import { AccessUtils, Roles } from "../utils/AccessUtils";
+import { HelpField, HelpInList } from "../components/HelpLink";
 import { Slugs } from "./Slugs";
 
 const access = new AccessUtils();
@@ -1694,6 +1695,7 @@ const Pipelines: CollectionConfig = {
   slug: PIPELINES_SLUG,
   labels: { singular: "Pipeline", plural: "Pipelines" },
   admin: {
+    components: { BeforeListTable: [HelpInList("pipelines")] },
     useAsTitle: "name",
     defaultColumns: ["name", "activation", "owner", "updatedAt"],
     group: "Pipelines",
@@ -1721,6 +1723,7 @@ const Pipelines: CollectionConfig = {
     afterRead: [AddActivation],
   },
   fields: [
+    HelpField("pipelines"),
     { name: "name", type: "text", required: true, maxLength: 120 },
     { name: "description", type: "textarea", maxLength: 2000 },
     {
