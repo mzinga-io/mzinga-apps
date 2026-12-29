@@ -29,7 +29,7 @@ export const HubSpot: Connector = {
   defaultUrl: "https://api.hubapi.com",
   urlHelp: "Leave empty",
   signIn:
-    "Type bearer: the access token of a private app, with the scopes for the records it reads or changes.",
+    "Type bearer: a service key, or the access token of a private app, with the scopes for the records it reads or changes.",
   operations: {
     findRecords: {
       label: "Find records",

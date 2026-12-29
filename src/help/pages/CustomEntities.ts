@@ -653,7 +653,7 @@ export const CUSTOM_ENTITIES_HELP: HelpContent = {
           ["`fields`", "Fields to add, at the end of the form"],
           [
             "`hiddenFields`",
-            "Names of fields to leave out. Their values stay in the database, but the API doesn't return them any more",
+            "Names of fields to leave out of the forms. **This isn't protection:** the API still returns the values that are in the database",
           ],
           [
             "`accessByRoles`, `access`",
@@ -677,13 +677,15 @@ export const CUSTOM_ENTITIES_HELP: HelpContent = {
       title: "Change an entity that has documents",
       points: [
         "**Mzinga doesn't change the documents.** It changes only what it reads and writes from then on.",
-        "**A field that you rename** looks empty: the values are still there under the old name. The same goes for a field that you remove. With the old name back, they show again.",
+        "**A field that you rename** looks empty: the values are still there under the old name. With the old name back, they show again.",
+        "**A field that you remove** is gone from the form, but the API still returns its old values, to everybody who may read the document. If nobody should see them any more, empty them before you remove the field.",
         "**A field with another type** can make old documents hard to open or save. Better add a new field, copy the values, then remove the old one.",
         "**A new required field:** old documents stay as they are, but need a value at their next save.",
-        "**`localized` on an existing field** changes how its values are stored: old values don't show any more. Copy them first.",
-        "**`unique`** needs values that are different already. Look for duplicates first.",
+        "**`localized` on an existing field:** the old value counts for every language until the document is saved. Then it belongs only to the language in which it was saved. Don't turn `localized` off again: the values would then look like `{ \"en\": … }`.",
+        "**`unique`** needs values that are different already. While there are duplicates, it has no effect, without a message: look for them first.",
+        "**Without `unique` again,** the database still refuses duplicates, until somebody deletes the index of the field there.",
         "**A deleted entity** disappears from the API, but its documents stay in the database. **Deleted definitions** above the list brings it back, with its documents.",
-        "**To see the effect first,** use the management API: `PUT /api/management/v1/entities/<slug>?dryRun=true` says what would change and how many documents would lose a value.",
+        "**To see the effect first,** use the management API: `PUT /api/management/v1/entities/<slug>?dryRun=true` says what would change and how many documents it concerns. Without `dryRun`, it refuses to remove a field that has values, unless you add `allowDestructive=true`.",
       ],
     },
     {

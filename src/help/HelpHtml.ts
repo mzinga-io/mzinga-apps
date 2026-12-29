@@ -16,8 +16,12 @@ export type HelpPart = {
   id: string;
   title: string;
   intro?: string;
+  /** Numbered, in the order to do them. */
+  steps?: string[];
   table?: HelpTable;
   points?: string[];
+  /** Small headings above the steps, the table and the points. */
+  headings?: { steps?: string; table?: string; points?: string };
   examples?: HelpExample[];
 };
 export type HelpContent = {
@@ -85,6 +89,11 @@ ${body}
 </html>
 `;
 
+const heading = (text?: string): string =>
+  text ? `<h3>${Inline(text)}</h3>\n` : "";
+const list = (tag: "ol" | "ul", items: string[]): string =>
+  `<${tag}>${items.map((item) => `<li>${Inline(item)}</li>`).join("\n")}</${tag}>`;
+
 const table = ({ head, rows }: HelpTable): string =>
   `<div class="table"><table>
 <thead><tr>${head.map((h) => `<th scope="col">${Inline(h)}</th>`).join("")}</tr></thead>
@@ -113,9 +122,12 @@ ${page.parts
 <h2 id="${part.id}">${Escaped(part.title)}</h2>
 ${[
   part.intro ? `<p>${Inline(part.intro)}</p>` : "",
-  part.table ? table(part.table) : "",
+  part.steps
+    ? heading(part.headings?.steps) + list("ol", part.steps)
+    : "",
+  part.table ? heading(part.headings?.table) + table(part.table) : "",
   part.points
-    ? `<ul>${part.points.map((point) => `<li>${Inline(point)}</li>`).join("\n")}</ul>`
+    ? heading(part.headings?.points) + list("ul", part.points)
     : "",
   ...(part.examples || []).map(example),
 ]
