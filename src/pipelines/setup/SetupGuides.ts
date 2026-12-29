@@ -77,6 +77,23 @@ const secretText =
         ? { problem: `This is too short. Copy the whole ${what}.` }
         : ((problem) => (problem ? { problem } : { value }))(check(value));
 
+const choiceBox = (
+  name: string,
+  label: string,
+  uses: Record<string, string>,
+): SetupBox => ({
+  name,
+  label,
+  choices: Object.entries(uses).map(([value, text]) => ({
+    value,
+    label: text,
+  })),
+  read: (value) =>
+    Object.prototype.hasOwnProperty.call(uses, value)
+      ? { value }
+      : { problem: "Choose one." },
+});
+
 // ---- Jira
 
 const readJiraSite = (value: string): Read => {
@@ -196,15 +213,7 @@ const USES = {
   code: "Code: pull requests and their comments",
   both: "Both",
 };
-const USE_BOX: SetupBox = {
-  name: "use",
-  label: "What will the pipelines work with?",
-  choices: Object.entries(USES).map(([value, label]) => ({ value, label })),
-  read: (value) =>
-    Object.prototype.hasOwnProperty.call(USES, value)
-      ? { value }
-      : { problem: "Choose one." },
-};
+const USE_BOX = choiceBox("use", "What will the pipelines work with?", USES);
 
 const organizationOf = (project?: string): string | undefined =>
   project && new URL(project).pathname.split("/")[1];
@@ -560,12 +569,337 @@ const TEAMS_READ: SetupGuide = {
     }),
 };
 
+// ---- GitHub
+
+/** The parts of the path, or null for another server. */
+const pathOn = (value: string, server: string): string[] | null => {
+  const url = urlOf(value);
+  return url?.protocol === "https:" &&
+    [server, `www.${server}`].includes(url.host)
+    ? url.pathname.split("/").filter(Boolean)
+    : null;
+};
+const PATH_PART = /^[\w.-]+$/;
+const withoutGit = (part = "") => part.replace(/\.git$/, "");
+
+const readRepository = (value: string): Read => {
+  const parts = pathOn(value, "github.com");
+  if (!parts) {
+    return {
+      problem:
+        "This isn't an address of GitHub: it begins with `https://github.com/`. Open your repository in your browser and copy the address from the top. For GitHub on your own server, go back and choose **Another system**.",
+    };
+  }
+  const [owner, repository] = [parts[0], withoutGit(parts[1])];
+  return owner &&
+    !["orgs", "settings", "users"].includes(owner) &&
+    PATH_PART.test(owner) &&
+    PATH_PART.test(repository)
+    ? { value: `https://github.com/${owner}/${repository}` }
+    : {
+        problem:
+          "The repository is missing. Open your **repository** in GitHub first, then copy the address.",
+      };
+};
+
+const GITHUB_USES = {
+  issues: "Issues and their comments",
+  pulls: "Pull requests, their comments and reviews",
+  both: "Both",
+};
+const GITHUB: SetupGuide = {
+  id: "github",
+  label: "GitHub",
+  purpose:
+    "Read, create and change issues, comment, and review pull requests. For github.com.",
+  systems: ["github"],
+  type: "bearer",
+  credentialName: "github",
+  boxes: [
+    {
+      name: "repository",
+      label: "The address of your repository in GitHub",
+      help: "Open the repository in your browser and copy the address from the top. What is too much is left out by itself. If there are several, take one of them.",
+      example: "https://github.com/example-org/example-app",
+      read: readRepository,
+    },
+    choiceBox("use", "What will the pipelines work with?", GITHUB_USES),
+    {
+      name: "token",
+      label: "The token",
+      secret: true,
+      read: secretText("token", (value) =>
+        value.startsWith("github_pat_")
+          ? null
+          : /^gh[a-z]_/.test(value)
+            ? "This is another kind of token, which may do much more than needed. Make one with the button above: it begins with `github_pat_`."
+            : "This isn't the token: it begins with `github_pat_`.",
+      ),
+    },
+  ],
+  steps: ({ repository, use }) => {
+    const [owner, name] = repository
+      ? new URL(repository).pathname.slice(1).split("/")
+      : [];
+    const permissions = [
+      ...(use === "pulls" ? [] : ["issues"]),
+      ...(use === "issues" ? [] : ["pull_requests"]),
+    ];
+    const names = permissions
+      .map((one) => (one === "issues" ? "**Issues**" : "**Pull requests**"))
+      .join(" and ");
+    const query = new URLSearchParams({
+      name: "Mzinga",
+      description: "Pipelines of Mzinga",
+      ...(owner ? { target_name: owner } : {}),
+      expires_in: "365",
+      ...Object.fromEntries(permissions.map((one) => [one, "write"])),
+    });
+    return [
+      { text: "Tell us about your GitHub.", boxes: ["repository", "use"] },
+      {
+        text: "Open the page for a new token, and log in. The name of the account that you are logged in with will be on everything that the pipelines write. Most of the page is filled in already.",
+        link: {
+          label: "Open a new token in GitHub",
+          url: `https://github.com/settings/personal-access-tokens/new?${query}`,
+        },
+      },
+      {
+        text: `Check that **Resource owner** is ${owner ? `**${owner}**` : "who has the repository"}. If you can't choose it, this account isn't a member there, or the organization doesn't allow these tokens: ask an owner of it. If there is a box for a reason, write \`Pipelines of Mzinga\`. Look at **Expiration** and note the day: then you do this again.`,
+      },
+      {
+        text: `Under **Repository access**, choose **Only select repositories**, and in the list ${name ? `**${name}**` : "your repository"}. Add others if the pipelines need them.`,
+      },
+      {
+        text: `Under **Permissions**, there must be ${names} with **Read and write**. If something is missing, add it.`,
+      },
+      {
+        text: "Click **Generate token**, copy the token, come back here and paste it. GitHub shows it only this once.",
+        boxes: ["token"],
+      },
+      {
+        text: "In some organizations, an owner must approve the token first. GitHub then says that it is **pending**. Wait for them, and click the button below after that.",
+      },
+    ];
+  },
+  test: "Reads from your repository. It changes nothing.",
+  credential: ({ token }) =>
+    known({
+      hosts: ["api.github.com"],
+      systemAddress: "https://api.github.com",
+      token,
+    }),
+};
+
+// ---- GitLab
+
+const readGitLabProject = (value: string): Read => {
+  const parts = pathOn(value, "gitlab.com");
+  if (!parts) {
+    return {
+      problem:
+        "This isn't an address of GitLab: it begins with `https://gitlab.com/`. Open your project in your browser and copy the address from the top. For GitLab on your own server, go back and choose **Another system**.",
+    };
+  }
+  // What comes after `/-/` is a page of the project.
+  const end = parts.indexOf("-");
+  const path = end < 0 ? parts : parts.slice(0, end);
+  if (path.length) {
+    path.push(withoutGit(path.pop()));
+  }
+  return path.length > 1 &&
+    !["groups", "users", "dashboard", "explore"].includes(path[0]) &&
+    path.every((part) => PATH_PART.test(part))
+    ? { value: `https://gitlab.com/${path.join("/")}` }
+    : {
+        problem:
+          "The project is missing. Open your **project** in GitLab first, not the group, then copy the address.",
+      };
+};
+
+const GITLAB: SetupGuide = {
+  id: "gitlab",
+  label: "GitLab",
+  purpose:
+    "Issues, merge requests and their comments. With a token of a person, for gitlab.com.",
+  systems: ["gitlab"],
+  type: "bearer",
+  credentialName: "gitlab",
+  boxes: [
+    {
+      name: "project",
+      label: "The address of your project in GitLab",
+      help: "Open the project in your browser and copy the address from the top. What is too much is left out by itself. If there are several, take one of them.",
+      example: "https://gitlab.com/example-group/example-project",
+      read: readGitLabProject,
+    },
+    choiceBox("use", "What may the pipelines do?", {
+      write: "Read, create and change",
+      read: "Only read",
+    }),
+    {
+      name: "token",
+      label: "The token",
+      secret: true,
+      read: secretText("token", (value) =>
+        /^gl(?!pat-)[a-z]+-/.test(value)
+          ? "This is another kind of token. Make one with the button above: it begins with `glpat-`."
+          : null,
+      ),
+    },
+  ],
+  steps: ({ use }) => {
+    const scope = use === "read" ? "read_api" : "api";
+    const query = new URLSearchParams({
+      name: "Mzinga",
+      description: "Pipelines of Mzinga",
+      scopes: scope,
+    });
+    return [
+      { text: "Tell us about your GitLab.", boxes: ["project", "use"] },
+      {
+        text: "Open the page for a new token, and log in. The token can do what this account can do in all its projects, and its name will be on everything that the pipelines write. Best is an account made for this, which is a member of your project only.",
+        link: {
+          label: "Open a new token in GitLab",
+          url: `https://gitlab.com/-/user_settings/personal_access_tokens?${query}`,
+        },
+      },
+      {
+        text: `The name is filled in already, and under the scopes only \`${scope}\` is ticked. If you see a list of tokens instead, click **Generate token** > **Legacy token** and enter this yourself.`,
+      },
+      {
+        text: "Under **Expiration date**, choose the last day that is possible, and note it: then you do this again.",
+      },
+      {
+        text: "Click **Generate token**, copy the token, come back here and paste it. GitLab shows it only this once.",
+        boxes: ["token"],
+      },
+    ];
+  },
+  test: "Reads from your project. It changes nothing.",
+  credential: ({ token }) =>
+    known({
+      hosts: ["gitlab.com"],
+      systemAddress: "https://gitlab.com",
+      token,
+    }),
+};
+
+// ---- Slack
+
+const readSlackChannel = (value: string): Read => {
+  const url = urlOf(value);
+  const id = /^[A-Z0-9]+$/.test(value)
+    ? value
+    : url?.protocol === "https:" && /(^|\.)slack\.com$/.test(url.host)
+      ? (/^\/(?:archives|client\/[A-Z0-9]+)\/([A-Z0-9]+)/.exec(
+          url.pathname,
+        )?.[1] ?? "")
+      : "";
+  return /^[CG][A-Z0-9]{6,}$/.test(id)
+    ? { value: id }
+    : {
+        problem: /^D[A-Z0-9]{6,}$/.test(id)
+          ? "This is a chat between two people. Take the link of a **channel**."
+          : "This isn't the link of a channel. In Slack, right-click the name of the channel on the left, then **Copy** > **Copy link**.",
+      };
+};
+
+const SLACK_USES = {
+  send: "Send messages",
+  read: "Read messages",
+  both: "Both",
+};
+/** To see the channel in the test; a private one only as a member. */
+const SLACK_SCOPES = ["channels:read", "groups:read"];
+export const SlackScopes = (use?: string): string[] => [
+  ...(use === "read" ? [] : ["chat:write"]),
+  ...SLACK_SCOPES,
+  ...(use === "send" ? [] : ["channels:history", "groups:history"]),
+];
+
+const slackManifest = (use?: string): string =>
+  JSON.stringify({
+    display_information: { name: "Mzinga" },
+    features: { bot_user: { display_name: "Mzinga", always_online: false } },
+    oauth_config: { scopes: { bot: SlackScopes(use) } },
+    settings: {
+      org_deploy_enabled: false,
+      socket_mode_enabled: false,
+      token_rotation_enabled: false,
+    },
+  });
+
+const SLACK: SetupGuide = {
+  id: "slack",
+  label: "Slack",
+  purpose: "Send messages to channels, and read them.",
+  systems: ["slack"],
+  type: "bearer",
+  credentialName: "slack",
+  boxes: [
+    {
+      name: "channel",
+      label: "The link of the channel",
+      help: "In Slack, right-click the name of the channel on the left, then **Copy** > **Copy link**. If there are several, take one of them.",
+      example: "https://example.slack.com/archives/C0123456789",
+      read: readSlackChannel,
+    },
+    choiceBox("use", "What will the pipelines do?", SLACK_USES),
+    {
+      name: "token",
+      label: "The Bot User OAuth Token",
+      secret: true,
+      read: secretText("token", (value) =>
+        value.startsWith("xoxb-")
+          ? null
+          : value.startsWith("xox")
+            ? "This is another token. Copy the one called **Bot User OAuth Token**: it begins with `xoxb-`."
+            : "This isn't the token: it begins with `xoxb-`. It is on the page **OAuth & Permissions**, not under **Basic Information**.",
+      ),
+    },
+  ],
+  steps: ({ use }) => [
+    { text: "Tell us about your Slack.", boxes: ["channel", "use"] },
+    {
+      text: "Mzinga writes in Slack as a small app with its own name, which you make now. Everything in it is prepared. Open the page, log in, choose your workspace, click **Next** and then **Create**.",
+      link: {
+        label: "Open the new app in Slack",
+        url: `https://api.slack.com/apps?${new URLSearchParams({
+          new_app: "1",
+          manifest_json: slackManifest(use),
+        })}`,
+      },
+    },
+    {
+      text: "You are now on the page of the app. On the left, open **OAuth & Permissions**. Click the button that begins with **Install to**, then **Allow**. If it says **Request to install**, an administrator of Slack must approve it first: click it, and come back when they have.",
+    },
+    {
+      text: "On the same page, there is now a **Bot User OAuth Token**. Click **Copy**, come back here and paste it.",
+      boxes: ["token"],
+    },
+    {
+      text: "In Slack, open the channel, write `/invite @Mzinga` and send it. Do this in every channel that the pipelines use.",
+    },
+  ],
+  test: "Asks Slack about the app and the channel. It sends no message.",
+  credential: ({ token }) =>
+    known({
+      hosts: ["slack.com"],
+      systemAddress: "https://slack.com/api",
+      token,
+    }),
+};
+
 export const SETUP_GUIDES: SetupGuide[] = [
   JIRA,
   AZURE_DEVOPS,
   AZURE_DEVOPS_APP,
+  GITHUB,
+  GITLAB,
   TEAMS_SEND,
   TEAMS_READ,
+  SLACK,
 ];
 
 export const SetupGuideOf = (id: unknown): SetupGuide | undefined =>

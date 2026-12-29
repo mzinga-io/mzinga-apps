@@ -786,7 +786,7 @@ export const PIPELINE_CREDENTIALS_HELP: HelpContent = {
       id: "steps",
       title: "Create a credential, step by step",
       intro:
-        "For **Jira, Azure DevOps and Microsoft Teams** you don't need this page: click **Connect a system step by step** above the list of credentials. It shows every click, tests the sign-in and fills in the form for you. For other systems:",
+        "For **Jira, Azure DevOps, GitHub, GitLab, Microsoft Teams and Slack** you don't need this page: click **Connect a system step by step** above the list of credentials. It shows every click, tests the sign-in and fills in the form for you. For other systems:",
       steps: [
         "**Find your system** in the list of contents above and create the key or token as it says there. For another system, start with **Which type do I need?**",
         "**Click Create New,** enter a **name** such as `jira`, and choose the **type**. Neither can be changed later.",

@@ -35,7 +35,7 @@ const Banner: React.FC<{ text: string; label: string; to: string }> = ({
 /** Above the list of credentials. */
 const ConnectSystemLink: React.FC = () => (
   <Banner
-    text="Jira, Azure DevOps or Microsoft Teams? We show you every click."
+    text="Jira, Azure DevOps, GitHub, GitLab, Microsoft Teams or Slack? We show you every click."
     label="Connect a system step by step"
     to=""
   />
