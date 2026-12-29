@@ -22,7 +22,10 @@ Mzinga is built on [Mzinga Core](https://github.com/mzinga-io/mzinga-core), the 
 - **Single sign-on:** OIDC login (Zitadel, Keycloak or another provider) for the admin panel, plus bearer tokens and service accounts for applications.
 - **API clients:** application credentials with their own roles, separate from user accounts.
 - **Event-driven integration:** event subscriptions (no restart) to RabbitMQ and HTTP webhooks, CloudEvents envelope v2, guaranteed delivery through a transactional outbox.
-- **Pipelines:** move and transform data between Mzinga and other systems without code, with [Kestra](https://kestra.io): events, schedules, RabbitMQ or Kafka start a run; steps transform data, call APIs, loop over lists and ask AI models. Off by default. See [Pipelines](#pipelines).
+- **Pipelines:** move and transform data between Mzinga and other systems without code, with [Kestra](https://kestra.io): events, schedules, RabbitMQ or Kafka start a run; steps transform data and files, call APIs, loop over lists, translate documents, ask AI models, and work with other systems: [work tools](#work-tools) such as Jira and GitHub, CRM and service desks such as Salesforce and ServiceNow, [cloud storage](#cloud-storage) and [data lakes](#data-lakes). Off by default. See [Pipelines](#pipelines).
+- **Languages:** contents in several languages, [each published on its own](#publishing-each-language-on-its-own), with optional [automatic translation](#translations).
+- **API description and SDK:** every instance describes its API in [OpenAPI](#api-description-openapi), custom entities included; a typed [TypeScript SDK](#typescript-sdk).
+- **Help pages:** the admin panel [explains](#help-pages) custom entities, access rules, pipelines and the rest of the administration, with samples.
 - **Real-time updates:** `MZINGA_MODE=realtime` pushes changes to Socket.IO clients, filtered by each client's own access.
 - **Scheduled tasks:** cron-style tasks fired by Mzinga itself.
 - **Audit log:** every change and administrative action, with its details.
@@ -777,8 +780,8 @@ Environment variable subscriptions and UI subscriptions are combined. When both 
 - When the specified event occurs (e.g., the `lastExecution` field is updated), Mzinga sends a notification to the configured HTTP endpoint or publishes an event to RabbitMQ.
 - The payload includes details about the event, such as the data, document, operation type, and more.
 - RabbitMQ events are published to the `mzinga_events` topic exchange, with the `HOOKSURL_...` key as routing key. They are also routed to the durable `mzinga_events_durable` exchange.
-- If RabbitMQ is unreachable, the event is skipped and logged, and the write still succeeds. Publishing resumes when the connection is back.
-- HTTP notifications are sent once, without retries. Guaranteed delivery is planned.
+- Events go through the outbox by default, so Mzinga sends them again when RabbitMQ or an endpoint doesn't answer. See [Guaranteed delivery](#guaranteed-delivery-outbox).
+- With `HOOKS_V1_VIA_OUTBOX=false`, v1 notifications are sent once: when the target can't be reached, the event is skipped and logged, and the write still succeeds.
 
 ### Envelope v2 (default)
 
@@ -1047,7 +1050,7 @@ Statuses: `pending`, `delivered`, `dead` (gave up after `OUTBOX_MAX_ATTEMPTS`), 
 
 - `BEFOREVALIDATE`, `BEFORECHANGE`, `AFTERCHANGE`, `AFTERREAD` (field-level)
 - `BEFOREOPERATION`, `BEFOREVALIDATE`, `BEFORECHANGE`, `AFTERCHANGE`, `BEFOREREAD`, `AFTERREAD`, `BEFOREDELETE`, `AFTERDELETE`, `AFTERERROR`, `BEFORELOGIN`, `AFTERLOGIN`, `AFTERLOGOUT`, `AFTERME`, `AFTERREFRESH`, `AFTERFORGOTPASSWORD` (collection-level)
-- `AFTERERROR` needs Mzinga core 1.1.0 or later (this app uses 1.2.0); core 1.0.5 and earlier reject `afterError` hooks on collections and ignore the subscription. It fires for errors returned by the REST API (not GraphQL), and its payload contains the error name and message.
+- `AFTERERROR` needs Mzinga core 1.1.0 or later (every 2.x version has it). It fires for errors returned by the REST API (not GraphQL), and its payload contains the error name and message.
 - Read hooks (`BEFOREREAD`, `AFTERREAD`) fire on every read, so use them sparingly.
 
 ---
@@ -1173,7 +1176,7 @@ Business systems work in the same way, from Mzinga 2.5:
 | System | Operations | Credential |
 | --- | --- | --- |
 | Salesforce (`salesforce`) | Find (SOQL), read, create, change and delete records of any object; create or change by external ID | `oauth2` with the client credentials flow, on your My Domain address |
-| HubSpot (`hubspot`) | Find, read, create, change and delete companies, contacts, deals, tickets and custom records; link two records | `bearer`: token of a private app |
+| HubSpot (`hubspot`) | Find, read, create, change and delete companies, contacts, deals, tickets and custom records; link two records | `bearer`: a service key, or the token of a private app |
 | Dynamics 365, Dataverse (`dynamics`) | Find (OData), read, create, change and delete rows of any table; create or change by alternate key | `oauth2` with Microsoft Entra; scope `https://<environment>/.default` |
 | ServiceNow (`serviceNow`) | Find (encoded query), read, create, change and delete records of any table; incidents; comments and work notes | `oauth2` with the client credentials grant, or `basic` |
 | Jira Service Management Cloud (`jiraService`) | Service desks, request types and their fields; find, read and create requests; comments; status; approvals | `basic`: email address and API token |
