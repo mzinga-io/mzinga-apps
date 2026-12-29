@@ -315,6 +315,68 @@ describe("Pipeline tools", () => {
     ).toBeGreaterThan(0);
   });
 
+  it("connect a system with a guide: only simple questions, never the secret", async () => {
+    const { call, change } = toolsFor("administration", ["admin"]);
+    const [guide] = (await call("describe_connectors", { system: "jira" }))
+      .guidedSetup;
+    expect(guide.guide).toBe("jira");
+    expect(guide.askThePerson.map((b: any) => b.name)).toEqual([
+      "site",
+      "account",
+    ]);
+    const save = (value: unknown) =>
+      change("pipeline_credential", { action: "save", id: "jira", value });
+    const answers = { site: "https://example.atlassian.net/jira/x" };
+    for (const value of [
+      { guide: "jira", answers: { ...answers, token: SECRET } },
+      { guide: "jira", type: "basic", answers },
+      { guide: "jira", answers: { site: "https://jira.example.com" } },
+      { guide: "nope" },
+      { type: "basic", answers },
+    ]) {
+      const { preview } = await save(value);
+      expect(preview.refused).toBeTruthy();
+      expect(preview.refused).not.toContain(SECRET);
+    }
+    // The account isn't known yet: the page asks for it.
+    const { applied } = await save({ guide: "jira", answers });
+    expect(applied.nextStep).toMatch(
+      /https:\/\/bo\.example\.com\/admin\/connect-system\/n1/,
+    );
+    expect(applied.credential).toMatchObject({
+      guide: "jira",
+      answers: { site: "https://example.atlassian.net" },
+      type: "basic",
+    });
+  });
+
+  it("prepare Teams before anybody has made the workflow", async () => {
+    const { change } = toolsFor("administration", ["admin"]);
+    const { applied } = await change("pipeline_credential", {
+      action: "save",
+      id: "teams-channel",
+      value: { guide: "teams-send", answers: { channel: "News" } },
+    });
+    expect(applied.nextStep).toMatch(/connect-system/);
+    const { applied: pipeline } = await change("pipeline", {
+      action: "save",
+      value: {
+        name: "To Teams",
+        trigger: definition().trigger,
+        publications: [
+          {
+            blockType: "connector",
+            system: "teamsSend",
+            operation: "sendMessage",
+            credential: "teams-channel",
+            values: { text: "Hello" },
+          },
+        ],
+      },
+    });
+    expect(pipeline.id).toBeTruthy();
+  });
+
   it("start nothing without Kestra, and need the run to repeat", async () => {
     stores.pipelines = [{ id: "p1", name: "x", trigger: {}, enabled: true }];
     const kestra = RunsBackend.Kestra;

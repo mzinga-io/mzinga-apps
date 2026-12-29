@@ -28,6 +28,12 @@ import {
   required,
   write,
 } from "./AdministrationChanges";
+import {
+  CONNECT_PATH,
+  ReadAnswersOf,
+  SETUP_GUIDES,
+  SetupGuideOf,
+} from "../pipelines/setup/SetupGuides";
 import { DryRun } from "./DryRun";
 import { HideUrls, RestoreUrls } from "./HiddenUrls";
 import { Refusal } from "./Refusal";
@@ -220,6 +226,14 @@ export const PreparePipeline: Prepare = async (req, { action, id, value }) => {
 
 const CREDENTIAL_FIELDS = ["name", "type", "description", "owner"];
 
+/** Where a person finishes it: the steps of its guide, or the form. */
+const pageFor = (req: PayloadRequest, doc: any): string => {
+  const { serverURL, routes } = req.payload.config;
+  return SetupGuideOf(doc.guide)
+    ? `${serverURL}${routes.admin}${CONNECT_PATH}/${doc.id}`
+    : addressOf(req, doc.id);
+};
+
 const addressOf = (req: PayloadRequest, id: string): string => {
   const { serverURL, routes } = req.payload.config;
   return `${serverURL}${routes.admin}/collections/${PIPELINE_CREDENTIALS_SLUG}/${id}`;
@@ -240,11 +254,19 @@ export const CredentialView = (req: PayloadRequest, doc: any) => {
         ...(secretList ? { [secretList]: namesIn(doc[secretList]) } : {}),
       }),
     ),
+    ...(doc.guide
+      ? {
+          guide: doc.guide,
+          answers: doc.guideAnswers || {},
+          ...HideUrls(compact(pick(doc, ["systemAddress"]))),
+        }
+      : {}),
+    ...(doc.testedAt ? { signInTestedAt: doc.testedAt } : {}),
     secrets: {
       entered: doc.storedSecrets || [],
       missing: doc.missingSecrets || [],
     },
-    ...(doc.id ? { backofficeAddress: addressOf(req, doc.id) } : {}),
+    ...(doc.id ? { backofficeAddress: pageFor(req, doc) } : {}),
   };
 };
 
@@ -281,6 +303,46 @@ const settingsFrom = (
   return result;
 };
 
+/** What a guide makes of the answers, as far as they are there. */
+const fromGuide = (
+  guideId: unknown,
+  given: unknown,
+  doc: any,
+): Record<string, any> => {
+  const guide = SetupGuideOf(guideId);
+  if (!guide) {
+    throw new Refusal(
+      `value.guide: one of ${SETUP_GUIDES.map(({ id }) => id).join(", ")}.`,
+    );
+  }
+  if (doc && doc.guide !== guide.id) {
+    throw new Refusal(
+      "This credential was made another way: create a new one for the guide.",
+    );
+  }
+  const answers = (given ?? {}) as Record<string, unknown>;
+  if (typeof answers !== "object" || Array.isArray(answers)) {
+    throw new Refusal("value.answers is an object.");
+  }
+  if (guide.boxes.some(({ name, secret }) => secret && name in answers)) {
+    throw new Refusal(NO_SECRETS);
+  }
+  const { answers: clean, problems } = ReadAnswersOf(guide, {
+    ...doc?.guideAnswers,
+    ...answers,
+  });
+  if (problems.length) {
+    throw new Refusal(
+      problems.map((p) => `answers.${p.box}: ${p.message}`).join(" "),
+    );
+  }
+  return {
+    ...guide.credential(clean),
+    guide: guide.id,
+    guideAnswers: clean,
+  };
+};
+
 export const PreparePipelineCredential: Prepare = async (
   req,
   { action, id: name, value },
@@ -305,11 +367,23 @@ export const PreparePipelineCredential: Prepare = async (
     };
   }
   const {
-    type: givenType,
+    type: sentType,
     settings = {},
+    guide,
+    answers,
     description,
     owner,
   } = required(value);
+  if (guide && (sentType || Object.keys(settings).length)) {
+    throw new Refusal(
+      "With a guide, send only guide and answers: type and settings follow from them.",
+    );
+  }
+  if (!guide && answers) {
+    throw new Refusal("answers belong to a guide: name it in value.guide.");
+  }
+  const guided = guide ? fromGuide(guide, answers, doc) : {};
+  const givenType = guide ? SetupGuideOf(guide)?.type : sentType;
   const type = (doc?.type ?? givenType) as CredentialType;
   if (!CREDENTIAL_TYPES.includes(type)) {
     throw new Refusal(`value.type: one of ${CREDENTIAL_TYPES.join(", ")}.`);
@@ -329,6 +403,7 @@ export const PreparePipelineCredential: Prepare = async (
       ...(description !== undefined ? { description } : {}),
       ...(owner !== undefined ? { owner } : {}),
       ...settingsFrom(type, settings),
+      ...guided,
       ...(!doc || IsWaitingForSecret(doc) ? { secretLater: true } : {}),
     },
     doc,
@@ -352,7 +427,7 @@ export const PreparePipelineCredential: Prepare = async (
       )
     ) {
       throw new Refusal(
-        `With this change the secret must be entered again, because it would go somewhere else or a new one is needed. A person makes it in the backoffice: ${addressOf(req, doc.id)}`,
+        `With this change the secret must be entered again, because it would go somewhere else or a new one is needed. A person makes it in the backoffice: ${pageFor(req, doc)}`,
       );
     }
     throw error;
@@ -383,7 +458,9 @@ export const PreparePipelineCredential: Prepare = async (
         credential: view,
         ...(view.secrets.missing.length
           ? {
-              nextStep: `A person opens ${view.backofficeAddress}, checks the servers, and enters: ${view.secrets.missing.join(", ")}. Never ask for it here.`,
+              nextStep: result.guide
+                ? `Give the person this address, as a link: ${view.backofficeAddress}. The page shows every click, also in the other system, tests the sign-in and saves it. Wait until they say that it is done, then look at list_pipeline_credentials: signInTestedAt is there when it worked. Never ask for the token or key here.`
+                : `A person opens ${view.backofficeAddress}, checks the servers, and enters: ${view.secrets.missing.join(", ")}. Never ask for it here.`,
             }
           : {}),
       };

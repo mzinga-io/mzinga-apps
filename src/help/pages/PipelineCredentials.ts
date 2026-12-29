@@ -294,8 +294,8 @@ export const TOOL_GUIDES: ToolGuide[] = [
     intro:
       "You create a workflow in the channel. Its address has a secret part, `sig`, which goes into the credential.",
     get: [
-      "In Teams, click the three dots next to the channel, then **Workflows**.",
-      "Choose the template that **posts to a channel when a webhook request is received**, check team and channel, and create it.",
+      "In Teams, click the three dots next to the channel, then **Workflows**. If it isn't there, click **Apps** and search for `Workflows`.",
+      "Search for `webhook` and choose **Send webhook alerts to a channel**, not one of those from specific people or from people in an org. Check team and channel, and click **Save**.",
       "Copy the address that Teams shows at the end.",
       "**Split the address in two.** It looks like this: `https://<server>/…?api-version=…&sp=…&sv=1.0&sig=AbC123`. Everything **before** `&sig=` is the address for the step. What comes **after** `sig=` is the key.",
       "If the key has a `%` in it, replace `%2B` by `+`, `%2F` by `/` and `%3D` by `=`.",
@@ -303,7 +303,7 @@ export const TOOL_GUIDES: ToolGuide[] = [
     credential: {
       name: "teams-channel",
       type: "api-key",
-      hosts: ["example.westeurope.logic.azure.com"],
+      hosts: ["example.environment.api.powerplatform.com"],
       apiKey: "[SIG]",
       sendIn: "query",
       sendName: "sig",
@@ -314,7 +314,7 @@ export const TOOL_GUIDES: ToolGuide[] = [
       apiKey: "What comes after `sig=`",
       sendPrefix: "Leave it empty",
     },
-    url: "https://example.westeurope.logic.azure.com/workflows/0123456789abcdef/triggers/manual/paths/invoke?api-version=2016-06-01",
+    url: "https://example.environment.api.powerplatform.com/powerautomate/automations/direct/workflows/0123456789abcdef/triggers/manual/paths/invoke?api-version=1",
     address: "The address of the workflow **up to, but without** `&sig=`",
     check: {
       system: "teamsSend",
@@ -326,7 +326,7 @@ export const TOOL_GUIDES: ToolGuide[] = [
     mistakes: [
       "**“The part after sig= is a secret”:** you pasted the whole address into the step.",
       "**`401` or `403`:** the key isn't complete, or still has a `%` in it.",
-      "**It stops one day:** the workflow belongs to a person. Add a second owner.",
+      "**It stops one day:** the workflow belongs to a person. Add a second owner. Addresses with `logic.azure.com` ended in November 2025: copy the new one from the workflow.",
     ],
   },
   {
@@ -785,6 +785,8 @@ export const PIPELINE_CREDENTIALS_HELP: HelpContent = {
     {
       id: "steps",
       title: "Create a credential, step by step",
+      intro:
+        "For **Jira, Azure DevOps and Microsoft Teams** you don't need this page: click **Connect a system step by step** above the list of credentials. It shows every click, tests the sign-in and fills in the form for you. For other systems:",
       steps: [
         "**Find your system** in the list of contents above and create the key or token as it says there. For another system, start with **Which type do I need?**",
         "**Click Create New,** enter a **name** such as `jira`, and choose the **type**. Neither can be changed later.",

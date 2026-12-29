@@ -14,6 +14,8 @@ import PoweredByMzinga from "./components/PoweredByMzinga";
 import UnauthorizedUploadField from "./components/fields/UnauthorizedUploadField";
 import Icon from "./components/graphics/Icon";
 import Logo from "./components/graphics/Logo";
+import ConnectSystemView from "./components/views/ConnectSystemView";
+import { CONNECT_PATH } from "./pipelines/setup/SetupGuides";
 import ApiDocsNavLink from "./components/views/ApiDocsNavLink";
 import PermissionsNavLink from "./components/views/PermissionsNavLink";
 import PermissionsView from "./components/views/PermissionsView";
@@ -166,6 +168,8 @@ const config = {
           path: "/permissions",
           exact: true,
         },
+        // A credential, or `new/<guide>`, follows in the address.
+        ConnectSystem: { Component: ConnectSystemView, path: CONNECT_PATH },
       },
       graphics: {
         Icon,

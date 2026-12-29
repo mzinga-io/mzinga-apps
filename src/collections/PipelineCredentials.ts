@@ -22,6 +22,7 @@ import {
   CredentialDoc,
   CredentialType,
   HasAiAddress,
+  IsHostAllowed,
   IsWaitingForSecret,
   NeedsAdminForAddress,
   NeedsAdminForStorage,
@@ -47,6 +48,17 @@ import {
   ValidateTokenPath,
 } from "../pipelines/CredentialModel";
 import { CredentialStore } from "../pipelines/CredentialStore";
+import {
+  CONNECT_ENDPOINT,
+  TESTED_CONTEXT,
+} from "../pipelines/setup/ConnectEndpoint";
+import {
+  SetupGuideOf,
+  ValidateGuideAnswers,
+} from "../pipelines/setup/SetupGuides";
+import ConnectSystemLink, {
+  ConnectSystemField,
+} from "../components/ConnectSystemLink";
 import {
   FindKestraExpressions,
   FixedUrlProblem,
@@ -175,6 +187,12 @@ export const TakeCredentialSecrets: CollectionBeforeValidateHook = ({
     secretsUpdatedAt: changed
       ? new Date().toISOString()
       : ((existing?.secretsUpdatedAt as string) ?? null),
+    // Of the secret that is there now, so a new one without a test clears it.
+    testedAt: req.context[TESTED_CONTEXT]
+      ? new Date().toISOString()
+      : changed
+        ? null
+        : ((existing?.testedAt as string) ?? null),
   };
 };
 
@@ -269,6 +287,11 @@ const typeIs =
   (_: unknown, siblingData: any): boolean =>
     types.includes(siblingData?.type);
 
+/** Whoever follows the guide brings it back together with the secret. */
+const isStillToCome = (value: any, data: any): boolean =>
+  Boolean(data?.guide && data.secretLater) &&
+  (value === undefined || value === null || !value.length);
+
 /** A field some types use: shown and checked only for those. */
 const plain = (
   field: Record<string, any> & { name: string },
@@ -280,7 +303,8 @@ const plain = (
     ...(validate
       ? {
           validate: (value: unknown, { siblingData }: any) =>
-            UsesField(siblingData?.type, field.name)
+            UsesField(siblingData?.type, field.name) &&
+            !isStillToCome(value, siblingData)
               ? validate(value, siblingData)
               : true,
         }
@@ -431,7 +455,9 @@ const PipelineCredentials: CollectionConfig = {
   slug: PIPELINE_CREDENTIALS_SLUG,
   labels: { singular: "Pipeline credential", plural: "Pipeline credentials" },
   admin: {
-    components: { BeforeListTable: [HelpInList("pipeline-credentials")] },
+    components: {
+      BeforeListTable: [ConnectSystemLink, HelpInList("pipeline-credentials")],
+    },
     useAsTitle: "name",
     defaultColumns: [
       "name",
@@ -457,8 +483,20 @@ const PipelineCredentials: CollectionConfig = {
     beforeDelete: [RefuseWhenUsed],
     afterDelete: [RemoveCredentialSecrets],
   },
+  endpoints: [CONNECT_ENDPOINT],
   fields: [
     HelpField("pipeline-credentials"),
+    {
+      name: "guide",
+      label: "Guided setup",
+      type: "text",
+      validate: ((value: unknown, { siblingData }: any) =>
+        !value || SetupGuideOf(value)?.type === siblingData?.type
+          ? true
+          : "There is no such guide for this type.") as any,
+      // Shows the way to the steps, not the value.
+      admin: { components: { Field: ConnectSystemField } },
+    },
     {
       name: "name",
       type: "text",
@@ -949,6 +987,32 @@ const PipelineCredentials: CollectionConfig = {
         : "Use an email address.",
     ),
     {
+      name: "systemAddress",
+      label: "Address of the system",
+      type: "text",
+      validate: ((value: unknown, { siblingData }: any) =>
+        !value
+          ? true
+          : signInUrl(value) !== true
+            ? signInUrl(value)
+            : IsHostAllowed(String(value), siblingData?.hosts)
+              ? true
+              : "It must be on one of the servers of this credential.") as any,
+      admin: {
+        readOnly: true,
+        description:
+          "Set by the guided setup. A step of the type Work tool uses it when its own address is empty.",
+        condition: (data) => Boolean(data?.systemAddress),
+      },
+    },
+    {
+      name: "guideAnswers",
+      type: "json",
+      validate: ((value: unknown, { siblingData }: any) =>
+        ValidateGuideAnswers(value, siblingData?.guide)) as any,
+      admin: { disabled: true },
+    },
+    {
       name: "missingSecrets",
       label: "Waiting for",
       type: "text",
@@ -981,6 +1045,17 @@ const PipelineCredentials: CollectionConfig = {
         readOnly: true,
         position: "sidebar",
         condition: (data) => Boolean(data?.secretsUpdatedAt),
+        date: { pickerAppearance: "dayAndTime" },
+      },
+    },
+    {
+      name: "testedAt",
+      label: "Sign-in tested",
+      type: "date",
+      admin: {
+        readOnly: true,
+        position: "sidebar",
+        condition: (data) => Boolean(data?.testedAt),
         date: { pickerAppearance: "dayAndTime" },
       },
     },

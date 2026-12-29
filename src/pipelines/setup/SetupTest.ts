@@ -1,0 +1,425 @@
+import { CheckUrlPolicy } from "../../events/subscriptions/SubscriptionModel";
+import {
+  AZURE_DEVOPS_SCOPE,
+  EntraTokenUrl,
+  GRAPH_SCOPE,
+  SplitWorkflow,
+} from "./SetupGuides";
+import type { Answers } from "./SetupGuides";
+
+/**
+ * Tries the answers of a guide before they are saved, with a request that does
+ * no harm. The servers are fixed by the guides, so nobody can point it at an
+ * internal one. What the system answered is never passed on, only what it
+ * means. Server only.
+ */
+export type TestResult =
+  | { ok: true; message: string }
+  | {
+      ok: false;
+      message: string;
+      /** The box to look at. */
+      box?: string;
+    };
+
+const TIMEOUT_MS = 15_000;
+const MAX_BYTES = 1_000_000;
+
+export const SetupTestDeps: { fetch: typeof fetch } = {
+  fetch: (url, init) => fetch(url, init),
+};
+
+type Answer = { status: number; json: any };
+type Request = {
+  method?: string;
+  authorization?: string;
+  json?: unknown;
+  form?: Record<string, string>;
+};
+
+class NotReached extends Error {}
+
+const readLimited = async (response: Response): Promise<string> => {
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  const reader = response.body?.getReader();
+  while (reader) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.length;
+    if (size > MAX_BYTES) {
+      await reader.cancel().catch(() => undefined);
+      break;
+    }
+    chunks.push(value);
+  }
+  return Buffer.concat(chunks).toString("utf8");
+};
+
+const ask = async (
+  url: string,
+  { method = "GET", authorization, json, form }: Request = {},
+): Promise<Answer> => {
+  const { host } = new URL(url);
+  const refused = CheckUrlPolicy(url, process.env);
+  if (refused) {
+    throw new NotReached(
+      `This installation doesn't allow requests to \`${host}\`. An administrator of Mzinga can add it to HOOKS_ALLOWED_URL_PATTERNS.`,
+    );
+  }
+  let response: Response;
+  let text: string;
+  try {
+    response = await SetupTestDeps.fetch(url, {
+      method,
+      headers: {
+        Accept: "application/json",
+        ...(authorization ? { Authorization: authorization } : {}),
+        ...(json !== undefined ? { "Content-Type": "application/json" } : {}),
+      },
+      body: form
+        ? new URLSearchParams(form)
+        : json !== undefined
+          ? JSON.stringify(json)
+          : undefined,
+      // A page to log in isn't an answer, and the secret goes nowhere else.
+      redirect: "manual",
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    });
+    text = await readLimited(response);
+  } catch {
+    // The error isn't repeated: it could name the address with its key.
+    throw new NotReached(
+      `Mzinga can't reach \`${host}\`. Check the address. If it is right, wait a moment and try again.`,
+    );
+  }
+  let body: any;
+  try {
+    body = JSON.parse(text);
+  } catch {
+    body = undefined;
+  }
+  return { status: response.status, json: body };
+};
+
+const basic = (user: string, password: string) =>
+  `Basic ${Buffer.from(`${user}:${password}`).toString("base64")}`;
+
+const unexpected = (system: string, status: number): TestResult => ({
+  ok: false,
+  message: `${system} gave an answer that we didn't expect (${status}). Try again in a few minutes.`,
+});
+
+/** Names from the other system are shown, so only plain ones. */
+const plain = (value: unknown): string =>
+  String(value ?? "")
+    .replace(/[^\p{L}\p{N} .,@_'()-]/gu, "")
+    .slice(0, 80)
+    .trim();
+
+const testJira = async ({
+  site,
+  account,
+  token,
+}: Answers): Promise<TestResult> => {
+  const { status, json } = await ask(`${site}/rest/api/2/myself`, {
+    authorization: basic(account, token),
+  });
+  if (status === 200 && json?.accountId) {
+    return {
+      ok: true,
+      message: `Connected to Jira as **${plain(json.displayName) || account}**.`,
+    };
+  }
+  if (status === 401) {
+    return {
+      ok: false,
+      box: "token",
+      message: `Jira refused the token. Were you logged in as **${account}** when you made it? A token of another account doesn't work, and one **with scopes** doesn't either. Make a new one and paste it.`,
+    };
+  }
+  if (status === 403) {
+    return {
+      ok: false,
+      box: "account",
+      message: `Jira knows **${account}**, but doesn't let it in. Log in to Jira once with this account in your browser. If that doesn't work, ask an administrator of Jira to give it access.`,
+    };
+  }
+  if (status === 404 || (status >= 300 && status < 400)) {
+    return {
+      ok: false,
+      box: "site",
+      message:
+        "There is no Jira at this address. Open Jira in your browser and copy the address from the top.",
+    };
+  }
+  return unexpected("Jira", status);
+};
+
+/** What the application may do, as a bearer token; or what is wrong. */
+const entraToken = async (
+  { tenant, client, secret }: Answers,
+  scope: string,
+): Promise<{ token: string } | TestResult> => {
+  const { status, json } = await ask(EntraTokenUrl(tenant), {
+    method: "POST",
+    form: {
+      grant_type: "client_credentials",
+      client_id: client,
+      client_secret: secret,
+      scope,
+    },
+  });
+  if (status === 200 && typeof json?.access_token === "string") {
+    return { token: json.access_token };
+  }
+  const code = /AADSTS(\d+)/.exec(String(json?.error_description))?.[1];
+  const known: Record<string, [string, string]> = {
+    "7000215": [
+      "secret",
+      "Microsoft refused the client secret. Copy what is in the column **Value**, not the **Secret ID**. If it is hidden already, make a new client secret.",
+    ],
+    "7000222": [
+      "secret",
+      "This client secret has ended. Make a new one and paste its **Value**.",
+    ],
+    "700016": [
+      "client",
+      "Microsoft doesn't know this application. Copy the **Application (client) ID** again. Did you swap the two IDs?",
+    ],
+    "90002": [
+      "tenant",
+      "Microsoft doesn't know this directory. Copy the **Directory (tenant) ID** again. Did you swap the two IDs?",
+    ],
+  };
+  if (code && known[code]) {
+    const [box, message] = known[code];
+    return { ok: false, box, message };
+  }
+  return code
+    ? {
+        ok: false,
+        message: `Microsoft refused the application, with the code \`AADSTS${code}\`. Give this code to your administrator.`,
+      }
+    : unexpected("Microsoft", status);
+};
+
+const testProject = async (
+  { project, use }: Answers,
+  authorization: string,
+  refused: TestResult,
+  app: boolean,
+): Promise<TestResult> => {
+  const checks: { what: string; scope: string; run: () => Promise<Answer> }[] =
+    [
+      {
+        what: "work items",
+        scope: "**Work Items**",
+        run: () =>
+          ask(`${project}/_apis/wit/wiql?api-version=7.1&$top=1`, {
+            method: "POST",
+            authorization,
+            json: {
+              query:
+                "SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = @project AND [System.ChangedDate] >= @today - 1",
+            },
+          }),
+      },
+      {
+        what: "code",
+        scope: "**Code**",
+        run: () =>
+          ask(`${project}/_apis/git/repositories?api-version=7.1`, {
+            authorization,
+          }),
+      },
+    ].filter(
+      (_, index) => use === "both" || index === (use === "code" ? 1 : 0),
+    );
+  for (const { what, scope, run } of checks) {
+    const { status, json } = await run();
+    if (status === 200 && json) {
+      continue;
+    }
+    // Without a valid token, Azure DevOps shows its page to log in.
+    if ([203, 302, 401].includes(status)) {
+      return refused;
+    }
+    if (status === 403) {
+      return {
+        ok: false,
+        message: app
+          ? `Azure DevOps knows the application, but doesn't let it read ${what}. Is it a member of the project, with the access level **Basic**?`
+          : `The token works, but may not read ${what}. Make a new one, and tick **Read & write** under ${scope}. Your account needs access to the project too.`,
+        ...(app ? {} : { box: "token" }),
+      };
+    }
+    if (status === 404) {
+      return {
+        ok: false,
+        box: "project",
+        message:
+          "Azure DevOps doesn't find this project. Open it in your browser and copy the address from the top.",
+      };
+    }
+    return unexpected("Azure DevOps", status);
+  }
+  const name = plain(decodeURIComponent(project.split("/").pop() ?? ""));
+  return {
+    ok: true,
+    message: `Connected to the project **${name}** in Azure DevOps.`,
+  };
+};
+
+const testAzureDevOps = (answers: Answers) =>
+  testProject(
+    answers,
+    basic("pat", answers.token),
+    {
+      ok: false,
+      box: "token",
+      message:
+        "Azure DevOps refused the token. Copy it again, all of it. If you can't see it any more, make a new one, with your organization under **Organization**.",
+    },
+    false,
+  );
+
+const testAzureDevOpsApp = async (answers: Answers) => {
+  const found = await entraToken(answers, AZURE_DEVOPS_SCOPE);
+  return "token" in found
+    ? testProject(
+        answers,
+        `Bearer ${found.token}`,
+        {
+          ok: false,
+          message:
+            "Microsoft knows the application, but Azure DevOps doesn't. An administrator must add it under **Organization settings** > **Users**. Wait a minute after that.",
+        },
+        true,
+      )
+    : found;
+};
+
+const TEST_CARD = {
+  type: "message",
+  attachments: [
+    {
+      contentType: "application/vnd.microsoft.card.adaptive",
+      contentUrl: null as string | null,
+      content: {
+        $schema: "http://adaptivecards.io/schemas/adaptive-card.json",
+        type: "AdaptiveCard",
+        version: "1.2",
+        body: [
+          {
+            type: "TextBlock",
+            text: "Mzinga is connected to this channel. This is a test message.",
+            wrap: true,
+          },
+        ],
+      },
+    },
+  ],
+};
+
+const testTeamsSend = async ({ workflow }: Answers): Promise<TestResult> => {
+  const split = SplitWorkflow(workflow)!;
+  const url = `${split.address}${split.address.includes("?") ? "&" : "?"}sig=${encodeURIComponent(split.key)}`;
+  const { status } = await ask(url, { method: "POST", json: TEST_CARD });
+  if (status >= 200 && status < 300) {
+    return {
+      ok: true,
+      message:
+        "Teams took the message. **Look at the channel:** the test message must be there in a few seconds. If it isn't, open the workflow in Teams and look at its runs.",
+    };
+  }
+  if (status === 401 || status === 403) {
+    return {
+      ok: false,
+      box: "workflow",
+      message:
+        "Teams refused the address. Copy it again, all of it. Is the template **Send webhook alerts to a channel**, not one of those from certain people?",
+    };
+  }
+  if ([400, 404, 410].includes(status)) {
+    return {
+      ok: false,
+      box: "workflow",
+      message:
+        "There is no workflow at this address, or it is turned off. Open **Workflows** in Teams, and copy the address from there. Old addresses with `logic.azure.com` don't work any more.",
+    };
+  }
+  return unexpected("Teams", status);
+};
+
+const testTeamsRead = async (answers: Answers): Promise<TestResult> => {
+  const found = await entraToken(answers, GRAPH_SCOPE);
+  if (!("token" in found)) {
+    return found;
+  }
+  const authorization = `Bearer ${found.token}`;
+  const base = `https://graph.microsoft.com/v1.0/teams/${answers.team}/channels`;
+  const notAllowed = (permission: string): TestResult => ({
+    ok: false,
+    message: `The application isn't allowed to do this yet. Under **API permissions** there must be \`${permission}\` with the type **Application**, and an administrator must have clicked **Grant admin consent**. Wait a few minutes after that.`,
+  });
+  const channels = await ask(base, { authorization });
+  if (channels.status === 401 || channels.status === 403) {
+    return notAllowed("Channel.ReadBasic.All");
+  }
+  if (channels.status === 404) {
+    return {
+      ok: false,
+      box: "team",
+      message:
+        "Microsoft doesn't find this team. Copy the link of the team again. The application must be in the same company as the team.",
+    };
+  }
+  const list = channels.json?.value;
+  if (channels.status !== 200 || !Array.isArray(list)) {
+    return unexpected("Microsoft Teams", channels.status);
+  }
+  if (list[0]?.id) {
+    const messages = await ask(
+      `${base}/${encodeURIComponent(list[0].id)}/messages?$top=1`,
+      { authorization },
+    );
+    if (messages.status === 401 || messages.status === 403) {
+      return notAllowed("ChannelMessage.Read.All");
+    }
+    if (messages.status !== 200) {
+      return unexpected("Microsoft Teams", messages.status);
+    }
+  }
+  const names = list
+    .slice(0, 3)
+    .map((channel: any) => plain(channel?.displayName))
+    .filter(Boolean);
+  return {
+    ok: true,
+    message: `Connected to Microsoft Teams. The team has ${list.length} channel${list.length === 1 ? "" : "s"}${names.length ? `, such as **${names.join(", ")}**` : ""}.`,
+  };
+};
+
+const TESTS: Record<string, (answers: Answers) => Promise<TestResult>> = {
+  jira: testJira,
+  azuredevops: testAzureDevOps,
+  "azuredevops-app": testAzureDevOpsApp,
+  "teams-send": testTeamsSend,
+  "teams-read": testTeamsRead,
+};
+
+/** The answers are complete and clean. Never throws because of the system. */
+export const TestSetup = async (
+  guideId: string,
+  answers: Answers,
+): Promise<TestResult> => {
+  try {
+    return await TESTS[guideId](answers);
+  } catch (error) {
+    if (error instanceof NotReached) {
+      return { ok: false, message: error.message };
+    }
+    throw error;
+  }
+};

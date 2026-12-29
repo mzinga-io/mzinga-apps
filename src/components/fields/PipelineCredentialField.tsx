@@ -16,6 +16,7 @@ import {
   PIPELINE_CREDENTIALS_SLUG,
 } from "../../pipelines/CredentialModel";
 import { ConnectorUrl } from "../../pipelines/connectors";
+import { CONNECT_PATH } from "../../pipelines/setup/SetupGuides";
 
 type Props = {
   path?: string;
@@ -196,11 +197,16 @@ const PipelineCredentialField: React.FC<Props> = (props) => {
       )}
       <FieldDescription value={value} description={admin?.description} />{" "}
       <a
-        href={`${config.routes.admin}/collections/${PIPELINE_CREDENTIALS_SLUG}/create`}
+        href={
+          kind === "http"
+            ? `${config.routes.admin}${CONNECT_PATH}`
+            : `${config.routes.admin}/collections/${PIPELINE_CREDENTIALS_SLUG}/create`
+        }
         target="_blank"
         rel="noreferrer"
       >
-        New credential (opens in a new tab)
+        {kind === "http" ? "Connect a system" : "New credential"} (opens in a
+        new tab)
       </a>
     </div>
   );

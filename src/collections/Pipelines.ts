@@ -681,9 +681,14 @@ const connectorFields: Field[] = [
     label: "Address",
     type: "text",
     validate: ((value: unknown, { siblingData }: any) =>
-      !value && ConnectorOf(siblingData)?.defaultUrl
+      !value &&
+      (ConnectorOf(siblingData)?.defaultUrl || siblingData?.credential)
         ? true
         : ValidateHttpUrl(value)) as any,
+    admin: {
+      description:
+        "Leave it empty with a credential from the guided setup: that has the address.",
+    },
   },
   credentialField("http", false, "How to sign in to the system."),
   {

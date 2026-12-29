@@ -268,6 +268,8 @@ export type CredentialDoc = {
   storedSecrets?: string[] | null;
   /** Which required secrets nobody has entered yet, named the same way. */
   missingSecrets?: string[] | null;
+  /** Of the guided setup: a work tool without its own address uses it. */
+  systemAddress?: string | null;
   [field: string]: unknown;
 };
 
@@ -804,6 +806,33 @@ export const CredentialUses = (pipeline: any): CredentialUse[] => {
   return uses.filter((use): use is CredentialUse => Boolean(use.name));
 };
 
+/** Work tools without an address get the one of their credential. */
+export const WithSystemAddresses = <T>(
+  pipeline: T,
+  credentials: Map<string, CredentialDoc>,
+): T => {
+  const fill = (blocks: any): any =>
+    Array.isArray(blocks)
+      ? blocks.map((block) => ({
+          ...block,
+          ...(block?.steps ? { steps: fill(block.steps) } : {}),
+          ...(block?.blockType === "connector" && !ConnectorUrl(block)
+            ? { url: credentials.get(block.credential)?.systemAddress }
+            : {}),
+        }))
+      : blocks;
+  const { steps, publications } = pipeline as any;
+  return {
+    ...pipeline,
+    ...(steps ? { steps: fill(steps) } : {}),
+    ...(publications ? { publications: fill(publications) } : {}),
+  };
+};
+
+/** Made by the guided setup, and nobody has done the steps yet. */
+export const IsNotConnected = (credential: CredentialDoc): boolean =>
+  IsWaitingForSecret(credential) && !credential.hosts?.length;
+
 /**
  * Regular expression (JSONata) for the servers that a request may call with a
  * full address: the one in its URL, and those of its credential.
@@ -893,6 +922,12 @@ export const CredentialMismatch = (
     !((credential.buckets as string[]) || []).includes(use.bucket)
   ) {
     return `"${use.name}" doesn't allow the bucket ${use.bucket}.`;
+  }
+  if (use.kind === "http" && IsNotConnected(credential)) {
+    return `"${use.name}" isn't connected yet: someone must finish its guided setup.`;
+  }
+  if (use.kind === "http" && !use.url) {
+    return `Enter the address of the step: "${use.name}" has none.`;
   }
   return use.kind === "http" && !IsHostAllowed(use.url || "", credential.hosts)
     ? `"${use.name}" may not be sent to this server: it isn't one of the credential's servers.`

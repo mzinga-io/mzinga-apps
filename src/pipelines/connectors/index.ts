@@ -124,7 +124,8 @@ const problemsOf = (path: string, step: any): Problem[] => {
   }
   const url = ConnectorUrl(step);
   return [
-    ...(url
+    // Without one, the address of the credential is used.
+    ...(url || step.credential
       ? []
       : [{ field: `${path}.url`, message: "This field is required." }]),
     ...(step.system === "teamsSend" && /[?&]sig=/i.test(url)
