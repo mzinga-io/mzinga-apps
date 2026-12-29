@@ -28,6 +28,7 @@ import { eventSubscriptionsSync } from "../../hooks/WebHooksSync";
 import { AccessUtils } from "../../utils/AccessUtils";
 import { MZingaLogger } from "../../utils/MZingaLogger";
 import { CollectionSlugField } from "../../fields/CollectionSlugField";
+import { HelpField, HelpInList } from "../../components/HelpLink";
 
 const access = new AccessUtils();
 
@@ -159,6 +160,7 @@ const EventSubscriptions: CollectionConfig = {
     ...access.GetIsAdminOnly(),
   },
   admin: {
+    components: { BeforeListTable: [HelpInList("event-subscriptions")] },
     useAsTitle: "key",
     defaultColumns: [
       "key",
@@ -212,6 +214,7 @@ const EventSubscriptions: CollectionConfig = {
     ],
   },
   fields: [
+    HelpField("event-subscriptions"),
     {
       name: "key",
       type: "text",

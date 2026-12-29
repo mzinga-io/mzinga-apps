@@ -533,6 +533,19 @@ const { docs } = await mzinga.find("stories", { limit: 10 });
 
 The types hold only what that API client can use. `--check` fails in CI when they are out of date. See [TypeScript SDK](https://docs.mzinga.io/rest-api/sdk).
 
+## Help pages
+
+The backoffice has a help page for everything an administrator sets up. A link above each list and at the top of each form opens it:
+
+| Page | What it explains |
+|---|---|
+| Custom entities | The syntax of a definition, every type of field, and which changes need a restart |
+| Users, Roles, API clients, Access rules, Permissions | Who may do what; for access rules, filters with their effect on sample documents |
+| Audit log, Event subscriptions, Database indexes, Scheduled tasks | What they do and how to set them up |
+| Pipelines, Pipeline credentials, JSONata | Every option, how to sign in to each system step by step, and whole pipelines such as the automatic translation |
+
+They are at `/assets/help/<page>.html` on the backoffice, in English, and need no login. The texts are in `src/help/pages`: the unit tests check their samples against the real forms, so a change that makes a page wrong is noticed.
+
 ## Deployment modes
 
 One image, three ways to run it. `MZINGA_MODE` chooses what a process serves:
@@ -1450,7 +1463,7 @@ In the backoffice, the pipeline form offers only the credentials that fit each p
 Under each JSONata field of the form:
 
 - **Try it** shows the result for sample data that you enter, or for the data of the last run. Kestra does the work, so the result is the one of a real run. It calls nothing, works before saving, and keeps no data. An expression may take ten seconds here.
-- **Help for JSONata** opens a page with explanations and samples: `/assets/help/jsonata.html` on the backoffice.
+- **Help for JSONata** opens a page with explanations and samples: `/assets/help/jsonata.html` on the backoffice. The [other help pages](#help-pages) explain the options, the sign-in to each system and whole samples.
 
 Through the API: `POST /api/pipelines/preview` with `{ "expression": "…", "data": … }`, for everyone who may create pipelines. The answer is `{ "ok": true, "result": …, "isEmpty": false }` or `{ "ok": false, "message": "…" }`.
 

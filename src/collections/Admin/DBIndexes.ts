@@ -3,6 +3,7 @@ import { AuthorField, NameField } from "../../fields";
 import { AccessUtils } from "../../utils";
 import { DBUtils } from "../../utils/DBUtils";
 import { Slugs } from "../Slugs";
+import { HelpField, HelpInList } from "../../components/HelpLink";
 
 const access = new AccessUtils();
 const AdminDBIndexes: CollectionConfig = {
@@ -12,6 +13,7 @@ const AdminDBIndexes: CollectionConfig = {
     update: () => false,
   },
   admin: {
+    components: { BeforeListTable: [HelpInList("db-indexes")] },
     useAsTitle: NameField.Name,
     defaultColumns: [NameField.Name, "collectionReference"],
     group: "Admin",
@@ -62,6 +64,7 @@ const AdminDBIndexes: CollectionConfig = {
     ],
   },
   fields: [
+    HelpField("db-indexes"),
     NameField.Get(),
     {
       name: "collectionReference",

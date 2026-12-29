@@ -10,6 +10,7 @@ import {
 } from "../utils/RolesRegistry";
 import { RefreshWithChange } from "../utils/TransactionUtils";
 import { Slugs } from "./Slugs";
+import { HelpField, HelpInList } from "../components/HelpLink";
 
 const access = new AccessUtils();
 
@@ -102,6 +103,7 @@ export const RoleUsages: {
 const Roles: CollectionConfig = {
   slug: ROLES_SLUG,
   admin: {
+    components: { BeforeListTable: [HelpInList("roles")] },
     useAsTitle: "label",
     defaultColumns: ["label", "id", "builtIn", "adminPanel", "contentWrite"],
     group: "Admin",
@@ -150,6 +152,7 @@ const Roles: CollectionConfig = {
     afterDelete: [refreshRegistry],
   },
   fields: [
+    HelpField("roles"),
     {
       name: "id",
       label: "Name",

@@ -57,6 +57,7 @@ import {
 import { AccessUtils, Roles } from "../utils/AccessUtils";
 import { MZingaLogger } from "../utils/MZingaLogger";
 import { SetOwner } from "./Pipelines";
+import { HelpField, HelpInList } from "../components/HelpLink";
 import { Slugs } from "./Slugs";
 
 const access = new AccessUtils();
@@ -429,6 +430,7 @@ const PipelineCredentials: CollectionConfig = {
   slug: PIPELINE_CREDENTIALS_SLUG,
   labels: { singular: "Pipeline credential", plural: "Pipeline credentials" },
   admin: {
+    components: { BeforeListTable: [HelpInList("pipeline-credentials")] },
     useAsTitle: "name",
     defaultColumns: ["name", "type", "owner", "secretsUpdatedAt"],
     group: "Pipelines",
@@ -449,6 +451,7 @@ const PipelineCredentials: CollectionConfig = {
     afterDelete: [RemoveCredentialSecrets],
   },
   fields: [
+    HelpField("pipeline-credentials"),
     {
       name: "name",
       type: "text",
