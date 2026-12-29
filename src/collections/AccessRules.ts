@@ -17,6 +17,7 @@ import { PermissionsMatrix } from "../utils/PermissionsMatrix";
 import { SlugUtils } from "../utils/SlugUtils";
 import { CollectionSlugField } from "../fields/CollectionSlugField";
 import { RefreshWithChange } from "../utils/TransactionUtils";
+import { HelpField, HelpInList } from "../components/HelpLink";
 
 const access = new AccessUtils();
 
@@ -397,6 +398,7 @@ const AccessRules: CollectionConfig = {
   slug: ACCESS_RULES_SLUG,
   labels: { singular: "Access rule", plural: "Access rules" },
   admin: {
+    components: { BeforeListTable: [HelpInList("access-rules")] },
     useAsTitle: "description",
     defaultColumns: [
       "description",
@@ -454,6 +456,7 @@ const AccessRules: CollectionConfig = {
     afterDelete: [refresh],
   },
   fields: [
+    HelpField("access-rules"),
     {
       name: "description",
       type: "text",

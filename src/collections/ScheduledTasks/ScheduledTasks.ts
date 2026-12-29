@@ -9,6 +9,7 @@ import {
   ValidateSchedule,
   ValidateTimezone,
 } from "../../scheduler/CronSchedule";
+import { HelpField, HelpInList } from "../../components/HelpLink";
 
 const access = new AccessUtils();
 
@@ -55,6 +56,7 @@ const ScheduledTasks: CollectionConfig = {
     ...access.GetIsAdminOnly(),
   },
   admin: {
+    components: { BeforeListTable: [HelpInList("scheduled-tasks")] },
     useAsTitle: NameField.Name,
     defaultColumns: [
       NameField.Name,
@@ -71,6 +73,7 @@ const ScheduledTasks: CollectionConfig = {
     beforeChange: [SetNextRun],
   },
   fields: [
+    HelpField("scheduled-tasks"),
     NameField.Get(),
     {
       name: "schedule",

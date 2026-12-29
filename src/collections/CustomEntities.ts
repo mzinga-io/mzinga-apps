@@ -17,6 +17,7 @@ import { bySlugEndpoints } from "../endpoints";
 import { SlugField } from "../fields";
 import { AccessUtils } from "../utils";
 import { Slugs } from "./Slugs";
+import { HelpField, HelpInList } from "../components/HelpLink";
 
 const access = new AccessUtils();
 const CustomEntities: CollectionConfig = {
@@ -32,6 +33,7 @@ const CustomEntities: CollectionConfig = {
       // LR3: definitions that wait for a restart, with the restart button.
       // Then the deleted definitions, with a restore button.
       BeforeList: [CustomEntitiesListHeader],
+      BeforeListTable: [HelpInList("custom-entities")],
     },
   },
   hooks: {
@@ -70,6 +72,7 @@ const CustomEntities: CollectionConfig = {
   },
 
   fields: [
+    HelpField("custom-entities"),
     {
       name: "name",
       type: "text",

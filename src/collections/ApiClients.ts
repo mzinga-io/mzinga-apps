@@ -11,6 +11,7 @@ import {
 import { AccessUtils, Roles } from "../utils/AccessUtils";
 import { RolesUtils } from "../utils/RolesUtils";
 import { Slugs } from "./Slugs";
+import { HelpField, HelpInList } from "../components/HelpLink";
 
 const access = new AccessUtils();
 const never = () => false;
@@ -125,6 +126,7 @@ const ApiClients: CollectionConfig = {
     ],
   },
   admin: {
+    components: { BeforeListTable: [HelpInList("api-clients")] },
     useAsTitle: "name",
     defaultColumns: ["name", "roles", "enabled", "keyPrefix", "lastUsedAt"],
     group: "Admin",
@@ -161,6 +163,7 @@ const ApiClients: CollectionConfig = {
     ],
   },
   fields: [
+    HelpField("api-clients"),
     {
       name: "name",
       type: "text",

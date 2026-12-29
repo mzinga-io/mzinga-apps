@@ -4,6 +4,7 @@ import { useStepNav } from "mzinga/components/hooks";
 import { useAuth, useConfig } from "mzinga/components/utilities";
 import React, { useEffect, useMemo, useState } from "react";
 import { createUseStyles } from "react-jss";
+import HelpLink from "../HelpLink";
 import type {
   Cell,
   MatrixCollection,
@@ -282,6 +283,7 @@ const PermissionsView: React.FC = () => {
           are restricted by an access rule (Admin &gt; Access rules); hover
           for details.
         </p>
+        <HelpLink page="permissions" />
         {matrix && (
           <p>
             {matrix.rules} access rule(s) applied.
