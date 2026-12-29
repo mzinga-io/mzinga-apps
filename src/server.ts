@@ -57,6 +57,8 @@ import {
 } from "./upgrade/StartLegacyMigrations";
 import { MonacoLanguageFiles } from "./utils/MonacoLanguageFiles";
 import { RunExclusive } from "./upgrade/LegacyMigrations";
+import { RegisterSignInMetadata } from "./mcp/signin/SignInMetadata";
+import { McpSettings } from "./mcp/McpSettings";
 import { messageBusService } from "./messageBusService";
 import { DBUtils } from "./utils/DBUtils";
 import { DatabaseReady, type PingableDatabase } from "./utils/DatabaseReady";
@@ -159,6 +161,9 @@ if (ServeModes.ServesAdmin(serveMode)) {
   app.use("/monaco-editor", express.static(monacoDir));
   HelpRoutes().forEach(([path, handler]) => app.get(path, handler));
   app.get(JSONATA_HELP_PATH, JsonataHelpPage());
+  if (McpSettings.IsOn(serveMode, process.env)) {
+    RegisterSignInMetadata(app, () => payload.config);
+  }
   app.use(
     `/${envConfigFileName}`,
     express.static(envConfigPath, {

@@ -72,6 +72,8 @@ export const AuditedCollections = (): Record<string, AuditSettings> => ({
   [Slugs.Roles]: {},
   [Slugs.ApiClients]: {},
   [Slugs.AccessRules]: {},
+  // Which assistant works for whom.
+  [Slugs.McpAssistants]: {},
   [Slugs.EventSubscriptions]: {},
   [Slugs.AdminDBIndexes]: {},
   [Slugs.Pipelines]: {},

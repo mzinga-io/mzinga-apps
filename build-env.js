@@ -14,7 +14,7 @@ const validEnvs = Object.keys(process.env)
     (key) =>
       key.startsWith("PAYLOAD_PUBLIC_") ||
       // The admin UI registers the same collections as the server.
-      ["TENANT", "KESTRA_ENABLED"].includes(key)
+      ["TENANT", "KESTRA_ENABLED", "MCP_BACKOFFICE_ENABLED"].includes(key)
   )
   .reduce((obj, key) => {
     return Object.assign(obj, { [key]: process.env[key] });

@@ -23,7 +23,12 @@ const isOn = (value: string | undefined): boolean =>
 export const McpSettings = {
   /** Only in the backoffice, and off by default (MCP4, MCP11). */
   IsOn(mode: ServeMode, env: Env): boolean {
-    return mode === "backoffice" && isOn(env.MCP_BACKOFFICE_ENABLED);
+    return mode === "backoffice" && McpSettings.IsEnabled(env);
+  },
+
+  /** The switch alone: the browser doesn't know the mode. */
+  IsEnabled(env: Env | null | undefined): boolean {
+    return isOn(String(env?.MCP_BACKOFFICE_ENABLED ?? ""));
   },
 
   /** Web pages that may call the server: Mzinga's own address and MCP_ALLOWED_ORIGINS. */
