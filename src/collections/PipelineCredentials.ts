@@ -22,6 +22,7 @@ import {
   CredentialDoc,
   CredentialType,
   HasAiAddress,
+  IsWaitingForSecret,
   NeedsAdminForAddress,
   NeedsAdminForStorage,
   NewInternalServers,
@@ -432,7 +433,13 @@ const PipelineCredentials: CollectionConfig = {
   admin: {
     components: { BeforeListTable: [HelpInList("pipeline-credentials")] },
     useAsTitle: "name",
-    defaultColumns: ["name", "type", "owner", "secretsUpdatedAt"],
+    defaultColumns: [
+      "name",
+      "type",
+      "owner",
+      "missingSecrets",
+      "secretsUpdatedAt",
+    ],
     group: "Pipelines",
     description:
       "How pipelines sign in to other systems. Saving a secret restarts Kestra, which takes about a minute.",
@@ -506,6 +513,17 @@ const PipelineCredentials: CollectionConfig = {
         trino: "Trino",
       } satisfies Record<CredentialType, string>),
       admin: { description: "It can't be changed later." },
+    },
+    {
+      name: "secretLater",
+      label: "Add the secret later",
+      type: "checkbox",
+      defaultValue: false,
+      admin: {
+        description:
+          "Saves the credential without its secret, so that someone else can enter it. Pipelines can name it, but can't be enabled before.",
+        condition: (data) => !data?.id || IsWaitingForSecret(data as any),
+      },
     },
     plain(
       {
@@ -930,6 +948,19 @@ const PipelineCredentials: CollectionConfig = {
         ? true
         : "Use an email address.",
     ),
+    {
+      name: "missingSecrets",
+      label: "Waiting for",
+      type: "text",
+      hasMany: true,
+      admin: {
+        readOnly: true,
+        position: "sidebar",
+        description:
+          "Enter these secrets and save. Until then, no pipeline that uses this credential can be enabled.",
+        condition: (data) => IsWaitingForSecret(data as any),
+      },
+    },
     {
       name: "storedSecrets",
       label: "Secrets with a value",

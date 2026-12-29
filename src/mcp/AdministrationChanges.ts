@@ -18,6 +18,8 @@ import type {
   EventSubscriptionDoc,
   EventSubscriptionResource,
 } from "../events/subscriptions/SubscriptionModel";
+import { IsPlainUrl } from "./HiddenUrls";
+import { Refusal } from "./Refusal";
 import { ETagOf } from "../management/ManagementApi";
 import {
   deleteEntity,
@@ -37,16 +39,14 @@ import {
   RolesRegistry,
 } from "../utils/RolesRegistry";
 
-/** Told to the caller as it is: never put a value they sent in it. */
-export class Refusal extends Error {}
-
 /** A copy without one field. */
 export const Without = (value: Record<string, any>, field: string) =>
   Object.fromEntries(Object.entries(value).filter(([key]) => key !== field));
 
 export type Change = {
   action: "save" | "delete";
-  id: string;
+  /** Only a new pipeline has none yet. */
+  id?: string;
   value?: Record<string, any>;
 };
 export type ApplyOptions = { acceptDataLoss?: boolean; restart?: boolean };
@@ -120,6 +120,11 @@ export const Invoke = async (
       answer.body = body;
       return res;
     },
+    type: () => res,
+    send: (body: string) => {
+      answer.body = JSON.parse(body);
+      return res;
+    },
     end: () => res,
   };
   const { tool } = (req.context?.[AUDIT_DETAILS_CONTEXT] || {}) as any;
@@ -141,41 +146,47 @@ export const Ask = async (...args: Parameters<typeof Invoke>) => {
   return answer;
 };
 
-const findOne = async (
+export const findOne = async (
   req: PayloadRequest,
   collection: string,
   field: string,
   value: string,
 ): Promise<any> => {
-  const { docs } = await req.payload.find({
-    collection,
-    where: { [field]: { equals: value } },
-    depth: 0,
-    limit: 1,
-    overrideAccess: false,
-    user: req.user,
-  } as any);
-  return docs[0] || null;
+  try {
+    const { docs } = await req.payload.find({
+      collection,
+      where: { [field]: { equals: value } },
+      depth: 0,
+      limit: 1,
+      overrideAccess: false,
+      user: req.user,
+    } as any);
+    return docs[0] || null;
+  } catch (error) {
+    // An id that can't be one is "not found" for the caller.
+    if ((error as Error)?.name === "CastError") return null;
+    throw error;
+  }
 };
 
 const same = (a: unknown, b: unknown) =>
   JSON.stringify(a) === JSON.stringify(b);
 const operationOf = (before: unknown, after: unknown) =>
   !before ? "create" : same(before, after) ? "none" : "update";
-const required = (value: Change["value"]): Record<string, any> => {
+export const required = (value: Change["value"]): Record<string, any> => {
   if (!value) {
     throw new Refusal("value is required to save.");
   }
   return value;
 };
-const found = <T>(doc: T | null): T => {
+export const found = <T>(doc: T | null): T => {
   if (!doc) {
-    throw new Refusal("Not found: there is nothing to delete.");
+    throw new Refusal("Not found, or not available to this caller.");
   }
   return doc;
 };
 
-const write = async (
+export const write = async (
   req: PayloadRequest,
   collection: string,
   id: string | undefined,
@@ -186,7 +197,7 @@ const write = async (
     ? req.payload.update({ ...options, id } as any)
     : req.payload.create(options as any))) as any;
 };
-const remove = (req: PayloadRequest, collection: string, id: string) =>
+export const remove = (req: PayloadRequest, collection: string, id: string) =>
   req.payload.delete({ collection, id, ...LocalWrite(req) } as any);
 
 // ---- Roles
@@ -341,15 +352,6 @@ export const SafeSubscription = (resource: EventSubscriptionResource) => {
       ...(IsPlainUrl(target.url) ? {} : { partOfUrlHidden: true }),
     },
   };
-};
-
-const IsPlainUrl = (value: string): boolean => {
-  try {
-    const { username, password, search, hash } = new URL(value);
-    return !username && !password && !search && !hash;
-  } catch {
-    return false;
-  }
 };
 
 const subscriptionProblems = async (

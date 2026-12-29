@@ -74,6 +74,8 @@ describe("pipeline credentials", () => {
       expect(taken.data).toEqual({
         ...basic,
         storedSecrets: ["password"],
+        missingSecrets: [],
+        secretLater: false,
         secretHeaders: [],
         loginFields: [],
       });
@@ -83,6 +85,81 @@ describe("pipeline credentials", () => {
       expect(TakeSecrets(basic).problems).toEqual([
         { field: "password", message: "This field is required." },
       ]);
+    });
+
+    it("can be entered later, when somebody says so", () => {
+      const { data, changes, problems } = TakeSecrets({
+        ...basic,
+        secretLater: true,
+      });
+      expect({ changes, problems }).toEqual({ changes: {}, problems: [] });
+      expect(data).toMatchObject({
+        storedSecrets: [],
+        missingSecrets: ["password"],
+        secretLater: true,
+      });
+      const waiting: any = { ...data, id: "c1" };
+      // Other changes, also of the server: there is nothing to send again.
+      expect(
+        TakeSecrets({ hosts: ["other.example.com"] }, waiting),
+      ).toMatchObject({
+        problems: [],
+        data: { missingSecrets: ["password"], secretLater: true },
+      });
+      expect(TakeSecrets({ password: "p4ss" }, waiting)).toMatchObject({
+        problems: [],
+        changes: { PASSWORD_CRM: "p4ss" },
+        data: {
+          storedSecrets: ["password"],
+          missingSecrets: [],
+          secretLater: false,
+        },
+      });
+    });
+
+    it("say which entries of a list are missing", () => {
+      const { data, problems } = TakeSecrets({
+        ...login,
+        secretLater: true,
+        loginFields: [{ name: "username", value: "svc" }, { name: "password" }],
+      });
+      expect(problems).toEqual([]);
+      expect(data).toMatchObject({
+        storedSecrets: ["loginFields.username"],
+        missingSecrets: ["loginFields.password"],
+      });
+    });
+
+    it("can't be put off again once they are there", () => {
+      const change = { secretLater: true, hosts: ["other.example.com"] };
+      expect(TakeSecrets(change, stored).problems).toEqual([
+        { field: "password", message: expect.stringContaining("again") },
+      ]);
+      const headers: any = {
+        name: "h",
+        type: "headers",
+        secretHeaders: [{ name: "X-A" }],
+        storedSecrets: ["secretHeaders.X-A"],
+      };
+      expect(
+        TakeSecrets(
+          {
+            secretLater: true,
+            secretHeaders: [{ name: "X-A" }, { name: "X-B" }],
+          },
+          headers,
+        ).problems,
+      ).toHaveLength(1);
+    });
+
+    it("can't be said to be there or missing by who saves", () => {
+      expect(
+        TakeSecrets({ ...basic, password: "x", missingSecrets: ["y"] }).data
+          .missingSecrets,
+      ).toEqual([]);
+      expect(
+        TakeSecrets({ ...basic, storedSecrets: ["password"] }).problems,
+      ).toHaveLength(1);
     });
 
     it("stay when they are left out later", () => {
@@ -461,6 +538,26 @@ describe("pipeline credentials", () => {
       await expect(
         check(pipeline("crm", "https://evil.example.org"), admin),
       ).rejects.toThrow();
+    });
+
+    it("can be named while it waits for its secret, but not run", async () => {
+      Object.assign(credential, { missingSecrets: ["password"] });
+      await expect(check(pipeline(), admin)).resolves.toBeDefined();
+      const enabled = { enabled: true };
+      await expect(
+        check({ ...pipeline(), ...enabled }, admin),
+      ).rejects.toMatchObject({
+        data: [
+          {
+            field: "publications.0.credential",
+            message: expect.stringContaining("waiting for its secret"),
+          },
+        ],
+      });
+      // Also when the update only enables it.
+      await expect(check(enabled, admin, pipeline())).rejects.toThrow();
+      Object.assign(credential, { missingSecrets: [] });
+      await expect(check(enabled, admin, pipeline())).resolves.toBeDefined();
     });
 
     it("must be of the right type", () => {
