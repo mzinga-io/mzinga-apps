@@ -6,13 +6,18 @@ import React, { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useLocation, useNavigate } from "react-router";
 import type { SecondStepQuestion } from "../../secondStep/SecondStepModel";
+import {
+  DescribeRules,
+  type NewPasswordQuestion,
+  PasswordProblem,
+} from "../../passwords/PasswordModel";
 import SecondStepSetup, {
   CodeBox,
   useSecondStepStyles,
   useSend,
 } from "../SecondStepSetup";
 
-type Credentials = { email: string; password: string };
+type Credentials = { email: string; password: string; newPassword?: string };
 
 const SENT = "We sent a code to your email. It is good for 10 minutes.";
 
@@ -44,6 +49,7 @@ const LoginView: React.FC = () => {
 
   const [credentials, setCredentials] = useState<Credentials | null>(null);
   const [question, setQuestion] = useState<SecondStepQuestion | null>(null);
+  const [change, setChange] = useState<NewPasswordQuestion | null>(null);
   const [code, setCode] = useState("");
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
@@ -62,12 +68,19 @@ const LoginView: React.FC = () => {
       navigate(admin + (new URLSearchParams(search).get("redirect") || ""));
       return;
     }
-    const next: SecondStepQuestion | undefined =
-      body?.errors?.[0]?.data?.secondStep;
+    const data = body?.errors?.[0]?.data;
+    if (data?.newPassword) {
+      setCredentials(who);
+      if (who.newPassword) setError(message);
+      setChange(data.newPassword);
+      return;
+    }
+    const next: SecondStepQuestion | undefined = data?.secondStep;
     if (!next) {
       setError(message);
       return;
     }
+    setChange(null);
     setCredentials(who);
     if ("secondStepCode" in extra) setError(message);
     if (next.sent) setNote(SENT);
@@ -76,6 +89,7 @@ const LoginView: React.FC = () => {
   const startAgain = (message = "") => {
     setCredentials(null);
     setQuestion(null);
+    setChange(null);
     setCode("");
     setNote("");
     setError(message);
@@ -89,6 +103,23 @@ const LoginView: React.FC = () => {
       email: String(form.get("email")),
       password: String(form.get("password")),
     });
+  };
+
+  const submitNewPassword = (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    const newPassword = String(form.get("new-password"));
+    const problem =
+      newPassword !== String(form.get("repeat-password"))
+        ? "The two passwords aren't the same."
+        : newPassword === credentials.password
+          ? "Choose another password than the one you got."
+          : PasswordProblem(newPassword, change.rules);
+    if (problem) {
+      setError(problem);
+      return;
+    }
+    void logIn({ ...credentials, newPassword });
   };
 
   const alert = error && (
@@ -109,6 +140,61 @@ const LoginView: React.FC = () => {
           {t("general:backToDashboard")}
         </Button>
       </div>
+    );
+  } else if (change) {
+    content = (
+      <form className={classes.page} onSubmit={submitNewPassword}>
+        <h1>Choose a new password</h1>
+        <p>
+          The one you have is only for one login. Choose one that nobody else
+          knows.
+        </p>
+        <p id="new-password-rules">{DescribeRules(change.rules)}</p>
+        {/* For password managers: which account the new password is for. */}
+        <input
+          autoComplete="username"
+          hidden
+          name="username"
+          readOnly
+          value={credentials.email}
+        />
+        <div className={classes.box}>
+          <label htmlFor="field-new-password">New password</label>
+          <input
+            aria-describedby="new-password-rules"
+            autoComplete="new-password"
+            // The page is only about this box.
+            autoFocus
+            id="field-new-password"
+            name="new-password"
+            required
+            type="password"
+          />
+        </div>
+        <div className={classes.box}>
+          <label htmlFor="field-repeat-password">The same again</label>
+          <input
+            autoComplete="new-password"
+            id="field-repeat-password"
+            name="repeat-password"
+            required
+            type="password"
+          />
+        </div>
+        {alert}
+        <div className={classes.actions}>
+          <Button disabled={isBusy} type="submit">
+            Save and log in
+          </Button>
+          <button
+            className={classes.link}
+            onClick={() => startAgain()}
+            type="button"
+          >
+            Log in with another account
+          </button>
+        </div>
+      </form>
     );
   } else if (question?.needs === "setup") {
     content = (

@@ -5,6 +5,7 @@ import { DefinitionChanges } from "../customizations/DefinitionDiff";
 import {
   AUDIT_ACTION_CONTEXT,
   AUDIT_DETAILS_CONTEXT,
+  AUDIT_OWN_PASSWORD_CONTEXT,
   AUDIT_LOG_SLUG,
   Diff,
   RecordAudit,
@@ -176,6 +177,14 @@ export const NotePassword = ({ data, operation, originalDoc, req }: any) => {
   return data;
 };
 
+/** The person who sets a new password at login isn't `req.user` yet. */
+const atLogin = (slug: string, args: any) =>
+  fromContext(args, AUDIT_OWN_PASSWORD_CONTEXT)
+    ? {
+        user: { id: args.doc.id, email: args.doc.email, collection: slug },
+      }
+    : {};
+
 const RecordPassword = async (slug: string, args: any) => {
   const { doc, req } = args;
   const ids: Set<string> | undefined = req?.context?.[PASSWORDS_CONTEXT];
@@ -183,7 +192,8 @@ const RecordPassword = async (slug: string, args: any) => {
     return;
   }
   const own =
-    req.user?.collection === slug && String(req.user.id) === String(doc.id);
+    "user" in atLogin(slug, args) ||
+    (req.user?.collection === slug && String(req.user.id) === String(doc.id));
   await RecordAudit(
     req.payload,
     {
@@ -193,7 +203,11 @@ const RecordPassword = async (slug: string, args: any) => {
       // Setting someone else's password is administration.
       administration: !own,
     },
-    { req, context: args.context },
+    {
+      req,
+      context: args.context,
+      ...atLogin(slug, args),
+    },
   );
 };
 
@@ -222,7 +236,7 @@ export const CreateAfterChange =
               : changes,
           details: MergeDetails(args, settings.details?.(before, doc)),
         },
-        { req, context: args.context },
+        { req, context: args.context, ...atLogin(slug, args) },
       );
     }
     await RecordPassword(slug, args);

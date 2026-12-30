@@ -465,7 +465,7 @@ jobs:
       - name: Create the test user and API key
         run: |
           # The browser tests log in with it.
-          CI_ADMIN_PASSWORD=$(openssl rand -hex 16)
+          CI_ADMIN_PASSWORD="A$(openssl rand -hex 16)"
           echo "::add-mask::$CI_ADMIN_PASSWORD"
           echo "CI_ADMIN_PASSWORD=$CI_ADMIN_PASSWORD" >> "$GITHUB_ENV"
           export CI_ADMIN_PASSWORD

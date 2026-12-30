@@ -21,7 +21,7 @@ describe("roles", () => {
     const id = `role-${crypto.randomUUID().substring(0, 8)}`;
     const user = () => ({
       email: `${crypto.randomUUID()}@example.com`,
-      password: crypto.randomUUID(),
+      password: `A1${crypto.randomUUID()}`,
       firstName: "New",
       lastName: "Role",
       roles: [id],

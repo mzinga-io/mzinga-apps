@@ -8,7 +8,8 @@ set -euo pipefail
 
 SERVER_URL=${SERVER_URL:?SERVER_URL is required}
 EMAIL=${CI_ADMIN_EMAIL:-ci-admin@example.com}
-PASSWORD=${CI_ADMIN_PASSWORD:-$(openssl rand -hex 16)}
+# With an uppercase letter: Mzinga asks for one by default.
+PASSWORD=${CI_ADMIN_PASSWORD:-A$(openssl rand -hex 16)}
 JAR=$(mktemp)
 trap 'rm -f "$JAR"' EXIT
 

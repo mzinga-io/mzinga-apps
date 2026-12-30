@@ -288,6 +288,26 @@ An administrator can give a user an **Account expires** date (`accountExpiresAt`
 - Only administrators can change the date, and not the one of their own account, so the last administrator can't be locked out by mistake.
 - [API clients](#api-clients-application-credentials) that the person made go on working: they have their own expiry date.
 
+### Passwords
+
+For people who log in with a password of Mzinga. External providers have their own rules.
+
+| Variable | Default | What a new password needs |
+|---|---|---|
+| `PASSWORD_MIN_LENGTH` | `12` | Characters, from 8 to 64 |
+| `PASSWORD_REQUIRE` | `uppercase,lowercase,number` | Any of `uppercase`, `lowercase`, `number` and `symbol`, separated by commas, or `none` |
+
+In the Helm chart: `passwordRules`. Set the same for every Mzinga process.
+
+- The rules count wherever a password is set: on the form, with the API, with the link of the email, and for the first user. The answer is `400` and says what is missing. **Scripts that create users** need passwords that keep them.
+- **Passwords from before go on working,** also shorter ones.
+- A value that can't be read counts as the default, never as no rule. A length below 8 counts as 8.
+- `GET /api/users/password-rules` tells them to a login form of your own, without a login.
+
+**Must change the password at the next login** (`mustChangePassword`) on a user is for a password that an administrator chooses for somebody else. It works for one login, which asks for a new one, so the administrator doesn't know the password that stays. A new one from the email link, or on the own account, clears the setting, too. Open sessions and API keys go on; only administrators can change the setting.
+
+**Your own login form.** `POST /api/users/login` then answers `401` with `errors[0].data.newPassword`, which has the `rules`. Send the login again with `newPassword` next to `email` and `password`, and keep it when the [second step](#second-step-at-login) asks for a code after that. Nothing is saved before the whole login is right. In GraphQL there is no way to send it: use the login page or REST.
+
 ### Second step at login
 
 People with a password in Mzinga can protect their account with a code: from an authenticator app (Google Authenticator, Microsoft Authenticator or any other that knows [RFC 6238](https://www.rfc-editor.org/rfc/rfc6238)), or by email. Logins with an external provider aren't touched: the provider has its own second step.
