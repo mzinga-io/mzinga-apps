@@ -21,8 +21,10 @@ Mzinga is built on [Mzinga Core](https://github.com/mzinga-io/mzinga-core), the 
 - **Access control:** roles and capabilities stored in the database, per-entity access settings (closed by default), access rules that restrict access without a release, and a permissions matrix.
 - **Single sign-on:** OIDC login (Zitadel, Keycloak or another provider) for the admin panel, plus bearer tokens and service accounts for applications.
 - **API clients:** application credentials with their own roles, separate from user accounts.
+- **Protected accounts:** a [second step at login](#second-step-at-login) for Mzinga's own users, [password rules](#passwords) and temporary passwords, [accounts that expire](#accounts-that-expire), and a page that shows and ends open [sessions](#sessions). Optional [privileged identity management](#privileged-identity-management): administrators confirm each change with a code, and all of them get an email.
+- **AI assistants:** Claude, ChatGPT and others work in Mzinga through the [Model Context Protocol](#mcp-server-for-ai-assistants), with a person's own account and never with more rights. Off by default.
 - **Event-driven integration:** event subscriptions (no restart) to RabbitMQ and HTTP webhooks, CloudEvents envelope v2, guaranteed delivery through a transactional outbox.
-- **Pipelines:** move and transform data between Mzinga and other systems without code, with [Kestra](https://kestra.io): events, schedules, RabbitMQ or Kafka start a run; steps transform data and files, call APIs, loop over lists, translate documents, ask AI models, and work with other systems: [work tools](#work-tools) such as Jira and GitHub, CRM and service desks such as Salesforce and ServiceNow, [cloud storage](#cloud-storage) and [data lakes](#data-lakes). Off by default. See [Pipelines](#pipelines).
+- **Pipelines:** move and transform data between Mzinga and other systems without code, with [Kestra](https://kestra.io): events, schedules, RabbitMQ or Kafka start a run; steps transform data and files, call APIs, loop over lists, translate documents, ask AI models, and work with other systems: [work tools](#work-tools) such as Jira and GitHub, CRM and service desks such as Salesforce and ServiceNow, [cloud storage](#cloud-storage) and [data lakes](#data-lakes). Work tools are [connected step by step](#pipeline-credentials), or by hand, also on your own server. Off by default. See [Pipelines](#pipelines).
 - **Languages:** contents in several languages, [each published on its own](#publishing-each-language-on-its-own), with optional [automatic translation](#translations).
 - **API description and SDK:** every instance describes its API in [OpenAPI](#api-description-openapi), custom entities included; a typed [TypeScript SDK](#typescript-sdk).
 - **Help pages:** the admin panel [explains](#help-pages) custom entities, access rules, pipelines and the rest of the administration, with samples.
@@ -47,7 +49,7 @@ Mzinga is built on [Mzinga Core](https://github.com/mzinga-io/mzinga-core), the 
 | **Runtime**       | Node.js 22.12 or later                                                      |
 | **Data**          | MongoDB (replica set); Redis (optional cache); RabbitMQ (messaging); Kestra with PostgreSQL (optional, pipelines) |
 | **Processes**     | One image per role: API, backoffice, real-time (`MZINGA_MODE`)              |
-| **Security**      | Roles and capabilities, access rules, OIDC SSO, API clients, audit log      |
+| **Security**      | Roles and capabilities, access rules, second step at login, sessions, OIDC SSO, API clients, audit log |
 | **Deployment**    | Container images on `ghcr.io/mzinga-io`, Helm chart `mzinga`                |
 
 # SETUP
@@ -105,6 +107,8 @@ The 0.x names (`PAYLOAD_SECRET`, `PAYLOAD_PUBLIC_*` and the other `PAYLOAD_*` va
 **0.x to 1.0.0 is a transparent upgrade.** Apps 1.0.0 is apps **0.31.1**, the last 0.x release, promoted to 1.0.0 without code changes (only the version number differs), so that core, apps and the Helm chart share the major version. Likewise, the `mzinga` chart 1.0.0 is chart **0.13.6** (application version 0.31.1) renumbered. From any 0.x release, upgrading to 1.0.0 is the same as upgrading to 0.31.1: no configuration or data changes.
 
 **1.x (or 0.x) to 2.x** is a major upgrade: read [Upgrading from 0.x](#upgrading-from-0x) below (it covers 1.x too, since 1.0.0 is 0.31.1) and the [migration guide on docs.mzinga.io](https://docs.mzinga.io).
+
+**Within 2.x** the configuration stays the same. Before you go [to 2.5](https://docs.mzinga.io/upgrading/upgrading-to-2.5) or [to 2.6](https://docs.mzinga.io/upgrading/upgrading-to-2.6), read what works differently.
 
 ---
 
@@ -278,20 +282,121 @@ A role without capabilities grants nothing on its own: use it in custom entity `
 
 **Removed variables.** Mzinga apps 2.0 no longer reads `PAYLOAD_PUBLIC_ADDITIONAL_ROLES`, `PAYLOAD_PUBLIC_ADMIN_PANEL_ROLES`, `PAYLOAD_PUBLIC_CONTENT_WRITE_ROLES` or `PAYLOAD_PUBLIC_API_KEY_SELF_SERVICE_ROLES`: roles and their capabilities live only in the `roles` collection. Their values are copied there once, at the first start of 2.0 (see [Upgrading from 0.x](#upgrading-from-0x)), and a warning is logged while they're still set.
 
+### Accounts that expire
+
+An administrator can give a user an **Account expires** date (`accountExpiresAt`), for example for a contractor. From that moment the person can't use Mzinga in any way: login, the user's own API key, open sessions, external provider and [connected assistants](#mcp-server-for-ai-assistants) are all refused.
+
+- Nothing is deleted or reset. **A later date, or none, lets the person in again** with the same password, second step and API key.
+- To lock somebody at once, set the date to now. It counts from the next request.
+- With the right password, `POST /api/users/login` answers `403` with the reason. It is in the [audit log](#audit-log) as `login-failed` with `account-expired`.
+- Only administrators can change the date, and not the one of their own account, so the last administrator can't be locked out by mistake.
+- [API clients](#api-clients-application-credentials) that the person made go on working: they have their own expiry date.
+
+### Passwords
+
+For people who log in with a password of Mzinga. External providers have their own rules.
+
+| Variable | Default | What a new password needs |
+|---|---|---|
+| `PASSWORD_MIN_LENGTH` | `12` | Characters, from 8 to 64 |
+| `PASSWORD_REQUIRE` | `uppercase,lowercase,number` | Any of `uppercase`, `lowercase`, `number` and `symbol`, separated by commas, or `none` |
+| `PASSWORD_HISTORY` | `12` | Not one of the last passwords of the account, the one of today included: how many, up to 24. `0` allows all |
+| `PASSWORD_MAX_AGE_DAYS` | `0` | Not a rule for the password itself: after so many days, up to 3650, the login asks for a new one. `0`: never |
+
+In the Helm chart: `passwordRules`. Set the same for every Mzinga process.
+
+- The rules count wherever a password is set: on the form, with the API, with the link of the email, and for the first user. The answer is `400` and says what is missing. **Scripts that create users** need passwords that keep them.
+- **Passwords from before go on working,** also shorter ones.
+- A value that can't be read counts as the default, never as no rule. A length below 8 counts as 8.
+- **Passwords from before** also count when an administrator sets one for somebody else, and after a reset with the email. Mzinga keeps only their salted hashes, in the MongoDB collection `mzinga_passwords`, which no API, export or screen shows. It starts with the password that the account has at the upgrade. With `0`, what was kept is deleted at the next change of the password; deleting the user deletes it, too.
+- `GET /api/users/password-rules` tells them to a login form of your own, without a login.
+
+**Expiration is off by default,** because regular changes lead to weaker passwords: [NIST SP 800-63B, section 3.1.1.2](https://pages.nist.gov/800-63-4/sp800-63b.html#passwordver) says not to require them. Use it only when a policy asks for it.
+
+- It works as **Must change the password at the next login** (below), by itself after so many days: the login with the old password asks for a new one, and nobody is locked out. Open sessions and API keys go on.
+- The days begin when the password is set. For a password from before 2.6 they begin at its first login on 2.6, also while expiration is off.
+- **Scripts that log in with a password** stop at that day. Use an [API client](#api-clients-application-credentials) for them.
+
+**Must change the password at the next login** (`mustChangePassword`) on a user is for a password that an administrator chooses for somebody else. It works for one login, which asks for a new one, so the administrator doesn't know the password that stays. A new one from the email link, or on the own account, clears the setting, too. Open sessions and API keys go on; only administrators can change the setting.
+
+**Your own login form.** `POST /api/users/login` then answers `401` with `errors[0].data.newPassword`, which has the `rules` and the `reason`: `temporary` or `expired`. Send the login again with `newPassword` next to `email` and `password`, and keep it when the [second step](#second-step-at-login) asks for a code after that. Nothing is saved before the whole login is right. In GraphQL there is no way to send it: use the login page or REST.
+
+### Second step at login
+
+People with a password in Mzinga can protect their account with a code: from an authenticator app (Google Authenticator, Microsoft Authenticator or any other that knows [RFC 6238](https://www.rfc-editor.org/rfc/rfc6238)), or by email. Logins with an external provider aren't touched: the provider has its own second step.
+
+- **Each person** turns it on in the own account, and gets ten recovery codes, good once each.
+- **Needs a second step at login** (`secondStepRequired`) on a [role](#roles-and-access), built-in ones too, makes it a must: who has none yet sets it up at the next login. Sessions that are open go on until they end.
+- **An administrator** can turn it off for a person who lost everything, on the form of the user.
+- Codes by email need a mail service (`SENDGRID_API_KEY`). Without it only the app is offered.
+- After five wrong codes the account waits for 15 minutes. Changing the second step needs the password and a code. A new password through the email link doesn't log in, so the mailbox alone isn't enough.
+- The secret of the app is encrypted with `MZINGA_SECRETS_KEY` (see [Event subscriptions](#event-subscriptions); without it, with a key made from `MZINGA_SECRET`). Of all codes only hashes are stored, in the MongoDB collection `mzinga_second_step`, which no API shows. **After a new `MZINGA_SECRET`** recovery codes don't work any more, and without `MZINGA_SECRETS_KEY` the apps don't either: set that key before you ask people to use an app. You can also add it later: what was stored before stays readable as long as `MZINGA_SECRET` is the same.
+- [API clients](#api-clients-application-credentials) have no second step.
+
+**Your own login form.** `POST /api/users/login` answers `401` when more than the password is needed, with `errors[0].data.secondStep`:
+
+| Answer | What to do |
+|---|---|
+| `{ "needs": "code", "methods": ["app"] }` | Ask for the code, and send the login again with `secondStepCode` (a code of the app, of the mail, or a recovery code) |
+| `methods` has `email`, and no `sent` | Send the login again with `"secondStepMail": true` to have a code sent by email |
+| `{ "needs": "setup", "setupTicket": "…" }` | The role needs it and it isn't set up: send the person to the login page of the backoffice, or use `POST /api/users/second-step/start` (`setupTicket`, `method`) and `/confirm` (`setupTicket`, `method`, `code`), and log in again with the `secondStepTicket` of the answer |
+
+In GraphQL, send the code in the header `x-mzinga-second-step`. A status `429` means too many wrong codes.
+
+### Privileged identity management
+
+Off by default. `PRIVILEGED_IDENTITY_MANAGEMENT_ENABLED=true` (in the Helm chart `privilegedIdentityManagement.enabled`) protects what administrators can do, also when somebody else gets hold of an open login. Set it for **every** Mzinga process, the API ones too: otherwise the others don't ask. With it:
+
+- **The role `admin` needs a [second step at login](#second-step-at-login).** Who has none sets it up at the next login. Whoever is logged in goes on, but can't administer anything before the setup.
+- **Each administration action asks for a new code:** creating, changing, deleting or restoring users, roles, access rules, API clients and their keys, custom entities, event subscriptions, pipelines and their credentials, scheduled tasks and database indexes; turning off the second step of somebody; ending the sessions of others; a restart. The administrator's own account counts, too. Content doesn't ask.
+- **Every administrator gets an email** after each one: who, what (records and names of fields, no values), when and from where. Mzinga writes it as a **Communication**, so it is kept there. Accounts that have [expired](#accounts-that-expire) get none.
+
+Good to know:
+
+- **A code works once.** An app shows a new one every 30 seconds, so two changes in a row have to wait for it. One request that changes many records, such as an import, asks once. A code is also used up when Mzinga then refuses the change, for example for a value that isn't valid.
+- **API keys and [assistants](#mcp-server-for-ai-assistants) can't administer any more,** also with the role `admin`: they can't confirm. They still read, and work with content. Automations that change users, roles or custom entities need the setting off.
+- **People with another role,** such as `pipelines-admin`, aren't asked and cause no email.
+- **External providers:** they do the second step at login. Mzinga then sends the codes for the changes by email, also where passwords of Mzinga are on as well.
+- **Needs a mail service** (`SENDGRID_API_KEY`). Without it nobody gets the emails, and administrators with an external provider can't confirm. An email that can't be sent doesn't undo the change; the log says so.
+- **The last administrator lost the phone and the recovery codes?** Turn the setting off, and on again after the new setup.
+- Wrong codes are in the [audit log](#audit-log) as `confirmation-failed`, and count towards the lock of 15 minutes.
+
+**With the API.** A refused action answers `403` with `errors[0].data.privileged`: `needs` is `code` (send the same request again with the code in the header `x-mzinga-second-step`), `setup` (no second step yet) or `person` (an API key or assistant). `sent: true` says that a code was sent by email; `POST /api/users/privileged-code` sends one to somebody who has both ways.
+
+### Sessions
+
+**Your account > Sessions** in the backoffice (`/admin/sessions`) shows every place where a person is logged in: how they got in (password, with which second step, or external provider), when, from which IP address, with which browser and system, and when it was last used. Each person sees and ends the own sessions. Administrators see and end those of one person or of everybody.
+
+- **An ended session is over with the next request,** on every instance. A logout now ends the session as well, not only the cookie in that browser.
+- **End all** also disconnects the [AI assistants](#mcp-server-for-ai-assistants) that work with the account, and refuses older logins that Mzinga hasn't seen since the upgrade.
+- **After the upgrade** nobody has to log in again: an open login becomes a session with its first request. How it began isn't known then; the same goes for a login through a link for a new password.
+- **API keys have no session.** Turn off the key of a user on the form of the user, or give the account an [expiry date](#accounts-that-expire). A new password doesn't end the sessions: do it on the page.
+- **External providers:** ending a session refuses its token in Mzinga. The person can log in again as long as the provider lets them. A client that gets a new access token from the provider starts a new session with it.
+- **Stored** in the MongoDB collection `mzinga_user_sessions`, which no API shows: tokens as hashes only, with IP address and browser, which are personal data. A session is removed when its last token is over, that is 2 hours after the last renewal with Mzinga's own logins.
+- Ended sessions are in the [audit log](#audit-log) as `session-ended` and `all-sessions-ended`.
+
+| Request | What |
+|---|---|
+| `GET /api/users/sessions` | The own sessions and assistants. `page`; for administrators `user` (ID) or `everybody=true` |
+| `POST /api/users/sessions/:id/end` | Ends one |
+| `POST /api/users/sessions/end-all` | Ends all of the own. Body: `keepThisOne: true` leaves the one that asks; for administrators `user` or `everybody: true` |
+
+An API client with the role `admin` can use them, too, and has to name `user` or `everybody`.
+
 ### Audit log
 
 Mzinga records changes to every collection, logins and operations in the **Audit log** collection (Admin group, `audit-log`). Nobody can create, change or delete entries through the API, GraphQL or the backoffice, admins included: only Mzinga writes them.
 
 - **Changes:** creates, updates and deletes in every collection, custom entities included. Not recorded: Mzinga's own technical records (view preferences, running instances, delivery queue), saves that change nothing, and reads unless you turn them on.
 - **Reads:** off by default. With `AUDIT_LOG_READS=true` (chart value `auditLog.reads`), each request of a logged-in user or an API client that reads records gives one `read` entry: the record, or for a list the names of the fields it was filtered by, the number of results and up to 100 of their IDs. Not recorded: anonymous reads, your own account, related records loaded with the ones asked for, version history and downloads of files. Expect many entries: one page of the backoffice reads several collections.
-- **Accounts:** `login`, `login-failed`, `logout`, `password-changed`, `password-reset-requested`, `password-reset`, `account-unlocked`, for passwords and single sign-on. Calls with an API key or a bearer token aren't logins; the changes they make are recorded with their name.
+- **Accounts:** `login`, `login-failed`, `logout`, `password-changed`, `password-reset-requested`, `password-reset`, `account-unlocked`, `session-ended`, `all-sessions-ended`, for passwords and single sign-on. Calls with an API key or a bearer token aren't logins; the changes they make are recorded with their name.
 - **Failed logins** name the account only when it exists: the text typed is never recorded. Each instance records up to 60 a minute, then one `login-failed-skipped` entry with the number left out.
 - **Operations:** instance restarts, signing secret rotations, test events, delivery replays, reads of delivery bodies, and pipeline runs started by hand.
 - **Each entry:** time, action, collection and document ID, outcome, actor (user, API client, system or anonymous), origin and correlation ID (from `X-Correlation-Id`, or the trace ID), what changed, and details.
-- **Values:** old and new values are recorded for administration collections, and for `roles` on users. For content, only the names of the changed fields are, because content can hold personal data and an entry can't be corrected. If you need a value, look it up in a point-in-time restore of the database. Secrets (keys, passwords, tokens, signing secrets) are always shown as `[redacted]`. Long values are cut at 300 characters; for custom entity definitions, `details.definitionChanges` lists what changed field by field, and a deletion keeps the whole definition in `details.definition`.
-- **Administration entries** (`administration: true`): changes to administration collections, operations, and on users new and deleted accounts, roles, API keys and passwords set by someone else. Entries written before Mzinga apps 2.4 are all administration entries.
+- **Values:** old and new values are recorded for administration collections, and for `roles` and `accountExpiresAt` on users. For content, only the names of the changed fields are, because content can hold personal data and an entry can't be corrected. If you need a value, look it up in a point-in-time restore of the database. Secrets (keys, passwords, tokens, signing secrets) are always shown as `[redacted]`. Long values are cut at 300 characters; for custom entity definitions, `details.definitionChanges` lists what changed field by field, and a deletion keeps the whole definition in `details.definition`.
+- **Administration entries** (`administration: true`): changes to administration collections, operations, and on users new and deleted accounts, roles, expiry dates, API keys and passwords set by someone else. Entries written before Mzinga apps 2.4 are all administration entries.
 - **Reading:** admins and roles with **Can read the audit log**, in the backoffice, with filters by collection, by type of operation and for administration only. Or with `GET /api/management/v1/audit-log` (filters `action` and `collection`, each with one or more values separated by commas, `administration`, `documentId`, `actor`, `outcome`, `correlationId`, `since`, `until`; newest first) and `GET /api/management/v1/audit-log/:id`.
-- **Retention:** `AUDIT_LOG_RETENTION_DAYS` (default 365; `0` keeps entries forever). It applies to entries written after the change.
+- **Retention:** `AUDIT_LOG_RETENTION_DAYS` (chart value `auditLog.retentionDays`; default 365; `0` keeps entries forever). It applies to entries written after the change.
 - **Admin operations:** the `admin-operations` collection was removed in Mzinga apps 2.0. Its records are copied into the audit log once at startup (see [Upgrading from 0.x](#upgrading-from-0x)).
 
 #### Sending it to a SIEM
@@ -536,6 +641,35 @@ const { docs } = await mzinga.find("stories", { limit: 10 });
 
 The types hold only what that API client can use. `--check` fails in CI when they are out of date. See [TypeScript SDK](https://docs.mzinga.io/rest-api/sdk).
 
+### MCP server for AI assistants
+
+Assistants that speak the [Model Context Protocol](https://modelcontextprotocol.io) can connect to `/api/mcp` of the backoffice (`MZINGA_MODE=backoffice`; Streamable HTTP, protocol versions 2025 and 2026-07-28). It is **off by default**: turn it on with `MCP_BACKOFFICE_ENABLED=true`.
+
+- **A person's assistant:** give the assistant the address `https://<backoffice>/api/mcp`. The browser opens Mzinga's own login page (with the button of the external provider, where there is one), then Mzinga asks whether this assistant may work for the person: only look, also change content, or everything the person can do.
+  - The assistant works with the person's roles and access rules, never more. A removed role, a deleted user or a new password counts at once. It never sees the password.
+  - **Admin > Connected assistants** lists them: people see their own, admins all. Deleting one ends its access at once. Unused for 30 days, it ends by itself. The audit log has the person, and the name of the assistant.
+  - Only people who can open the backoffice can connect one.
+  - **Technically:** OAuth 2.1 authorization code with PKCE. The assistant identifies itself with a [Client ID Metadata Document](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization/client-registration), so nobody registers it; Mzinga reads that document from the internet over https, never from an internal address. Dynamic client registration isn't offered. Access tokens last one hour, only `/api/mcp` accepts them, and only their hashes are stored. `PAYLOAD_PUBLIC_SERVER_URL` must be the public https address of the backoffice, and `/.well-known/oauth-protected-resource` and `/.well-known/oauth-authorization-server` must reach it.
+- **An automation:** send `Authorization: api-clients API-Key <key>`. A login cookie or token isn't accepted. **Access through MCP** on the [API client](#api-clients-application-credentials) says what it may do (none, read, content, administration); it is *None* until an admin changes it, and it never gives more than the roles.
+- **Structure of the API:** `list_collections`, `describe_collection` and `get_openapi` describe what the client's roles allow, never content; `who_am_i` says who the client is. To build a site on Mzinga, use a client with the roles of the site and the level *read*.
+- **Documents of every collection,** custom entities included. The list comes from the running configuration, as in the [API description](#api-description-openapi), so a custom entity is there as soon as it is published, for the callers whose roles allow it.
+  - **Read** (level *read* or more): `search_documents`, `get_document`, `list_versions` and `read_file` (texts and images up to 5 MB).
+  - **Change** (level *content* or more): `save_document` and `upload_file` (up to 10 MB) save a draft where the collection has drafts, `publish_document` publishes and unpublishes, also [each language on its own](#publishing-each-language-on-its-own), `restore_version` and `delete_document`. What makes something public or takes it away needs the `updatedAt` of the document as it was read, so nobody's newer change is lost.
+  - **Records of administration** (level *administration*): `preview_record_change` and `apply_record_change` for users, organizations, projects, environments, assets, scheduled tasks, database indexes and communications.
+  - **Logins stay out:** no passwords, no keys, no email address of an existing user. A new user gets a password that nobody knows, and sets one with *Forgot password*. Hidden fields are never shown and can't be used to search.
+- **Operations** (admins): `read_audit_log` (also roles that can read the audit log), `list_deliveries`, `get_delivery_stats`, `list_instances`; with the level *administration* also `replay_delivery` and `restart_mzinga`, which restarts only with the code of its first call.
+- **Help:** `read_help` gives the assistant the [help pages](#help-pages), one part at a time.
+- **Administration tools** (API clients with the `admin` role):
+  - **Read** (level *read* or more): `list_roles`, `list_access_rules`, `list_event_subscriptions`, `list_event_types`, `list_custom_entities`, `get_custom_entity`.
+  - **Change** (level *administration*): for each of `role`, `access_rule`, `event_subscription` and `custom_entity`, `preview_<name>_change` says what a change would do, and `apply_<name>_change` makes it. Applying needs the code of the preview, which lasts 15 minutes and is only good for the same client, the same change and an unchanged record.
+  - A new custom entity is saved as a draft, and published with a second change. A change that loses data needs `acceptDataLoss`, and a restart starts only with `restart`.
+  - **Secrets stay out:** signing secrets are never shown, addresses are shown without user name, query and fragment, and an address that has them is refused: type it in the backoffice.
+  - **Pipelines** (also with the `pipelines-admin` role, where pipelines are turned on): `list_pipelines`, `get_pipeline`, `list_pipeline_credentials`, `describe_credential_types`, `describe_connectors`, `list_pipeline_runs` and `get_pipeline_run`; with the level *administration* also preview and apply for `pipeline` and `pipeline_credential`, `try_jsonata`, and `control_pipeline_run`, which starts, repeats or stops a run.
+  - **Jira, Azure DevOps, GitHub, GitLab, Microsoft Teams and Slack:** the assistant asks only simple questions (`guide` and `answers`) and gives the person the address of a page that shows every click, see [Pipeline credentials](#pipeline-credentials).
+  - A new pipeline is saved disabled, and enabled with a second change. A new credential is saved **without its secret**: the answer has the address where a person enters it, and no pipeline that uses it can be enabled before.
+  - The audit log has every change with the API client, `via: mcp` and the tool.
+- **Web pages:** requests with an `Origin` other than Mzinga's own address are refused. Add others to `MCP_ALLOWED_ORIGINS`, separated by commas.
+
 ## Help pages
 
 The backoffice has a help page for everything an administrator sets up. A link above each list and at the top of each form opens it:
@@ -544,6 +678,7 @@ The backoffice has a help page for everything an administrator sets up. A link a
 |---|---|
 | Custom entities | The syntax of a definition, every type of field, and which changes need a restart |
 | Users, Roles, API clients, Access rules, Permissions | Who may do what; for access rules, filters with their effect on sample documents |
+| AI assistants | How to connect one, what to ask, and how to stay safe |
 | Audit log, Event subscriptions, Database indexes, Scheduled tasks | What they do and how to set them up |
 | Pipelines, Pipeline credentials, JSONata | Every option, how to sign in to each system step by step, and whole pipelines such as the automatic translation |
 
@@ -1043,7 +1178,7 @@ Statuses: `pending`, `delivered`, `dead` (gave up after `OUTBOX_MAX_ATTEMPTS`), 
 - Enabling signing creates a secret; the management API returns it once (`secret` in the response). Secrets are stored encrypted and never shown again.
 - `POST /event-subscriptions/:id/rotate-secret` with `{ "graceSeconds": 86400 }` (default 24 h, at most 7 days) returns a new secret; the previous one also signs during the grace period, so `webhook-signature` then carries two signatures. The backoffice has the same action (**Generate new secret**).
 - `POST /event-subscriptions/:id/test` sends a `mzinga.test` event to that subscription only, through the outbox; follow its `eventId` in the delivery log. Not available for v1 RabbitMQ subscriptions, whose exchange every v1 consumer reads.
-- `MZINGA_SECRETS_KEY` encrypts the secrets: a base64 32-byte key (`openssl rand -base64 32`), or `<id>:<key>,<id>:<key>` to rotate it (the first encrypts, all decrypt). Without it, a key derived from `MZINGA_SECRET` is used; set it explicitly in production.
+- `MZINGA_SECRETS_KEY` encrypts the secrets: a base64 32-byte key (`openssl rand -base64 32`), or `<id>:<key>,<id>:<key>` to rotate it (the first encrypts, all decrypt). Without it, a key derived from `MZINGA_SECRET` is used; set it explicitly in production. You can also set it later: what was stored before stays readable as long as `MZINGA_SECRET` is the same.
 - `HOOKS_SIGNING_SECRET` signs the v2 HTTP deliveries of `HOOKSURL_*` env subscriptions (one secret for all of them).
 
 ### Supported Hook Types
@@ -1488,7 +1623,7 @@ The same through the API, also with an API key:
 | `GET /api/pipelines/:id/runs` | The runs. `page`, `limit` (10, at most 100), `state`: `waiting`, `running`, `succeeded`, `warning`, `failed` or `stopped` |
 | `GET /api/pipelines/:id/runs/:run` | One run with its steps and messages |
 | `GET /api/pipelines/:id/runs/:run/data/:step` | What started it (`start`) or the result of a step (`step1`, `step2`…), up to 1 MB |
-| `POST /api/pipelines/:id/runs` | Starts a run. Body: `{ "data": … }`, the event or message; nothing for a schedule |
+| `POST /api/pipelines/:id/runs` | Starts a run. Body: `{ "data": … }`, the event or message; nothing for a schedule. An event has the form `{ "data": { "operation": "create", "doc": { … } } }`, as in `data/start` of an earlier run; without the record it is refused with 400 |
 | `POST /api/pipelines/:id/runs/:run/repeat` | Runs it again; the answer has the `id` of the new run |
 | `POST /api/pipelines/:id/runs/:run/stop` | Stops it |
 
@@ -1516,6 +1651,10 @@ The same through the API, also with an API key:
 The chart sets all of them.
 
 ### Pipeline credentials
+
+**Jira, Azure DevOps, GitHub, GitLab, Microsoft Teams and Slack, step by step:** **Connect a system** above the list of credentials (`/admin/connect-system`) shows every click, also in the other system, and has one box for each thing to bring back. **Test and save** signs in to the system from Mzinga before anything is saved, and says in plain words what to correct. The type, servers and headers follow from the answers. The test for sending to Teams writes a short message to the channel; the others only read. It needs a way out from the backoffice to `*.atlassian.net`, `dev.azure.com`, `api.github.com`, `gitlab.com`, `slack.com`, `login.microsoftonline.com`, `graph.microsoft.com` or `*.api.powerplatform.com`, and follows `HOOKS_ALLOWED_URL_PATTERNS`; without it, **Save it anyway** skips the test. A **Work tool** step can leave its address empty: the credential has it.
+
+**Another system and manual setup** on the same page opens the form with all settings. **System** (`system`) offers the same systems, also Jira, Azure DevOps, GitHub and GitLab on your own server: it sets the type and says what to enter. **Address of the system** (`systemAddress`, for example `https://gitlab.example.com`) is where a **Work tool** step without its own address goes; **Servers** can then stay empty. The guides have a link to this form too. Kestra refuses private addresses by default: for a server that is only in your own network, allow its addresses in Kestra (`kestra.http.deniedAddresses`) and in the network policies.
 
 The **Pipeline credentials** collection (`/api/pipeline-credentials`) holds what pipelines sign in with. It comes with the same setting as pipelines, and with the same access: `admin` and `pipelines-admin` work with all of them, a custom role with **Can define pipelines** with the ones its users own.
 

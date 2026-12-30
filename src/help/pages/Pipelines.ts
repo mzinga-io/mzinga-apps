@@ -182,7 +182,7 @@ export const PIPELINE_SAMPLES: Record<
           blockType: "connector",
           system: "teamsSend",
           operation: "sendMessage",
-          url: "https://example.westeurope.logic.azure.com/workflows/0123456789abcdef/triggers/manual/paths/invoke?api-version=2016-06-01",
+          url: "https://example.environment.api.powerplatform.com/powerautomate/automations/direct/workflows/0123456789abcdef/triggers/manual/paths/invoke?api-version=1",
           credential: "teams-channel",
           values: {
             title: "New message",

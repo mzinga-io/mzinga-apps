@@ -2,7 +2,7 @@ import type { Response } from "express";
 import type { Payload } from "mzinga";
 import type { Endpoint } from "mzinga/config";
 import type { PayloadRequest } from "mzinga/types";
-import { RecordAudit } from "../audit/AuditLog";
+import { AUDIT_DETAILS_CONTEXT, RecordAudit } from "../audit/AuditLog";
 import { Fail, IntParam } from "../management/ManagementApi";
 import { MZingaLogger } from "../utils/MZingaLogger";
 import { EVENT_INPUT, MESSAGE_INPUT } from "./FlowGenerator";
@@ -309,7 +309,11 @@ const audit = async (
         collection: PIPELINES_SLUG,
         documentId: String(pipeline.id),
         outcome,
-        details: { ...details, ...(run ? { newRun: run } : {}) },
+        details: {
+          ...(req.context?.[AUDIT_DETAILS_CONTEXT] as object),
+          ...details,
+          ...(run ? { newRun: run } : {}),
+        },
       } as any,
       { user: req.user as any },
     );
@@ -329,17 +333,33 @@ const canStart = ({ res, pipeline }: Context): boolean => {
   return false;
 };
 
+export const EVENT_FORM =
+  '{"data":{"operation":"create","doc":{the record, with its id}}}, with previousDoc next to doc for an update';
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+/** Without the record, the steps find nothing and the run sends empty records. */
+const isWholeEvent = (value: unknown): boolean =>
+  isRecord(value) &&
+  isRecord(value.data) &&
+  isRecord(value.data.doc) &&
+  Object.keys(value.data.doc).length > 0;
+
 /** Body: { data }, the event or message to start with. */
 const start = async (context: Context) => {
   const { req, res, kestra, pipeline } = context;
   if (!canStart(context)) return undefined;
   const given = (req.body as { data?: unknown } | undefined)?.data;
   const { type } = pipeline.trigger;
-  if (
-    type === "event" &&
-    (!given || typeof given !== "object" || Array.isArray(given))
-  ) {
-    return Fail(res, 400, "invalid", '"data" must be an event.', "data");
+  if (type === "event" && !isWholeEvent(given)) {
+    return Fail(
+      res,
+      400,
+      "invalid",
+      `"data" must be the whole event: ${EVENT_FORM}.`,
+      "data",
+    );
   }
   const inputs: Record<string, string> =
     type === "schedule" || given === undefined

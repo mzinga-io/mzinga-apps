@@ -8,12 +8,29 @@ import { collections } from "./collections";
 import { Slugs } from "./collections/Slugs";
 import AdministerInstance from "./components/AdministerInstance";
 import ConfigRefresh from "./components/ConfigRefresh";
+import ConfirmPrivileged from "./components/ConfirmPrivileged";
 import RestartPending from "./components/RestartPending";
 import Avatar from "./components/Avatar";
 import PoweredByMzinga from "./components/PoweredByMzinga";
 import UnauthorizedUploadField from "./components/fields/UnauthorizedUploadField";
 import Icon from "./components/graphics/Icon";
 import Logo from "./components/graphics/Logo";
+import ConnectAssistantView from "./components/views/ConnectAssistantView";
+import ConnectSystemView from "./components/views/ConnectSystemView";
+import LoginView from "./components/views/LoginView";
+import SessionsNavLink from "./components/views/SessionsNavLink";
+import SessionsView from "./components/views/SessionsView";
+import SecondStepView from "./components/views/SecondStepView";
+import { RequireLiveAccount } from "./accounts/AccountExpiry";
+import {
+  AttachPrivilegedHooks,
+  TrackPrivileged,
+} from "./privileged/PrivilegedAccess";
+import { RequireOpenSession } from "./sessions/Sessions";
+import { SESSIONS_PATH } from "./sessions/SessionModel";
+import { SecondStepMutations } from "./secondStep/SecondStep";
+import { SECOND_STEP_PATH } from "./secondStep/SecondStepModel";
+import { CONNECT_PATH } from "./pipelines/setup/SetupGuides";
 import ApiDocsNavLink from "./components/views/ApiDocsNavLink";
 import PermissionsNavLink from "./components/views/PermissionsNavLink";
 import PermissionsView from "./components/views/PermissionsView";
@@ -23,6 +40,9 @@ import { deliveriesEndpoints } from "./management/deliveriesEndpoints";
 import { entitiesEndpoints } from "./management/entitiesEndpoints";
 import { eventSubscriptionsEndpoints } from "./management/eventSubscriptionsEndpoints";
 import { openApiEndpoints } from "./management/openapi";
+import { McpEndpoints } from "./mcp/McpEndpoint";
+import { TakeAssistantToken } from "./mcp/signin/SignInEndpoints";
+import { ASSISTANT_PATH } from "./mcp/signin/SignInModel";
 import { EventContextMiddleware } from "./events/EventContext";
 import { APIKeyUtils } from "./utils/APIKeyUtils";
 import { CollectionCatalog } from "./utils/CollectionCatalog";
@@ -130,6 +150,10 @@ const config = {
           ...openApiEndpoints,
         ]
       : []),
+    // MCP server: /api/mcp, off by default. Not in the browser's bundle.
+    ...(typeof window === "undefined"
+      ? McpEndpoints(serveMode, process.env)
+      : []),
   ],
   admin: {
     disable:
@@ -153,13 +177,33 @@ const config = {
         : { beforeNavLinks: [PoweredByMzinga] }),
       beforeDashboard: [RestartPending, AdministerInstance],
       // Reloads once after login when the config was built without custom entities.
-      providers: [ConfigRefresh],
-      afterNavLinks: [PermissionsNavLink, ApiDocsNavLink],
+      // ConfirmPrivileged asks administrators for a code when Mzinga wants one.
+      providers: [ConfigRefresh, ConfirmPrivileged],
+      afterNavLinks: [SessionsNavLink, PermissionsNavLink, ApiDocsNavLink],
       views: {
         Permissions: {
           Component: PermissionsView,
           path: "/permissions",
           exact: true,
+        },
+        // A credential, or `new/<guide>`, follows in the address.
+        ConnectSystem: { Component: ConnectSystemView, path: CONNECT_PATH },
+        // In the place of core's page: it also asks for the second step.
+        Login: { Component: LoginView, path: "/login", exact: true },
+        SecondStep: {
+          Component: SecondStepView,
+          path: SECOND_STEP_PATH,
+          exact: true,
+        },
+        Sessions: {
+          Component: SessionsView,
+          path: SESSIONS_PATH,
+          exact: true,
+        },
+        // The ID of the request follows.
+        ConnectAssistant: {
+          Component: ConnectAssistantView,
+          path: ASSISTANT_PATH,
         },
       },
       graphics: {
@@ -211,6 +255,16 @@ const config = {
             // Asks Kestra about runs: server only.
             [path.resolve(__dirname, "pipelines/PipelineRunEndpoints")]: false,
             [path.resolve(__dirname, "pipelines/PipelinePreview")]: false,
+            // The MCP server and its SDK: server only.
+            [path.resolve(__dirname, "mcp/McpEndpoint")]: false,
+            [path.resolve(__dirname, "accounts/AccountExpiry")]: false,
+            [path.resolve(__dirname, "sessions/Sessions")]: false,
+            [path.resolve(__dirname, "secondStep/SecondStep")]: false,
+            [path.resolve(__dirname, "passwords/PasswordRules")]: false,
+            [path.resolve(__dirname, "passwords/NewPassword")]: false,
+            [path.resolve(__dirname, "passwords/PasswordHistory")]: false,
+            [path.resolve(__dirname, "privileged/PrivilegedAccess")]: false,
+            [path.resolve(__dirname, "mcp/signin/SignInEndpoints")]: false,
             payload: path.resolve("./node_modules/mzinga"),
           },
         },
@@ -230,9 +284,18 @@ const config = {
   express: {
     // Reads X-Mzinga-Origin, X-Mzinga-Hops and X-Correlation-Id into
     // req.context; used only by envelope v2 events.
-    preMiddleware: [EventContextMiddleware],
+    // Tokens of assistants are taken out before any sign-in sees them.
+    preMiddleware: [
+      EventContextMiddleware,
+      ...(typeof window === "undefined" ? [TakeAssistantToken] : []),
+    ],
     // Runs after authentication, before every REST and GraphQL route.
-    postMiddleware: [APIKeyUtils.RequireEnabledAPIKey],
+    postMiddleware: [
+      APIKeyUtils.RequireEnabledAPIKey,
+      ...(typeof window === "undefined"
+        ? [RequireLiveAccount, RequireOpenSession, TrackPrivileged]
+        : []),
+    ],
   },
   upload: {
     // Browsers send file names in UTF-8; without this, "è" becomes "Ã¨".
@@ -245,6 +308,9 @@ const config = {
     outputFile: path.resolve(__dirname, "payload-types.ts"),
   },
   graphQL: {
+    ...(typeof window === "undefined"
+      ? { mutations: SecondStepMutations as any }
+      : {}),
     schemaOutputFile: path.resolve(__dirname, "generated-schema.graphql"),
     disable:
       Env.GRAPHQL_DISABLE || !ServeModes.ServesHttpApi(serveMode) || false,
@@ -342,6 +408,10 @@ const buildConfigAsync = async () => {
   utils.AttachIngestionEndpoints(builtConfig.collections);
   // Audit log (AO1): administration collections, including custom entity definitions.
   AttachAuditHooks(builtConfig.collections);
+  // After it: the code is asked before anything else happens.
+  if (typeof window === "undefined") {
+    AttachPrivilegedHooks(builtConfig.collections);
+  }
   // The same steps for custom entities registered at runtime.
   SetCustomEntityTransforms({
     transform: (current, definition) =>

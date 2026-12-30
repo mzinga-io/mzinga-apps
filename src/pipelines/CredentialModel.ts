@@ -1,6 +1,7 @@
 import type { PipelineLake } from "./PipelineModel";
 import { Dialect, HasCatalogs, SqlProblem } from "./Sql";
 import { ConnectorUrl } from "./connectors";
+import { SystemsOf } from "./setup/ManualSystems";
 import {
   FindKestraExpressions,
   Problem,
@@ -173,6 +174,19 @@ const PLAIN_FIELDS: Record<CredentialType, string[]> = {
 export const UsesField = (type: unknown, field: string): boolean =>
   Boolean(PLAIN_FIELDS[type as CredentialType]?.includes(field));
 
+/** What to enter for a type, without and with the secrets. */
+export const FieldsOfType = (type: CredentialType) => ({
+  // Both are read from the key file.
+  settings: [
+    ...PLAIN_FIELDS[type].filter(
+      (field) => !["projectId", "clientEmail"].includes(field),
+    ),
+    ...(UsesField(type, "hosts") ? ["systemAddress"] : []),
+  ],
+  secrets: SECRET_FIELDS[type],
+  secretList: SECRET_LISTS[type],
+});
+
 /** Leaves nothing behind that the type doesn't use. */
 export const CleanCredential = (
   data: Record<string, any>,
@@ -256,6 +270,14 @@ export type CredentialDoc = {
   loginFields?: ListRow[] | null;
   /** Which secrets have a value: `password`, `loginFields.username`. */
   storedSecrets?: string[] | null;
+  /** Which required secrets nobody has entered yet, named the same way. */
+  missingSecrets?: string[] | null;
+  /** A work tool without its own address uses it. */
+  systemAddress?: string | null;
+  /** Of the guided setup, see SetupGuides. */
+  guide?: string | null;
+  /** Chosen in the form, see ManualSystems. */
+  system?: string | null;
   [field: string]: unknown;
 };
 
@@ -328,6 +350,11 @@ export const ReadServiceAccount = (
   };
 };
 
+/** Saved without a secret that it needs (MCP6): no pipeline can run with it. */
+export const IsWaitingForSecret = (
+  credential: Pick<CredentialDoc, "missingSecrets"> | null | undefined,
+): boolean => Boolean(credential?.missingSecrets?.length);
+
 /** `password`, or `loginFields.username` for an entry of a list. */
 const secretNameOf = (credential: string, stored: string): string => {
   const dot = stored.indexOf(".");
@@ -374,7 +401,8 @@ export type TakenSecrets = {
 
 /**
  * Takes the secret values out of what the caller sent. A new credential needs
- * all of them. Later, the ones left out stay as they are, unless the
+ * all of them, unless `secretLater` says that someone enters them later; a
+ * credential that is complete can't go back to that. Later, the ones left out stay as they are, unless the
  * credential would be sent somewhere else: whoever may change it could
  * otherwise read them on a server of their own.
  */
@@ -391,6 +419,10 @@ export const TakeSecrets = (
   const after = new Set<string>();
   const sendAgain =
     existing !== undefined && ChangedDestinations(data, existing).length > 0;
+  const missing: string[] = [];
+  const mayWait =
+    (data.secretLater ?? existing?.secretLater) === true &&
+    (!existing || IsWaitingForSecret(existing));
 
   const take = (
     key: string,
@@ -407,6 +439,8 @@ export const TakeSecrets = (
       if (sendAgain) {
         problems.push({ field, message: SEND_AGAIN });
       }
+    } else if (!optional && mayWait) {
+      missing.push(key);
     } else if (!optional) {
       problems.push({ field, message: "This field is required." });
     }
@@ -480,6 +514,8 @@ export const TakeSecrets = (
     }
   });
   data.storedSecrets = [...after].sort();
+  data.missingSecrets = missing.sort();
+  data.secretLater = missing.length > 0;
   return { data, changes, problems };
 };
 
@@ -779,6 +815,50 @@ export const CredentialUses = (pipeline: any): CredentialUse[] => {
 };
 
 /**
+ * Where a work tool sends to: its own address, else the one of its credential
+ * when that is for this system, else the usual one of the system.
+ */
+export const AddressOf = (
+  step: { system?: unknown; url?: unknown },
+  credential?: Pick<CredentialDoc, "systemAddress" | "guide" | "system">,
+): string => {
+  const systems = credential && SystemsOf(credential);
+  const isForSystem = !systems || systems.includes(String(step?.system));
+  return String(
+    step?.url ||
+      (isForSystem && credential?.systemAddress) ||
+      ConnectorUrl(step),
+  );
+};
+
+/** Work tools without an address get the one of their credential. */
+export const WithSystemAddresses = <T>(
+  pipeline: T,
+  credentials: Map<string, CredentialDoc>,
+): T => {
+  const fill = (blocks: any): any =>
+    Array.isArray(blocks)
+      ? blocks.map((block) => ({
+          ...block,
+          ...(block?.steps ? { steps: fill(block.steps) } : {}),
+          ...(block?.blockType === "connector" && !block.url
+            ? { url: AddressOf(block, credentials.get(block.credential)) }
+            : {}),
+        }))
+      : blocks;
+  const { steps, publications } = pipeline as any;
+  return {
+    ...pipeline,
+    ...(steps ? { steps: fill(steps) } : {}),
+    ...(publications ? { publications: fill(publications) } : {}),
+  };
+};
+
+/** Made by the guided setup, and nobody has done the steps yet. */
+export const IsNotConnected = (credential: CredentialDoc): boolean =>
+  IsWaitingForSecret(credential) && !credential.hosts?.length;
+
+/**
  * Regular expression (JSONata) for the servers that a request may call with a
  * full address: the one in its URL, and those of its credential.
  */
@@ -867,6 +947,12 @@ export const CredentialMismatch = (
     !((credential.buckets as string[]) || []).includes(use.bucket)
   ) {
     return `"${use.name}" doesn't allow the bucket ${use.bucket}.`;
+  }
+  if (use.kind === "http" && IsNotConnected(credential)) {
+    return `"${use.name}" isn't connected yet: someone must finish its guided setup.`;
+  }
+  if (use.kind === "http" && !use.url) {
+    return `Enter the address of the step: "${use.name}" has none.`;
   }
   return use.kind === "http" && !IsHostAllowed(use.url || "", credential.hosts)
     ? `"${use.name}" may not be sent to this server: it isn't one of the credential's servers.`

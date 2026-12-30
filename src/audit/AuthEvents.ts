@@ -11,6 +11,13 @@ export const AuditActions = {
   PasswordResetRequested: "password-reset-requested",
   PasswordReset: "password-reset",
   AccountUnlocked: "account-unlocked",
+  SecondStepOn: "second-step-on",
+  SecondStepOff: "second-step-off",
+  SecondStepReset: "second-step-reset",
+  RecoveryCodeUsed: "recovery-code-used",
+  SessionEnded: "session-ended",
+  AllSessionsEnded: "all-sessions-ended",
+  ConfirmationFailed: "confirmation-failed",
 } as const;
 
 const ACTIONS: Record<string, string> = {

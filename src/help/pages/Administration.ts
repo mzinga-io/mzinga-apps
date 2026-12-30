@@ -41,7 +41,7 @@ export const USERS_HELP: HelpContent = {
       title: "Add a person",
       points: [
         "**With single sign-on,** there is nothing to do: the first login creates the user, with the role `public`, unless your login provider sends other roles. Then give them the roles they need here.",
-        "**With a password:** click **Create New**, enter email, password and name, choose the roles and save. Tell the person their password in a safe way, and ask them to change it.",
+        "**With a password:** click **Create New**, enter email, password and name, choose the roles and save. Turn on **Must change the password at the next login**: the password that you tell them then works for one login only, and you don't know the one they choose.",
         "**The backoffice opens only** for users with a role that has **Can open the backoffice**, such as `admin` or `editor`. With `public` alone, the login is refused.",
       ],
     },
@@ -56,10 +56,78 @@ export const USERS_HELP: HelpContent = {
       ],
     },
     {
+      id: "passwords",
+      title: "Passwords",
+      intro:
+        "For people who log in with a password of Mzinga. With an external provider, its rules count.",
+      points: [
+        "**What a password needs** is shown on the form of the user and where a new one is chosen. Without other settings: 12 characters, with an uppercase letter, a lowercase letter and a number. Whoever installed Mzinga can change it.",
+        "**Passwords from before** go on working, also shorter ones. The rules count when somebody sets a new one.",
+        "**Not one from before:** a new password can't be one of the last 12 of the account, also when an administrator sets it. Whoever installed Mzinga can choose another number. Mzinga remembers them from version 2.6 on, and never the passwords themselves.",
+        "**Passwords don't expire,** unless whoever installed Mzinga set a number of days. After them, the login asks for a new password. Nobody is locked out.",
+        "**Must change the password at the next login:** turn it on when you choose a password for somebody. After the login with it, the page asks for a new one, and then Mzinga clears the setting. A code of the second step is still needed.",
+        "**It doesn't end open sessions.** Do you think that somebody else knows the password? Set a new one and end the sessions, too.",
+      ],
+    },
+    {
+      id: "second-step",
+      title: "A second step at login",
+      intro:
+        "With it, a password alone isn't enough: the person also enters a code from their phone or their mail. For people who log in with an external provider, set it up there.",
+      points: [
+        "**Turn it on for yourself:** open your account (top right), and in **Second step at login** click **Set it up**. The page shows every step.",
+        "**The app is better than email.** Use Google Authenticator, Microsoft Authenticator or another one. Who can read your mail can also reset your password, so codes by email protect you less.",
+        "**Keep the recovery codes** where you keep your passwords. Each one lets you in once, when the phone isn't there.",
+        "**Make everybody use it:** in Admin > Roles, turn on **Needs a second step at login**. Who has none yet sets it up at the next login. Whoever is logged in stays logged in.",
+        "**Somebody lost the phone and the codes?** An administrator opens the user and clicks **Turn off**. Check first that it is really that person who asks. After it, they set it up again.",
+        "After five wrong codes, the account waits for a quarter of an hour.",
+      ],
+    },
+    {
+      id: "privileged",
+      title: "Confirm each administration change",
+      intro:
+        "Only where **privileged identity management** is turned on for the installation. It protects Mzinga also when somebody else gets hold of the open login of an administrator.",
+      points: [
+        "**Administrators need a second step at login.** Who has none sets it up at the next login.",
+        "**Saving a user, a role, an access rule or anything else of the administration asks for a code.** Type the one that your app shows now, or the one from your mail. Without it nothing is saved.",
+        "**A code works once.** After a change, wait until the app shows the next one.",
+        "**All administrators get an email** about each change: who made it, what changed and from where. If nobody knows about it, end the sessions of that person and set **Account expires**.",
+        "**API keys and AI assistants can't change the administration** then. They still read, and work with content.",
+      ],
+    },
+    {
+      id: "sessions",
+      title: "Where you are logged in",
+      intro:
+        "**Your account > Sessions** in the menu lists every browser and program that is logged in with your account, and how it got in.",
+      points: [
+        "**You don't know one of them?** Click **End this session**, then change your password.",
+        "**You lost a device, or used a computer of somebody else?** End its session from here.",
+        "**End all other sessions** leaves only the browser that you use now. Connected AI assistants lose their access, too.",
+        "**Administrators** also see the sessions of everybody. For one person, open the user and click **Where this person is logged in**.",
+        "**Ending a session doesn't lock anybody out:** the person can log in again. To prevent it, set **Account expires**.",
+        "The name of the browser is what the program says of itself. API keys aren't in the list: they have no session.",
+      ],
+    },
+    {
+      id: "expiry",
+      title: "An account that expires",
+      intro:
+        "For people who need Mzinga for a limited time, or to lock somebody without deleting anything.",
+      points: [
+        "Open the user in Admin > Users and set **Account expires**. From that moment they can't log in, and their API key, open sessions and connected assistants stop, too.",
+        "**To lock somebody now,** choose the current time.",
+        "**To let them in again,** choose a later date or clear it. Password, second step and API key are still the same.",
+        "You can't change the date of your own account. Ask another administrator.",
+      ],
+    },
+    {
       id: "leave",
       title: "When somebody leaves",
       points: [
         "**Block them at your login provider** if you use single sign-on. If you only delete the user here, their next login creates it again, with the role `public`.",
+        "**You know the last day already?** Set **Account expires** on the user.",
         "**Remove their roles** or delete the user. Removing the roles keeps the name next to what they wrote.",
         "**API clients** that they created stay. Look in Admin > API clients for keys that they know, and generate new ones.",
       ],
@@ -76,7 +144,7 @@ export const USERS_HELP: HelpContent = {
           ],
           [
             "Forgotten password",
-            "**Forgot Password** on the login page sends an email, if Mzinga can send emails. Or an administrator sets a new one with **Change Password**",
+            "**Forgot Password** on the login page sends an email, if Mzinga can send emails. Or an administrator sets a new one with **Change Password** and turns on **Must change the password at the next login**",
           ],
           [
             "Logged out after two hours",
@@ -110,7 +178,8 @@ export const ROLES_HELP: HelpContent = {
     {
       id: "built-in",
       title: "Roles that are always there",
-      intro: "They can't be changed or deleted.",
+      intro:
+        "They can't be changed or deleted. Only **Needs a second step at login** can be turned on and off.",
       table: {
         head: ["Role", "Can do", "Opens the backoffice"],
         rows: [

@@ -1,3 +1,4 @@
+import { SECOND_STEP_ROLE_FIELD } from "../secondStep/SecondStepModel";
 import { APIError } from "mzinga/errors";
 import type { CollectionConfig } from "mzinga/types";
 import { AccessUtils } from "../utils/AccessUtils";
@@ -120,7 +121,22 @@ const Roles: CollectionConfig = {
           return data;
         }
         if (operation === "update" && originalDoc?.builtIn) {
-          throw new APIError("Built-in roles can't be changed.", 403);
+          // Only whether it needs a second step at login: that isn't a right.
+          const changed = Object.keys(data).filter(
+            (field) =>
+              !["updatedAt", "createdAt", SECOND_STEP_ROLE_FIELD].includes(
+                field,
+              ) &&
+              JSON.stringify(data[field] ?? null) !==
+                JSON.stringify(originalDoc[field] ?? null),
+          );
+          if (changed.length) {
+            throw new APIError(
+              "Built-in roles can't be changed. Only whether they need a second step at login can.",
+              403,
+            );
+          }
+          return data;
         }
         if (operation === "create" && RolesRegistry.IsBuiltIn(data?.id)) {
           throw new APIError(`"${data.id}" is a built-in role.`, 409);
@@ -241,6 +257,16 @@ const Roles: CollectionConfig = {
           },
         },
       ],
+    },
+    {
+      name: SECOND_STEP_ROLE_FIELD,
+      label: "Needs a second step at login",
+      type: "checkbox",
+      defaultValue: false,
+      admin: {
+        description:
+          "People with this role also enter a code from their phone or email. Who has none yet sets it up at the next login. For people with a password in Mzinga; an external provider has its own setting. Can be changed on built-in roles too.",
+      },
     },
   ],
 };

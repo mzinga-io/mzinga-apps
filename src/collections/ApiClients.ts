@@ -8,10 +8,12 @@ import {
   ApiClientKeys,
   KEY_WRITE_CONTEXT,
 } from "../utils/ApiClientKeys";
+import type { McpLevel } from "../mcp/McpSettings";
 import { AccessUtils, Roles } from "../utils/AccessUtils";
 import { RolesUtils } from "../utils/RolesUtils";
 import { Slugs } from "./Slugs";
 import { HelpField, HelpInList } from "../components/HelpLink";
+import { RequireConfirmation } from "../privileged/PrivilegedAccess";
 
 const access = new AccessUtils();
 const never = () => false;
@@ -85,6 +87,8 @@ const revoke = async (req: PayloadRequest, res: Response) => {
       .json({ errors: [{ message: "Forbidden" }] });
     return;
   }
+  // Here too: any error below is told as "Not Found".
+  await RequireConfirmation(req.user);
   try {
     await req.payload.update({
       collection: API_CLIENTS_SLUG,
@@ -243,6 +247,23 @@ const ApiClients: CollectionConfig = {
           ],
         },
       ],
+    },
+    {
+      name: "mcpAccess",
+      label: "Access through MCP",
+      type: "select",
+      defaultValue: "none",
+      options: [
+        { value: "none", label: "None" },
+        { value: "read", label: "Read" },
+        { value: "content", label: "Read and change content" },
+        { value: "administration", label: "Everything, administration too" },
+      ] satisfies { value: McpLevel; label: string }[],
+      admin: {
+        position: "sidebar",
+        description:
+          "What an AI assistant may do with this key. The roles still apply: this can only reduce what they allow.",
+      },
     },
     {
       name: "enabled",

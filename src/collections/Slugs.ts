@@ -1,4 +1,5 @@
 import { ConfigLoader } from "../configs/ConfigLoader";
+import { ASSISTANTS_SLUG } from "../mcp/signin/SignInModel";
 import { PIPELINE_CREDENTIALS_SLUG } from "../pipelines/CredentialModel";
 import { PIPELINES_SLUG } from "../pipelines/PipelineModel";
 import { SCHEDULED_TASKS_SLUG } from "../scheduler/SchedulerConstants";
@@ -9,6 +10,7 @@ const Slugs = {
   Roles: "roles",
   ApiClients: "api-clients",
   AccessRules: "access-rules",
+  McpAssistants: ASSISTANTS_SLUG,
   Stories: "stories",
   Tags: "tags",
   Media: "media",

@@ -8,6 +8,42 @@ import { RolesUtils } from "../utils/RolesUtils";
 import { Media } from "./Media";
 import { Slugs } from "./Slugs";
 import { HelpField, HelpInList } from "../components/HelpLink";
+import { RefuseExpiredLogin, KeepOwnExpiry } from "../accounts/AccountExpiry";
+import { ACCOUNT_EXPIRY_FIELD } from "../accounts/AccountExpiryModel";
+import {
+  AskNewPassword,
+  ForgetMustChange,
+  ForgetMustChangeAfterReset,
+  SaveNewPassword,
+} from "../passwords/NewPassword";
+import {
+  ForgetPasswords,
+  NotePassword,
+  NotePasswordAfterReset,
+  RefuseUsedPassword,
+} from "../passwords/PasswordHistory";
+import { MUST_CHANGE_PASSWORD_FIELD } from "../passwords/PasswordModel";
+import {
+  PasswordRulesEndpoint,
+  RefuseWeakPassword,
+} from "../passwords/PasswordRules";
+import PasswordRulesField from "../components/fields/PasswordRulesField";
+import SecondStepField from "../components/fields/SecondStepField";
+import { SendPrivilegedCode } from "../privileged/PrivilegedAccess";
+import { PRIVILEGED_CODE_PATH } from "../privileged/PrivilegedModel";
+import SessionsField from "../components/fields/SessionsField";
+import {
+  EndSessionAtLogout,
+  ForgetSessions,
+  OpenSession,
+  RenewSession,
+  SessionEndpoints,
+} from "../sessions/Sessions";
+import {
+  AskSecondStep,
+  ForgetSecondStep,
+  SecondStepEndpoints,
+} from "../secondStep/SecondStep";
 const Env = ConfigLoader?.LoadEnv() || {};
 export const UserApiKeysEnabled = EnvUtils.GetAsBoolean(
   Env["PAYLOAD_PUBLIC_USER_API_KEYS_ENABLED"],
@@ -50,6 +86,12 @@ const UserApiKeyFields: Field[] = [
   },
 ];
 const collectionUtils = new CollectionUtils(Slugs.Users);
+const HasOwnPasswords = !EnvUtils.GetAsBoolean(
+  Env["PAYLOAD_PUBLIC_DISABLE_LOCAL_STRATEGY"],
+);
+// The browser has no use for the server's part.
+const isServer = typeof window === "undefined";
+const secondStep = HasOwnPasswords && isServer;
 const Users: CollectionConfig = {
   slug: Slugs.Users,
   auth: {
@@ -74,8 +116,83 @@ const Users: CollectionConfig = {
     // auto-created by SSO.
     admin: access.GetCanAccessAdminPanel,
   },
+  endpoints: isServer
+    ? [
+        {
+          path: PRIVILEGED_CODE_PATH,
+          method: "post",
+          handler: SendPrivilegedCode,
+        },
+        ...SessionEndpoints,
+        ...(secondStep ? [PasswordRulesEndpoint, ...SecondStepEndpoints] : []),
+      ]
+    : [],
+  hooks: isServer
+    ? {
+        // The expiry first: nobody sets up a second step for a closed account.
+        // The new password is checked before the code is asked for, which works
+        // only once, and saved after it.
+        beforeLogin: [
+          RefuseExpiredLogin,
+          ...(secondStep
+            ? [AskNewPassword, AskSecondStep, SaveNewPassword]
+            : []),
+        ],
+        ...(secondStep
+          ? {
+              beforeValidate: [RefuseWeakPassword, RefuseUsedPassword],
+              afterChange: [NotePassword],
+              afterAuthEvent: [
+                ForgetMustChangeAfterReset,
+                NotePasswordAfterReset,
+              ],
+            }
+          : {}),
+        afterLogin: [OpenSession],
+        afterRefresh: [RenewSession],
+        afterLogout: [EndSessionAtLogout],
+        afterDelete: [
+          ForgetSessions,
+          ...(secondStep ? [ForgetSecondStep, ForgetPasswords] : []),
+        ],
+      }
+    : {},
   fields: [
     HelpField("users"),
+    ...(HasOwnPasswords
+      ? [
+          {
+            name: "passwordRules",
+            type: "ui",
+            admin: { components: { Field: PasswordRulesField } },
+          } as Field,
+          {
+            name: MUST_CHANGE_PASSWORD_FIELD,
+            label: "Must change the password at the next login",
+            type: "checkbox",
+            defaultValue: false,
+            access: {
+              create: access.GetIsAdminFieldLevelAccess,
+              update: access.GetIsAdminFieldLevelAccess,
+            },
+            hooks: isServer ? { beforeChange: [ForgetMustChange] } : {},
+            admin: {
+              description:
+                "For a password that you choose for somebody else: it works for one login, which asks for a new one. Mzinga then clears this by itself. It doesn't end open sessions.",
+            },
+          } as Field,
+          {
+            name: "secondStep",
+            type: "ui",
+            admin: { components: { Field: SecondStepField } },
+          } as Field,
+        ]
+      : []),
+    {
+      name: "sessions",
+      type: "ui",
+      admin: { components: { Field: SessionsField } },
+    },
     // Only with user API keys on: without useAPIKey, core adds no key
     // fields and these would become plain fields.
     ...(UserApiKeysEnabled ? UserApiKeyFields : []),
@@ -84,6 +201,22 @@ const Users: CollectionConfig = {
       type: "email",
       admin: {
         readOnly: true,
+      },
+    },
+    {
+      name: ACCOUNT_EXPIRY_FIELD,
+      label: "Account expires",
+      type: "date",
+      access: {
+        create: access.GetIsAdminFieldLevelAccess,
+        update: access.GetIsAdminFieldLevelAccess,
+      },
+      hooks: isServer ? { beforeChange: [KeepOwnExpiry] } : {},
+      admin: {
+        position: "sidebar",
+        date: { pickerAppearance: "dayAndTime" },
+        description:
+          "From then on, this person can't use Mzinga: no login, no API key, no open session. Nothing is deleted. A later date, or none, lets them in again with the same password and key.",
       },
     },
     {
@@ -186,6 +319,8 @@ export interface User {
   resetPasswordExpiration?: string;
   loginAttempts?: number;
   lockUntil?: string;
+  accountExpiresAt?: string;
+  mustChangePassword?: boolean;
   createdAt: string;
   updatedAt: string;
 }

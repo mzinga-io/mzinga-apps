@@ -18,6 +18,7 @@ import { SlugUtils } from "../utils/SlugUtils";
 import { CollectionSlugField } from "../fields/CollectionSlugField";
 import { RefreshWithChange } from "../utils/TransactionUtils";
 import { HelpField, HelpInList } from "../components/HelpLink";
+import { SendQuestion } from "../privileged/PrivilegedModel";
 
 const access = new AccessUtils();
 
@@ -158,9 +159,21 @@ export const ValidateAccessRule = async (
   return errors;
 };
 
-const cellsDiffer = (a: any, b: any) =>
-  a?.result !== b?.result ||
-  JSON.stringify(a?.where) !== JSON.stringify(b?.where);
+/**
+ * Filters can hold the time they were made at ("published until now"): a time
+ * from this preview is the same in both matrices.
+ */
+const filterOf = (cell: any, since: number) =>
+  JSON.stringify(cell?.where, (_key, value) => {
+    const time =
+      typeof value === "string" && /^\d{4}-\d{2}-\d{2}T/.test(value)
+        ? Date.parse(value)
+        : NaN;
+    return time >= since && time <= Date.now() ? "now" : value;
+  });
+
+const cellsDiffer = (a: any, b: any, since: number) =>
+  a?.result !== b?.result || filterOf(a, since) !== filterOf(b, since);
 
 /**
  * POST /api/access-rules/preview { ...rule, id? }
@@ -168,7 +181,7 @@ const cellsDiffer = (a: any, b: any) =>
  * and with the draft (replacing the saved rule with the same id), and the
  * cells that change. Nothing is saved.
  */
-const preview = async (req: PayloadRequest, res: Response) => {
+export const PreviewAccessRule = async (req: PayloadRequest, res: Response) => {
   noStore(res);
   if (!isAdmin(req)) {
     fail(res, req.user ? 403 : 401, "Forbidden");
@@ -190,6 +203,7 @@ const preview = async (req: PayloadRequest, res: Response) => {
     ...(draft.enabled === false ? [] : [{ ...(draft as AccessRule), id }]),
   ];
   const options = { collection: draft.collectionSlug as string };
+  const since = Date.now();
   const before = await PermissionsMatrix.Compute(req, {
     ...options,
     rules: current,
@@ -204,7 +218,7 @@ const preview = async (req: PayloadRequest, res: Response) => {
   for (const [operation, row] of Object.entries(a?.operations || {})) {
     for (const [caller, cell] of Object.entries(row)) {
       const old = (b?.operations as any)?.[operation]?.[caller];
-      if (cellsDiffer(old, cell)) {
+      if (cellsDiffer(old, cell, since)) {
         changes.push({ operation, caller, before: old, after: cell });
       }
     }
@@ -214,7 +228,7 @@ const preview = async (req: PayloadRequest, res: Response) => {
     for (const [operation, row] of Object.entries(field.operations)) {
       for (const [caller, cell] of Object.entries(row)) {
         const old = (oldField?.operations as any)?.[operation]?.[caller];
-        if (cellsDiffer(old, cell)) {
+        if (cellsDiffer(old, cell, since)) {
           changes.push({
             field: field.path,
             operation,
@@ -380,6 +394,9 @@ const withErrors =
     try {
       await handler(req, res);
     } catch (error) {
+      if (SendQuestion(res, error)) {
+        return;
+      }
       MZingaLogger.Instance?.error(
         `[ACCESS-RULES] ${req.method} ${req.path}: ${error}`,
       );
@@ -426,7 +443,11 @@ const AccessRules: CollectionConfig = {
       method: "post",
       handler: withErrors(importRules) as any,
     },
-    { path: "/preview", method: "post", handler: withErrors(preview) as any },
+    {
+      path: "/preview",
+      method: "post",
+      handler: withErrors(PreviewAccessRule) as any,
+    },
   ],
   hooks: {
     beforeValidate: [

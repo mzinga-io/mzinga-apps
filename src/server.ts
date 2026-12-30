@@ -17,7 +17,6 @@ import payloadPkg from "mzinga/package.json";
 import { PayloadRequest } from "mzinga/types";
 import path from "path";
 import vm from "vm";
-import { RegisterApiDocs } from "./apiDocs/ApiDocs";
 import { RegisterConfigRoutes } from "./endpoints/configRoutes";
 import type { OutboxRelay } from "./events/outbox/OutboxRelay";
 import type { TaskScheduler } from "./scheduler/TaskScheduler";
@@ -34,6 +33,7 @@ import { KESTRA_UI_PATH } from "./pipelines/ui/KestraUiAccess";
 import { Outbox } from "./events/outbox/OutboxStore";
 import { StartOutbox } from "./events/outbox/StartOutbox";
 import { StartAudit } from "./audit/StartAudit";
+import { StartPasswords } from "./passwords/StartPasswords";
 import {
   CustomEntitiesSync,
   CustomEntitiesSyncInterval,
@@ -57,6 +57,8 @@ import {
 } from "./upgrade/StartLegacyMigrations";
 import { MonacoLanguageFiles } from "./utils/MonacoLanguageFiles";
 import { RunExclusive } from "./upgrade/LegacyMigrations";
+import { RegisterSignInMetadata } from "./mcp/signin/SignInMetadata";
+import { McpSettings } from "./mcp/McpSettings";
 import { messageBusService } from "./messageBusService";
 import { DBUtils } from "./utils/DBUtils";
 import { DatabaseReady, type PingableDatabase } from "./utils/DatabaseReady";
@@ -159,6 +161,9 @@ if (ServeModes.ServesAdmin(serveMode)) {
   app.use("/monaco-editor", express.static(monacoDir));
   HelpRoutes().forEach(([path, handler]) => app.get(path, handler));
   app.get(JSONATA_HELP_PATH, JsonataHelpPage());
+  if (McpSettings.IsOn(serveMode, process.env)) {
+    RegisterSignInMetadata(app, () => payload.config);
+  }
   app.use(
     `/${envConfigFileName}`,
     express.static(envConfigPath, {
@@ -320,6 +325,7 @@ const start = async () => {
         // First: every change writes to the audit log, and fails while its
         // indexes are being created. Never throws.
         await StartAudit(payload);
+        await StartPasswords(payload);
       }
       try {
         await RolesRegistry.Start(payload, process.env as any);
@@ -405,6 +411,9 @@ const start = async () => {
     OIDCRoutes(app);
   }
   if (ServeModes.ServesAdmin(serveMode)) {
+    // Loaded here, not at the top: it needs the collections, which can only be
+    // loaded once core has read the configuration (it takes care of the styles).
+    const { RegisterApiDocs } = await import("./apiDocs/ApiDocs");
     RegisterApiDocs(app, payload);
     if (ArePipelinesEnabled(process.env)) {
       // Not at the top: it reads the collections, which need Mzinga's configuration.

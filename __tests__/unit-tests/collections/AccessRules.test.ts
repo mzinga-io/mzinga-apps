@@ -305,6 +305,51 @@ describe("collections", () => {
         expect(payload.create).not.toHaveBeenCalled();
       });
 
+      it("doesn't take the time in a filter for a change", async () => {
+        CollectionCatalog.SetBuiltIn(["stories"]);
+        const payload: any = payloadWith();
+        const stories = payload.config.collections.find(
+          (c: any) => c.slug === "stories",
+        );
+        payload.config = {
+          ...payload.config,
+          collections: [
+            {
+              ...stories,
+              access: {
+                ...stories.access,
+                read: () => ({
+                  publishDate: {
+                    less_than: new Date(Date.now()).toISOString(),
+                  },
+                }),
+              },
+            },
+          ],
+        };
+        const now = jest.spyOn(Date, "now");
+        let clock = 1_800_000_000_000;
+        now.mockImplementation(() => (clock += 1));
+        const res = response();
+        await endpoint("/preview")(
+          {
+            user: admin,
+            payload,
+            body: {
+              ...denyPublicSummary,
+              field: null,
+              operation: "create",
+              roles: [],
+            },
+          },
+          res,
+        );
+        now.mockRestore();
+        const { changes } = res.json.mock.calls[0][0];
+        expect(changes.length).toBeGreaterThan(0);
+        expect(changes.filter((c) => c.operation === "read")).toEqual([]);
+      });
+
       it("refuses an invalid preview", async () => {
         const res = response();
         await endpoint("/preview")(

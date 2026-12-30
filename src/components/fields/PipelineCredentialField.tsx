@@ -9,6 +9,7 @@ import { useConfig } from "mzinga/components/utilities";
 import ReactSelect from "mzinga/dist/admin/components/elements/ReactSelect";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
+  AddressOf,
   CredentialDoc,
   CredentialMismatch,
   CredentialUse,
@@ -16,6 +17,7 @@ import {
   PIPELINE_CREDENTIALS_SLUG,
 } from "../../pipelines/CredentialModel";
 import { ConnectorUrl } from "../../pipelines/connectors";
+import { CONNECT_PATH } from "../../pipelines/setup/SetupGuides";
 
 type Props = {
   path?: string;
@@ -66,13 +68,14 @@ const PipelineCredentialField: React.FC<Props> = (props) => {
   const triggerType = useFormFields(
     ([fields]) => fields[sibling("type")]?.value as string,
   );
-  // Of a work tool, the default address when none is given.
-  const url = useFormFields(([fields]) =>
-    ConnectorUrl({
-      system: fields[sibling("system")]?.value,
-      url: fields[sibling("url")]?.value,
-    }),
+  const system = useFormFields(
+    ([fields]) => fields[sibling("system")]?.value as string,
   );
+  const ownUrl = useFormFields(
+    ([fields]) => fields[sibling("url")]?.value as string,
+  );
+  // Of a work tool, the default address when none is given.
+  const url = ConnectorUrl({ system, url: ownUrl });
   const bucket = useFormFields(
     ([fields]) => fields[sibling("bucket")]?.value as string,
   );
@@ -129,7 +132,7 @@ const PipelineCredentialField: React.FC<Props> = (props) => {
         {
           name: credential.name,
           kind,
-          url,
+          url: system ? AddressOf({ system, url: ownUrl }, credential) : url,
           bucket,
           lake,
           field: name,
@@ -162,7 +165,18 @@ const PipelineCredentialField: React.FC<Props> = (props) => {
                       : "No credential names models. Add them to a credential, or make a new one."
                 : null,
     };
-  }, [bucket, credentials, custom?.optional, kind, lakeStep, name, url, value]);
+  }, [
+    bucket,
+    credentials,
+    custom?.optional,
+    kind,
+    lakeStep,
+    name,
+    ownUrl,
+    system,
+    url,
+    value,
+  ]);
 
   return (
     <div
@@ -196,11 +210,16 @@ const PipelineCredentialField: React.FC<Props> = (props) => {
       )}
       <FieldDescription value={value} description={admin?.description} />{" "}
       <a
-        href={`${config.routes.admin}/collections/${PIPELINE_CREDENTIALS_SLUG}/create`}
+        href={
+          kind === "http"
+            ? `${config.routes.admin}${CONNECT_PATH}`
+            : `${config.routes.admin}/collections/${PIPELINE_CREDENTIALS_SLUG}/create`
+        }
         target="_blank"
         rel="noreferrer"
       >
-        New credential (opens in a new tab)
+        {kind === "http" ? "Connect a system" : "New credential"} (opens in a
+        new tab)
       </a>
     </div>
   );

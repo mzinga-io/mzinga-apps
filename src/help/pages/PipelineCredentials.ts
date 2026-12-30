@@ -85,7 +85,7 @@ export const TOOL_GUIDES: ToolGuide[] = [
       "**`401`:** the email address isn't the one of the account that made the token, or the token has expired.",
       "**An empty list or `404`:** the account doesn't have access to the project.",
       "**A token with scopes,** or one of a service account, needs another address: `https://api.atlassian.com/ex/jira/<cloud ID>`, with `api.atlassian.com` under **Servers**. Your cloud ID is at `https://example.atlassian.net/_edge/tenant_info`.",
-      "**Jira on your own server** (Data Center): use the step **API call** with a personal access token as **Bearer token**.",
+      "**Jira on your own server** (Data Center): choose **Jira, on your own server** under **System**, with a personal access token. To search for issues, use the step **API call**: the search of the work tool is only for Jira in the cloud.",
     ],
   },
   {
@@ -126,7 +126,7 @@ export const TOOL_GUIDES: ToolGuide[] = [
       "**`404`, although the repository exists:** the token doesn't have this repository, the resource owner is wrong, or the organization hasn't approved it yet.",
       "**`403` when writing:** the permission is only **Read-only**.",
       "**`github.com` under Servers** is wrong: the API is at `api.github.com`.",
-      "**GitHub Enterprise Server:** the address of the step is `https://github.example.com/api/v3`, and **Servers** has `github.example.com`.",
+      "**GitHub Enterprise Server:** the address is `https://github.example.com/api/v3`, in the step or in the credential under **Address of the system**, and **Servers** has `github.example.com`.",
     ],
   },
   {
@@ -154,7 +154,7 @@ export const TOOL_GUIDES: ToolGuide[] = [
       token: "The token, which usually begins with `glpat-`",
     },
     address:
-      "Leave it empty for gitlab.com. Your own server: `https://gitlab.example.com`",
+      "Leave it empty for gitlab.com. Your own server: `https://gitlab.example.com`, here or in the credential under **Address of the system**",
     check: {
       system: "gitlab",
       operation: "listIssues",
@@ -294,8 +294,8 @@ export const TOOL_GUIDES: ToolGuide[] = [
     intro:
       "You create a workflow in the channel. Its address has a secret part, `sig`, which goes into the credential.",
     get: [
-      "In Teams, click the three dots next to the channel, then **Workflows**.",
-      "Choose the template that **posts to a channel when a webhook request is received**, check team and channel, and create it.",
+      "In Teams, click the three dots next to the channel, then **Workflows**. If it isn't there, click **Apps** and search for `Workflows`.",
+      "Search for `webhook` and choose **Send webhook alerts to a channel**, not one of those from specific people or from people in an org. Check team and channel, and click **Save**.",
       "Copy the address that Teams shows at the end.",
       "**Split the address in two.** It looks like this: `https://<server>/…?api-version=…&sp=…&sv=1.0&sig=AbC123`. Everything **before** `&sig=` is the address for the step. What comes **after** `sig=` is the key.",
       "If the key has a `%` in it, replace `%2B` by `+`, `%2F` by `/` and `%3D` by `=`.",
@@ -303,7 +303,7 @@ export const TOOL_GUIDES: ToolGuide[] = [
     credential: {
       name: "teams-channel",
       type: "api-key",
-      hosts: ["example.westeurope.logic.azure.com"],
+      hosts: ["example.environment.api.powerplatform.com"],
       apiKey: "[SIG]",
       sendIn: "query",
       sendName: "sig",
@@ -314,7 +314,7 @@ export const TOOL_GUIDES: ToolGuide[] = [
       apiKey: "What comes after `sig=`",
       sendPrefix: "Leave it empty",
     },
-    url: "https://example.westeurope.logic.azure.com/workflows/0123456789abcdef/triggers/manual/paths/invoke?api-version=2016-06-01",
+    url: "https://example.environment.api.powerplatform.com/powerautomate/automations/direct/workflows/0123456789abcdef/triggers/manual/paths/invoke?api-version=1",
     address: "The address of the workflow **up to, but without** `&sig=`",
     check: {
       system: "teamsSend",
@@ -326,7 +326,7 @@ export const TOOL_GUIDES: ToolGuide[] = [
     mistakes: [
       "**“The part after sig= is a secret”:** you pasted the whole address into the step.",
       "**`401` or `403`:** the key isn't complete, or still has a `%` in it.",
-      "**It stops one day:** the workflow belongs to a person. Add a second owner.",
+      "**It stops one day:** the workflow belongs to a person. Add a second owner. Addresses with `logic.azure.com` ended in November 2025: copy the new one from the workflow.",
     ],
   },
   {
@@ -785,11 +785,13 @@ export const PIPELINE_CREDENTIALS_HELP: HelpContent = {
     {
       id: "steps",
       title: "Create a credential, step by step",
+      intro:
+        "For **Jira, Azure DevOps, GitHub, GitLab, Microsoft Teams and Slack** you don't need this page: click **Connect a system step by step** above the list of credentials. It shows every click, tests the sign-in and fills in the form for you. On your own server, or with settings of your own, choose it under **System** in the form. For other systems:",
       steps: [
         "**Find your system** in the list of contents above and create the key or token as it says there. For another system, start with **Which type do I need?**",
         "**Click Create New,** enter a **name** such as `jira`, and choose the **type**. Neither can be changed later.",
         "**Fill in Servers:** the only servers to which the secret may be sent, such as `api.example.com`. `*.example.com` means every name below it. Write only the name, without `https://` and without a path.",
-        "**Enter the secret and save.** It can't be read back, only replaced. Kestra restarts, which takes about a minute.",
+        "**Enter the secret and save.** It can't be read back, only replaced. Kestra restarts, which takes about a minute. When someone else has the secret, choose **Add the secret later**: they open the credential and enter it. Until then, no pipeline that uses it can be enabled.",
         "**Choose the credential** in a step, publication or trigger of a pipeline.",
         "**Test it** with a step that only reads, and look at the result under **Runs**.",
       ],

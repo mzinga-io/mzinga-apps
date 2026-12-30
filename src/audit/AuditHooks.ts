@@ -1,9 +1,11 @@
+import { ACCOUNT_EXPIRY_FIELD } from "../accounts/AccountExpiryModel";
 import type { CollectionConfig } from "mzinga/types";
 import { Slugs } from "../collections/Slugs";
 import { DefinitionChanges } from "../customizations/DefinitionDiff";
 import {
   AUDIT_ACTION_CONTEXT,
   AUDIT_DETAILS_CONTEXT,
+  AUDIT_OWN_PASSWORD_CONTEXT,
   AUDIT_LOG_SLUG,
   Diff,
   RecordAudit,
@@ -65,13 +67,20 @@ const ACCOUNT_STATE_FIELDS = [
   "_verificationToken",
 ];
 
-const ACCOUNT_RIGHTS_FIELDS = new Set(["roles", "apiKey", "enableAPIKey"]);
+const ACCOUNT_RIGHTS_FIELDS = new Set([
+  "roles",
+  "apiKey",
+  "enableAPIKey",
+  ACCOUNT_EXPIRY_FIELD,
+]);
 
 /** Administration collections (decision AO1): recorded with values. */
 export const AuditedCollections = (): Record<string, AuditSettings> => ({
   [Slugs.Roles]: {},
   [Slugs.ApiClients]: {},
   [Slugs.AccessRules]: {},
+  // Which assistant works for whom.
+  [Slugs.McpAssistants]: {},
   [Slugs.EventSubscriptions]: {},
   [Slugs.AdminDBIndexes]: {},
   [Slugs.Pipelines]: {},
@@ -86,7 +95,7 @@ export const AuditedCollections = (): Record<string, AuditSettings> => ({
   },
   // Accounts and their rights are administration, a new phone number isn't.
   [Slugs.Users]: {
-    values: ["roles", "enableAPIKey"],
+    values: ["roles", "enableAPIKey", ACCOUNT_EXPIRY_FIELD],
     administration: (operation, changes) =>
       operation !== "update" ||
       changes.some(({ field }) => ACCOUNT_RIGHTS_FIELDS.has(field)),
@@ -168,6 +177,14 @@ export const NotePassword = ({ data, operation, originalDoc, req }: any) => {
   return data;
 };
 
+/** The person who sets a new password at login isn't `req.user` yet. */
+const atLogin = (slug: string, args: any) =>
+  fromContext(args, AUDIT_OWN_PASSWORD_CONTEXT)
+    ? {
+        user: { id: args.doc.id, email: args.doc.email, collection: slug },
+      }
+    : {};
+
 const RecordPassword = async (slug: string, args: any) => {
   const { doc, req } = args;
   const ids: Set<string> | undefined = req?.context?.[PASSWORDS_CONTEXT];
@@ -175,7 +192,8 @@ const RecordPassword = async (slug: string, args: any) => {
     return;
   }
   const own =
-    req.user?.collection === slug && String(req.user.id) === String(doc.id);
+    "user" in atLogin(slug, args) ||
+    (req.user?.collection === slug && String(req.user.id) === String(doc.id));
   await RecordAudit(
     req.payload,
     {
@@ -185,7 +203,11 @@ const RecordPassword = async (slug: string, args: any) => {
       // Setting someone else's password is administration.
       administration: !own,
     },
-    { req, context: args.context },
+    {
+      req,
+      context: args.context,
+      ...atLogin(slug, args),
+    },
   );
 };
 
@@ -214,7 +236,7 @@ export const CreateAfterChange =
               : changes,
           details: MergeDetails(args, settings.details?.(before, doc)),
         },
-        { req, context: args.context },
+        { req, context: args.context, ...atLogin(slug, args) },
       );
     }
     await RecordPassword(slug, args);

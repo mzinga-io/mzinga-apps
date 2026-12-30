@@ -13,7 +13,16 @@ import {
 import { LoadPendingRestarts } from "../customizations/RestartStatus";
 import { LoadAliveInstances } from "../operations/InstanceHeartbeat";
 import { MZingaLogger } from "../utils/MZingaLogger";
-import { Fail, MANAGEMENT_PREFIX, RequireAdmin } from "./ManagementApi";
+import {
+  NotePrivileged,
+  RequireConfirmation,
+} from "../privileged/PrivilegedAccess";
+import {
+  Fail,
+  MANAGEMENT_PREFIX,
+  RequireAdmin,
+  SendError,
+} from "./ManagementApi";
 
 export type RestartOutcome =
   | { supported: false }
@@ -110,8 +119,17 @@ export const SendRestartOutcome = (res: Response, outcome: RestartOutcome) => {
 export const restartInstances = async (req: PayloadRequest, res: Response) => {
   if (!RequireAdmin(req, res)) return;
   try {
-    SendRestartOutcome(res, await RequestRestart(req, "management-api"));
+    await RequireConfirmation(req.user);
+    const outcome = await RequestRestart(req, "management-api");
+    if (outcome.supported) {
+      NotePrivileged("Restarted Mzinga");
+    }
+    SendRestartOutcome(res, outcome);
   } catch (error) {
+    if ((error as any)?.status < 500) {
+      SendError(req, res, error);
+      return;
+    }
     MZingaLogger.Instance?.error(
       `[RESTART] ${(error as Error)?.stack || error}`,
     );

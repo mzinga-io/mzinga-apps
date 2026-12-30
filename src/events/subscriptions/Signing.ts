@@ -17,7 +17,8 @@ import type { StoredSecret } from "./SubscriptionModel";
  *   once and stores them encrypted with AES-256-GCM. The key comes from
  *   `MZINGA_SECRETS_KEY`: `<base64 32 bytes>` or `<id>:<base64>[,<id>:<base64>...]`
  *   (the first encrypts, all decrypt, so the key can be rotated). Without
- *   it, a key derived from PAYLOAD_SECRET is used (id `payload`).
+ *   it, a key derived from PAYLOAD_SECRET is used (id `payload`), which goes
+ *   on decrypting after it is set.
  */
 export const SECRET_PREFIX = "whsec_";
 const SECRET_BYTES = 32;
@@ -31,36 +32,37 @@ const KeyFrom = (value: string): Buffer => {
     : createHash("sha256").update(value, "utf8").digest();
 };
 
-/** The configured keys, current first. */
+/**
+ * The configured keys, current first. The one derived from PAYLOAD_SECRET
+ * comes last: with MZINGA_SECRETS_KEY it only reads what was stored before
+ * that was set.
+ */
 export const SecretKeys = (env: Record<string, unknown>): SecretKey[] => {
-  const raw = String(env.MZINGA_SECRETS_KEY ?? "").trim();
-  if (raw) {
-    return raw
-      .split(",")
-      .map((part) => part.trim())
-      .filter(Boolean)
-      .map((part, index) => {
-        const separator = part.indexOf(":");
-        return separator > 0
-          ? {
-              id: part.slice(0, separator),
-              key: KeyFrom(part.slice(separator + 1)),
-            }
-          : { id: `k${index + 1}`, key: KeyFrom(part) };
-      });
-  }
-  const fallback = String(env.PAYLOAD_SECRET ?? "");
-  if (!fallback) {
-    return [];
-  }
-  return [
-    {
-      id: "payload",
-      key: createHash("sha256")
-        .update(`mzinga-secrets:${fallback}`, "utf8")
-        .digest(),
-    },
-  ];
+  const configured = String(env.MZINGA_SECRETS_KEY ?? "")
+    .split(",")
+    .map((part) => part.trim())
+    .filter(Boolean)
+    .map((part, index) => {
+      const separator = part.indexOf(":");
+      return separator > 0
+        ? {
+            id: part.slice(0, separator),
+            key: KeyFrom(part.slice(separator + 1)),
+          }
+        : { id: `k${index + 1}`, key: KeyFrom(part) };
+    });
+  const secret = String(env.PAYLOAD_SECRET ?? "");
+  return secret
+    ? [
+        ...configured,
+        {
+          id: "payload",
+          key: createHash("sha256")
+            .update(`mzinga-secrets:${secret}`, "utf8")
+            .digest(),
+        },
+      ]
+    : configured;
 };
 
 export const GenerateSigningSecret = (): string =>

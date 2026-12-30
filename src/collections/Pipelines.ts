@@ -306,7 +306,11 @@ export const KeepStateOnRestore: CollectionAfterChangeHook = async ({
   if (UsesAdministrationCollection(doc) && !canUseAdministration(req.user)) {
     throw new APIError(ADMIN_ONLY, httpStatus.FORBIDDEN);
   }
-  const problems = await CredentialProblems(doc, previousDoc, req);
+  const problems = await CredentialProblems(
+    { ...doc, enabled: previousDoc.enabled },
+    previousDoc,
+    req,
+  );
   if (problems.length) {
     throw new ValidationError(problems);
   }
@@ -677,9 +681,13 @@ const connectorFields: Field[] = [
     label: "Address",
     type: "text",
     validate: ((value: unknown, { siblingData }: any) =>
-      !value && ConnectorOf(siblingData)?.defaultUrl
+      !value &&
+      (ConnectorOf(siblingData)?.defaultUrl || siblingData?.credential)
         ? true
         : ValidateHttpUrl(value)) as any,
+    admin: {
+      description: "Leave it empty when the credential has the address.",
+    },
   },
   credentialField("http", false, "How to sign in to the system."),
   {

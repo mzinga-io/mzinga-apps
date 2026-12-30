@@ -22,6 +22,8 @@ import {
   CredentialDoc,
   CredentialType,
   HasAiAddress,
+  IsHostAllowed,
+  IsWaitingForSecret,
   NeedsAdminForAddress,
   NeedsAdminForStorage,
   NewInternalServers,
@@ -46,6 +48,22 @@ import {
   ValidateTokenPath,
 } from "../pipelines/CredentialModel";
 import { CredentialStore } from "../pipelines/CredentialStore";
+import {
+  CONNECT_ENDPOINT,
+  TESTED_CONTEXT,
+} from "../pipelines/setup/ConnectEndpoint";
+import {
+  SetupGuideOf,
+  ValidateGuideAnswers,
+} from "../pipelines/setup/SetupGuides";
+import {
+  MANUAL_SYSTEMS,
+  ManualSystemOf,
+} from "../pipelines/setup/ManualSystems";
+import CredentialSystemField from "../components/fields/CredentialSystemField";
+import ConnectSystemLink, {
+  ConnectSystemField,
+} from "../components/ConnectSystemLink";
 import {
   FindKestraExpressions,
   FixedUrlProblem,
@@ -93,6 +111,23 @@ const store = async (changes: Record<string, string | null>) => {
   }
 };
 
+/** With only the address of the system, its server is the one to send to. */
+const FillHosts = (
+  data: Record<string, any>,
+  type: CredentialType,
+  existing?: CredentialDoc,
+) => {
+  const address = data.systemAddress ?? existing?.systemAddress;
+  if (
+    UsesField(type, "hosts") &&
+    !(data.hosts === undefined ? existing?.hosts : data.hosts)?.length &&
+    address &&
+    signInUrl(address) === true
+  ) {
+    data.hosts = [new URL(address).hostname];
+  }
+};
+
 /**
  * Takes the secret values out before anything else sees the document: they
  * are never stored in the database (K7).
@@ -114,6 +149,7 @@ export const TakeCredentialSecrets: CollectionBeforeValidateHook = ({
       )
     : [];
   const type = (existing?.type ?? data.type) as CredentialType;
+  FillHosts(data, type, existing);
   const taken = TakeSecrets(data, existing);
   const problems = [
     ...fixed.map((field) => ({
@@ -174,6 +210,12 @@ export const TakeCredentialSecrets: CollectionBeforeValidateHook = ({
     secretsUpdatedAt: changed
       ? new Date().toISOString()
       : ((existing?.secretsUpdatedAt as string) ?? null),
+    // Of the secret that is there now, so a new one without a test clears it.
+    testedAt: req.context[TESTED_CONTEXT]
+      ? new Date().toISOString()
+      : changed
+        ? null
+        : ((existing?.testedAt as string) ?? null),
   };
 };
 
@@ -268,6 +310,11 @@ const typeIs =
   (_: unknown, siblingData: any): boolean =>
     types.includes(siblingData?.type);
 
+/** Whoever follows the guide brings it back together with the secret. */
+const isStillToCome = (value: any, data: any): boolean =>
+  Boolean(data?.guide && data.secretLater) &&
+  (value === undefined || value === null || !value.length);
+
 /** A field some types use: shown and checked only for those. */
 const plain = (
   field: Record<string, any> & { name: string },
@@ -279,7 +326,8 @@ const plain = (
     ...(validate
       ? {
           validate: (value: unknown, { siblingData }: any) =>
-            UsesField(siblingData?.type, field.name)
+            UsesField(siblingData?.type, field.name) &&
+            !isStillToCome(value, siblingData)
               ? validate(value, siblingData)
               : true,
         }
@@ -430,9 +478,17 @@ const PipelineCredentials: CollectionConfig = {
   slug: PIPELINE_CREDENTIALS_SLUG,
   labels: { singular: "Pipeline credential", plural: "Pipeline credentials" },
   admin: {
-    components: { BeforeListTable: [HelpInList("pipeline-credentials")] },
+    components: {
+      BeforeListTable: [ConnectSystemLink, HelpInList("pipeline-credentials")],
+    },
     useAsTitle: "name",
-    defaultColumns: ["name", "type", "owner", "secretsUpdatedAt"],
+    defaultColumns: [
+      "name",
+      "type",
+      "owner",
+      "missingSecrets",
+      "secretsUpdatedAt",
+    ],
     group: "Pipelines",
     description:
       "How pipelines sign in to other systems. Saving a secret restarts Kestra, which takes about a minute.",
@@ -450,8 +506,20 @@ const PipelineCredentials: CollectionConfig = {
     beforeDelete: [RefuseWhenUsed],
     afterDelete: [RemoveCredentialSecrets],
   },
+  endpoints: [CONNECT_ENDPOINT],
   fields: [
     HelpField("pipeline-credentials"),
+    {
+      name: "guide",
+      label: "Guided setup",
+      type: "text",
+      validate: ((value: unknown, { siblingData }: any) =>
+        !value || SetupGuideOf(value)?.type === siblingData?.type
+          ? true
+          : "There is no such guide for this type.") as any,
+      // Shows the way to the steps, not the value.
+      admin: { components: { Field: ConnectSystemField } },
+    },
     {
       name: "name",
       type: "text",
@@ -482,6 +550,18 @@ const PipelineCredentials: CollectionConfig = {
       },
     },
     {
+      name: "system",
+      type: "text",
+      validate: ((value: unknown) =>
+        !value || ManualSystemOf(value)
+          ? true
+          : `Use one of: ${MANUAL_SYSTEMS.map(({ id }) => id).join(", ")}.`) as any,
+      admin: {
+        components: { Field: CredentialSystemField },
+        condition: (data) => !data?.guide,
+      },
+    },
+    {
       name: "type",
       type: "select",
       required: true,
@@ -506,6 +586,17 @@ const PipelineCredentials: CollectionConfig = {
         trino: "Trino",
       } satisfies Record<CredentialType, string>),
       admin: { description: "It can't be changed later." },
+    },
+    {
+      name: "secretLater",
+      label: "Add the secret later",
+      type: "checkbox",
+      defaultValue: false,
+      admin: {
+        description:
+          "Saves the credential without its secret, so that someone else can enter it. Pipelines can name it, but can't be enabled before.",
+        condition: (data) => !data?.id || IsWaitingForSecret(data as any),
+      },
     },
     plain(
       {
@@ -709,6 +800,26 @@ const PipelineCredentials: CollectionConfig = {
       (value, data) =>
         value || data?.datasets?.length ? ValidateQueryResults(value) : true,
     ),
+    {
+      name: "systemAddress",
+      label: "Address of the system",
+      type: "text",
+      validate: ((value: unknown, { siblingData }: any) =>
+        !value || !UsesField(siblingData?.type, "hosts")
+          ? true
+          : signInUrl(value) !== true
+            ? signInUrl(value)
+            : // Without servers, the one of this address is taken.
+              !siblingData?.hosts?.length ||
+                IsHostAllowed(String(value), siblingData.hosts)
+              ? true
+              : "It must be on one of the servers of this credential.") as any,
+      admin: {
+        description:
+          "Optional, for example https://gitlab.example.com. A step of the type Work tool uses it when its own address is empty.",
+        condition: typeUses("hosts"),
+      },
+    },
     plain(
       {
         name: "hosts",
@@ -716,10 +827,13 @@ const PipelineCredentials: CollectionConfig = {
         hasMany: true,
         admin: {
           description:
-            "The only servers this credential is sent to: api.example.com, or *.example.com for every name below it.",
+            "The only servers this credential is sent to: api.example.com, or *.example.com for every name below it. Empty: the server of the address above.",
         },
       },
-      allowedServers(ValidateHosts),
+      (value, data) =>
+        !value?.length && data?.systemAddress
+          ? true
+          : allowedServers(ValidateHosts)(value),
     ),
     plain(
       {
@@ -931,6 +1045,26 @@ const PipelineCredentials: CollectionConfig = {
         : "Use an email address.",
     ),
     {
+      name: "guideAnswers",
+      type: "json",
+      validate: ((value: unknown, { siblingData }: any) =>
+        ValidateGuideAnswers(value, siblingData?.guide)) as any,
+      admin: { disabled: true },
+    },
+    {
+      name: "missingSecrets",
+      label: "Waiting for",
+      type: "text",
+      hasMany: true,
+      admin: {
+        readOnly: true,
+        position: "sidebar",
+        description:
+          "Enter these secrets and save. Until then, no pipeline that uses this credential can be enabled.",
+        condition: (data) => IsWaitingForSecret(data as any),
+      },
+    },
+    {
       name: "storedSecrets",
       label: "Secrets with a value",
       type: "text",
@@ -950,6 +1084,17 @@ const PipelineCredentials: CollectionConfig = {
         readOnly: true,
         position: "sidebar",
         condition: (data) => Boolean(data?.secretsUpdatedAt),
+        date: { pickerAppearance: "dayAndTime" },
+      },
+    },
+    {
+      name: "testedAt",
+      label: "Sign-in tested",
+      type: "date",
+      admin: {
+        readOnly: true,
+        position: "sidebar",
+        condition: (data) => Boolean(data?.testedAt),
         date: { pickerAppearance: "dayAndTime" },
       },
     },

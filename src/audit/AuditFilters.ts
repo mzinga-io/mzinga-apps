@@ -26,6 +26,13 @@ export const AUDIT_ACTION_GROUPS: { label: string; actions: string[] }[] = [
       "password-reset-requested",
       "password-reset",
       "account-unlocked",
+      "second-step-on",
+      "second-step-off",
+      "second-step-reset",
+      "recovery-code-used",
+      "session-ended",
+      "all-sessions-ended",
+      "confirmation-failed",
     ],
   },
   {
