@@ -1540,7 +1540,7 @@ The same through the API, also with an API key:
 | `GET /api/pipelines/:id/runs` | The runs. `page`, `limit` (10, at most 100), `state`: `waiting`, `running`, `succeeded`, `warning`, `failed` or `stopped` |
 | `GET /api/pipelines/:id/runs/:run` | One run with its steps and messages |
 | `GET /api/pipelines/:id/runs/:run/data/:step` | What started it (`start`) or the result of a step (`step1`, `step2`…), up to 1 MB |
-| `POST /api/pipelines/:id/runs` | Starts a run. Body: `{ "data": … }`, the event or message; nothing for a schedule |
+| `POST /api/pipelines/:id/runs` | Starts a run. Body: `{ "data": … }`, the event or message; nothing for a schedule. An event has the form `{ "data": { "operation": "create", "doc": { … } } }`, as in `data/start` of an earlier run; without the record it is refused with 400 |
 | `POST /api/pipelines/:id/runs/:run/repeat` | Runs it again; the answer has the `id` of the new run |
 | `POST /api/pipelines/:id/runs/:run/stop` | Stops it |
 
