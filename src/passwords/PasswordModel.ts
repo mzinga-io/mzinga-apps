@@ -12,17 +12,33 @@ export const PASSWORD_PARTS = [
   "symbol",
 ] as const;
 export type PasswordPart = (typeof PASSWORD_PARTS)[number];
-export type PasswordRules = { minLength: number; require: PasswordPart[] };
+export type PasswordRules = {
+  minLength: number;
+  require: PasswordPart[];
+  /** The last passwords that can't be used again; 0: all can. */
+  history: number;
+  /** After these days the login asks for a new one; 0: never. */
+  maxAgeDays: number;
+};
 
 export const DEFAULT_PASSWORD_RULES: PasswordRules = {
   minLength: 12,
   require: ["uppercase", "lowercase", "number"],
+  history: 12,
+  // Regular changes lead to weaker passwords: only for who has to.
+  maxAgeDays: 0,
 };
 export const MIN_PASSWORD_LENGTH = 8;
 export const MAX_MIN_PASSWORD_LENGTH = 64;
+export const MAX_PASSWORD_HISTORY = 24;
+export const MAX_PASSWORD_AGE_DAYS = 3650;
 
 /** `errors[0].data.newPassword` of a login that needs a new password. */
-export type NewPasswordQuestion = { rules: PasswordRules };
+export type NewPasswordQuestion = {
+  rules: PasswordRules;
+  /** An administrator chose the one they have, or it is too old. */
+  reason: "temporary" | "expired";
+};
 
 const PARTS: Record<
   PasswordPart,
@@ -43,17 +59,33 @@ const list = (names: string[]): string =>
     ? `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`
     : names.join("");
 
+const describeHistory = (history: number): string =>
+  history > 1
+    ? ` Not one of the last ${history} passwords.`
+    : history === 1
+      ? " Not the password of today."
+      : "";
+
 /** "At least 12 characters, with an uppercase letter and a number." */
-export const DescribeRules = ({ minLength, require }: PasswordRules): string =>
+export const DescribeRules = ({
+  history,
+  maxAgeDays,
+  minLength,
+  require,
+}: PasswordRules): string =>
   `At least ${minLength} characters${
     require.length
       ? `, with ${list(require.map((part) => PARTS[part].name))}`
       : ""
-  }.`;
+  }.${describeHistory(history)}${
+    maxAgeDays > 0
+      ? ` You choose a new one after ${maxAgeDays} ${maxAgeDays === 1 ? "day" : "days"}.`
+      : ""
+  }`;
 
 /**
  * What is missing; null when the password is fine. Short: the forms cut longer
- * messages off.
+ * messages off. Only the server knows the passwords from before.
  */
 export const PasswordProblem = (
   password: unknown,

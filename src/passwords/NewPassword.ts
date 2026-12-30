@@ -3,6 +3,11 @@ import { AUDIT_OWN_PASSWORD_CONTEXT } from "../audit/AuditLog";
 import { Slugs } from "../collections/Slugs";
 import { IsPasswordCheck } from "../secondStep/SecondStep";
 import {
+  IsPasswordExpired,
+  IsUsedBeforeBy,
+  USED_BEFORE,
+} from "./PasswordHistory";
+import {
   MUST_CHANGE_PASSWORD_FIELD,
   type NewPasswordQuestion,
   PasswordProblem,
@@ -10,47 +15,75 @@ import {
 import { RulesFrom } from "./PasswordRules";
 
 /**
- * A password that an administrator chose is only for one login: the person
- * sends a new one with it. Two hooks before the token is made, with the second
- * step between them: its code works only once, so the new password has to be
- * right before the code is asked for, and is saved only after it.
+ * A password that an administrator chose is only for one login, and one that is
+ * too old for none: the person sends a new one with it. Two hooks before the
+ * token is made, with the second step between them: its code works only once,
+ * so the new password has to be right before the code is asked for, and is
+ * saved only after it.
  */
-const ask = (message: string) =>
+type Reason = NewPasswordQuestion["reason"];
+
+const FIRST: Record<Reason, string> = {
+  temporary: "Choose a new password. The one you have is only for one login.",
+  expired: "Choose a new password. The one you have is too old.",
+};
+
+const ask = (reason: Reason, message = FIRST[reason]) =>
   new APIError(
     message,
     401,
-    { newPassword: { rules: RulesFrom() } satisfies NewPasswordQuestion },
+    {
+      newPassword: { rules: RulesFrom(), reason } satisfies NewPasswordQuestion,
+    },
     true,
   );
 
-const needsNewPassword = (args: any): boolean =>
-  args.user?.[MUST_CHANGE_PASSWORD_FIELD] === true && !IsPasswordCheck(args);
+const reasonOf = async (args: any): Promise<Reason | null> => {
+  if (IsPasswordCheck(args)) {
+    return null;
+  }
+  if (args.user?.[MUST_CHANGE_PASSWORD_FIELD] === true) {
+    return "temporary";
+  }
+  return (await IsPasswordExpired(args.req, String(args.user.id)))
+    ? "expired"
+    : null;
+};
 
-export const AskNewPassword = (args: any) => {
+/** The requests whose new password was found right, by their body. */
+const checked = new WeakSet<object>();
+
+export const AskNewPassword = async (args: any) => {
   const { req, user } = args;
-  if (!needsNewPassword(args)) {
+  const reason = await reasonOf(args);
+  if (!reason) {
     return user;
   }
   const { password, newPassword } = (req.body || {}) as Record<string, unknown>;
   // In GraphQL the password isn't in the body: the login page takes it.
   if (newPassword === undefined || typeof password !== "string") {
-    throw ask("Choose a new password. The one you have is only for one login.");
+    throw ask(reason);
   }
   const problem =
     newPassword === password
-      ? "Choose another password than the one you got."
+      ? "Choose another password than the one you have."
       : PasswordProblem(newPassword, RulesFrom());
   if (problem) {
-    throw ask(problem);
+    throw ask(reason, problem);
   }
+  if (await IsUsedBeforeBy(req, String(user.id), String(newPassword))) {
+    throw ask(reason, USED_BEFORE);
+  }
+  checked.add(req.body);
   return user;
 };
 
 export const SaveNewPassword = async (args: any) => {
   const { req, user } = args;
-  if (!needsNewPassword(args)) {
+  if (!req.body || !checked.has(req.body)) {
     return user;
   }
+  checked.delete(req.body);
   const values = { [MUST_CHANGE_PASSWORD_FIELD]: false };
   await req.payload.update({
     collection: Slugs.Users,

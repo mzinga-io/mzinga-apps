@@ -262,6 +262,7 @@ const config = {
             [path.resolve(__dirname, "secondStep/SecondStep")]: false,
             [path.resolve(__dirname, "passwords/PasswordRules")]: false,
             [path.resolve(__dirname, "passwords/NewPassword")]: false,
+            [path.resolve(__dirname, "passwords/PasswordHistory")]: false,
             [path.resolve(__dirname, "privileged/PrivilegedAccess")]: false,
             [path.resolve(__dirname, "mcp/signin/SignInEndpoints")]: false,
             payload: path.resolve("./node_modules/mzinga"),

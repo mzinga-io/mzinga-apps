@@ -33,6 +33,7 @@ import { KESTRA_UI_PATH } from "./pipelines/ui/KestraUiAccess";
 import { Outbox } from "./events/outbox/OutboxStore";
 import { StartOutbox } from "./events/outbox/StartOutbox";
 import { StartAudit } from "./audit/StartAudit";
+import { StartPasswords } from "./passwords/StartPasswords";
 import {
   CustomEntitiesSync,
   CustomEntitiesSyncInterval,
@@ -324,6 +325,7 @@ const start = async () => {
         // First: every change writes to the audit log, and fails while its
         // indexes are being created. Never throws.
         await StartAudit(payload);
+        await StartPasswords(payload);
       }
       try {
         await RolesRegistry.Start(payload, process.env as any);

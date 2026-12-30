@@ -18,6 +18,8 @@ import {
 const DEFAULT = {
   minLength: 12,
   require: ["uppercase", "lowercase", "number"],
+  history: 12,
+  maxAgeDays: 0,
 };
 const GOOD = "Correct4Horses";
 
@@ -26,15 +28,22 @@ describe("the rules", () => {
     [{}, DEFAULT],
     [
       { PASSWORD_MIN_LENGTH: "16", PASSWORD_REQUIRE: "symbol, Number" },
-      { minLength: 16, require: ["number", "symbol"] },
+      { ...DEFAULT, minLength: 16, require: ["number", "symbol"] },
     ],
-    [{ PASSWORD_REQUIRE: "none" }, { minLength: 12, require: [] }],
+    [{ PASSWORD_REQUIRE: "none" }, { ...DEFAULT, require: [] }],
     // Never weaker by mistake.
     [{ PASSWORD_MIN_LENGTH: "3" }, { ...DEFAULT, minLength: 8 }],
     [{ PASSWORD_MIN_LENGTH: "1000" }, { ...DEFAULT, minLength: 64 }],
     [{ PASSWORD_MIN_LENGTH: "many", PASSWORD_REQUIRE: "digits" }, DEFAULT],
     [{ PASSWORD_MIN_LENGTH: "-1", PASSWORD_REQUIRE: "none,number" }, DEFAULT],
     [{ PASSWORD_MIN_LENGTH: "", PASSWORD_REQUIRE: "" }, DEFAULT],
+    [{ PASSWORD_HISTORY: "0" }, { ...DEFAULT, history: 0 }],
+    [{ PASSWORD_HISTORY: "100" }, { ...DEFAULT, history: 24 }],
+    [{ PASSWORD_HISTORY: "-1" }, DEFAULT],
+    [{ PASSWORD_HISTORY: "off" }, DEFAULT],
+    [{ PASSWORD_MAX_AGE_DAYS: "90" }, { ...DEFAULT, maxAgeDays: 90 }],
+    [{ PASSWORD_MAX_AGE_DAYS: "99999" }, { ...DEFAULT, maxAgeDays: 3650 }],
+    [{ PASSWORD_MAX_AGE_DAYS: "90d" }, DEFAULT],
   ])("come from %j", (env, rules) => {
     expect(RulesFrom(env)).toEqual(rules);
   });
@@ -53,14 +62,25 @@ describe("the rules", () => {
       "The password must be text.",
     );
     expect(
-      PasswordProblem("a b", { minLength: 1, require: ["symbol"] }),
+      PasswordProblem("a b", {
+        minLength: 1,
+        require: ["symbol"],
+        history: 0,
+        maxAgeDays: 0,
+      }),
     ).toContain("a symbol");
     expect(DescribeRules(rules)).toBe(
-      "At least 12 characters, with an uppercase letter, a lowercase letter and a number.",
+      "At least 12 characters, with an uppercase letter, a lowercase letter and a number. Not one of the last 12 passwords.",
     );
-    expect(DescribeRules({ minLength: 8, require: [] })).toBe(
-      "At least 8 characters.",
-    );
+    expect(
+      DescribeRules({ minLength: 8, require: [], history: 1, maxAgeDays: 0 }),
+    ).toBe("At least 8 characters. Not the password of today.");
+    expect(
+      DescribeRules({ minLength: 8, require: [], history: 0, maxAgeDays: 90 }),
+    ).toBe("At least 8 characters. You choose a new one after 90 days.");
+    expect(
+      DescribeRules({ minLength: 8, require: [], history: 0, maxAgeDays: 0 }),
+    ).toBe("At least 8 characters.");
   });
 
   it("are kept by a password that Mzinga makes", () => {
@@ -68,6 +88,8 @@ describe("the rules", () => {
       PasswordProblem(RandomPassword(), {
         minLength: 64,
         require: [...PASSWORD_PARTS],
+        history: 0,
+        maxAgeDays: 0,
       }),
     ).toBeNull();
     expect(RandomPassword()).not.toBe(RandomPassword());
@@ -113,12 +135,16 @@ describe("a password for one login", () => {
     const update = jest.fn().mockResolvedValue({});
     return {
       update,
-      hook: { req: { body, payload: { update } }, user: who, context },
+      hook: {
+        req: { body, payload: { update, db: { findOne: async () => null } } },
+        user: who,
+        context,
+      },
     };
   };
-  const refusal = (body: object) => {
+  const refusal = async (body: object) => {
     try {
-      AskNewPassword(args(body).hook);
+      await AskNewPassword(args(body).hook);
     } catch (error) {
       const { message, status, data } = error as any;
       return { message, status, data };
@@ -126,28 +152,28 @@ describe("a password for one login", () => {
     return null;
   };
 
-  it("asks for a new one, with the rules", () => {
-    expect(refusal({ password: OLD })).toEqual({
+  it("asks for a new one, with the rules", async () => {
+    expect(await refusal({ password: OLD })).toEqual({
       message: expect.stringContaining("Choose a new password"),
       status: 401,
-      data: { newPassword: { rules: DEFAULT } },
+      data: { newPassword: { rules: DEFAULT, reason: "temporary" } },
     });
   });
 
-  it("refuses the same one, a weak one and what isn't text", () => {
+  it("refuses the same one, a weak one and what isn't text", async () => {
     for (const newPassword of [OLD, "short", { $ne: "" }, "", null]) {
-      expect(refusal({ password: OLD, newPassword })).toMatchObject({
+      expect(await refusal({ password: OLD, newPassword })).toMatchObject({
         status: 401,
-        data: { newPassword: { rules: DEFAULT } },
+        data: { newPassword: { rules: DEFAULT, reason: "temporary" } },
       });
     }
     // GraphQL has no password in the body: it can't be compared.
-    expect(refusal({ query: "…", newPassword: GOOD })).not.toBeNull();
+    expect(await refusal({ query: "…", newPassword: GOOD })).not.toBeNull();
   });
 
   it("saves the new one and clears the setting", async () => {
     const { hook, update } = args({ password: OLD, newPassword: GOOD });
-    expect(AskNewPassword(hook)).toBe(user);
+    expect(await AskNewPassword(hook)).toBe(user);
     expect(update).not.toHaveBeenCalled();
     expect(await SaveNewPassword(hook)).toEqual({
       ...user,
@@ -164,16 +190,16 @@ describe("a password for one login", () => {
     // Nobody can set another password by adding it to a login.
     const other = { ...user, mustChangePassword: false };
     const { hook, update } = args({ password: OLD, newPassword: GOOD }, other);
-    expect(AskNewPassword(hook)).toBe(other);
+    expect(await AskNewPassword(hook)).toBe(other);
     expect(await SaveNewPassword(hook)).toBe(other);
     expect(update).not.toHaveBeenCalled();
   });
 
-  it("isn't asked for when a logged-in person types the password again", () => {
+  it("isn't asked for when a logged-in person types the password again", async () => {
     const { hook } = args({ password: OLD }, user, {
       mzingaPasswordCheck: true,
     });
-    expect(AskNewPassword(hook)).toBe(user);
+    expect(await AskNewPassword(hook)).toBe(user);
   });
 
   it("is over when the person sets the own password", () => {

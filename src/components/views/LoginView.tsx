@@ -113,7 +113,7 @@ const LoginView: React.FC = () => {
       newPassword !== String(form.get("repeat-password"))
         ? "The two passwords aren't the same."
         : newPassword === credentials.password
-          ? "Choose another password than the one you got."
+          ? "Choose another password than the one you have."
           : PasswordProblem(newPassword, change.rules);
     if (problem) {
       setError(problem);
@@ -146,8 +146,9 @@ const LoginView: React.FC = () => {
       <form className={classes.page} onSubmit={submitNewPassword}>
         <h1>Choose a new password</h1>
         <p>
-          The one you have is only for one login. Choose one that nobody else
-          knows.
+          {change.reason === "expired"
+            ? "The one you have is too old. Choose one that you use only here."
+            : "The one you have is only for one login. Choose one that nobody else knows."}
         </p>
         <p id="new-password-rules">{DescribeRules(change.rules)}</p>
         {/* For password managers: which account the new password is for. */}
