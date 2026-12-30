@@ -56,6 +56,9 @@ afterAll(() => {
   delete process.env.PASSWORD_MAX_AGE_DAYS;
 });
 
+// Many password hashes, which are slow on purpose: over 5 seconds on a busy runner.
+jest.setTimeout(30_000);
+
 describe("a password from before", () => {
   it("says why in the message too, for the notification of the form", async () => {
     await expect(
