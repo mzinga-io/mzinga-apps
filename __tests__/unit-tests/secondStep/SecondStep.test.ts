@@ -565,6 +565,16 @@ describe("the own page", () => {
     expect(off.status).toBe(200);
   });
 
+  it("sends there who has only a random password of Mzinga", async () => {
+    person = { ...people.u1, _strategy: "users-oidc" };
+    expect((await ask("GET", "/second-step")).body.ownPassword).toBe(false);
+    const start = { method: "app", password: PASSWORD };
+    expect((await ask("POST", "/second-step/start", start)).status).toBe(409);
+    // Set up after a login with the password: it can be changed from here too.
+    await withApp();
+    expect((await ask("GET", "/second-step")).body.ownPassword).toBe(true);
+  });
+
   it("sends who has an external provider there", async () => {
     person = people.ext;
     expect((await ask("GET", "/second-step")).body.ownPassword).toBe(false);

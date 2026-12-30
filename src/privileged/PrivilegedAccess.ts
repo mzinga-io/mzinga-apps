@@ -18,6 +18,7 @@ import {
 } from "../secondStep/SecondStepModel";
 import { type CodeResult, MethodsOf } from "../secondStep/SecondStepStore";
 import { DeviceOf } from "../sessions/SessionModel";
+import { EXTERNAL_LOGINS, IsExternalLogin } from "../utils/ExternalLogin";
 import { MZingaLogger } from "../utils/MZingaLogger";
 import { AfterCommit } from "../utils/TransactionUtils";
 import type { PrivilegedQuestion } from "./PrivilegedModel";
@@ -37,11 +38,7 @@ type Current = {
 const current = new AsyncLocalStorage<Current>();
 
 /** The login of a person in a browser or an application, not a key. */
-const LOGINS = [
-  "local-jwt",
-  `${Slugs.Users}-oidc`,
-  `${Slugs.Users}-oidc-bearer`,
-];
+const LOGINS = ["local-jwt", ...EXTERNAL_LOGINS];
 const isPerson = (user: any): boolean =>
   user?.collection === Slugs.Users && LOGINS.includes(user._strategy);
 
@@ -68,11 +65,12 @@ const waysOf = async (
 ): Promise<SecondStepMethod[]> => {
   const id = String(user.id);
   const methods = MethodsOf(await SecondStepDeps.store(payload).Get(id));
-  return methods.length ||
-    !SecondStepDeps.canMail() ||
-    (await rawAccount(payload, id))?.hash
-    ? methods
-    : ["email"];
+  if (methods.length || !SecondStepDeps.canMail()) {
+    return methods;
+  }
+  return IsExternalLogin(user) || !(await rawAccount(payload, id))?.hash
+    ? ["email"]
+    : [];
 };
 
 const confirm = async (request: Current, user: any): Promise<void> => {
@@ -86,6 +84,12 @@ const confirm = async (request: Current, user: any): Promise<void> => {
   const store = SecondStepDeps.store(payload);
   const id = String(user.id);
   const methods = await waysOf(payload, user);
+  if (!methods.length && IsExternalLogin(user)) {
+    throw ask(
+      "Mzinga sends you the code for this by email, but it has no mail service. Tell whoever runs it.",
+      { needs: "person", methods },
+    );
+  }
   if (!methods.length) {
     throw ask(
       "Administrators need a second step at login. Set it up first: Second step, in your account.",
