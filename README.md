@@ -301,7 +301,7 @@ People with a password in Mzinga can protect their account with a code: from an 
 - **An administrator** can turn it off for a person who lost everything, on the form of the user.
 - Codes by email need a mail service (`SENDGRID_API_KEY`). Without it only the app is offered.
 - After five wrong codes the account waits for 15 minutes. Changing the second step needs the password and a code. A new password through the email link doesn't log in, so the mailbox alone isn't enough.
-- The secret of the app is encrypted with `MZINGA_SECRETS_KEY` (see [Event subscriptions](#event-subscriptions); without it, with a key made from `MZINGA_SECRET`). Of all codes only hashes are stored, in the MongoDB collection `mzinga_second_step`, which no API shows. **After a new `MZINGA_SECRET`** recovery codes don't work any more, and without `MZINGA_SECRETS_KEY` the apps don't either: set that key before you ask people to use an app. Don't add it later, when apps or signed [event subscriptions](#event-subscriptions) are in use without it: what was stored before can't be read then.
+- The secret of the app is encrypted with `MZINGA_SECRETS_KEY` (see [Event subscriptions](#event-subscriptions); without it, with a key made from `MZINGA_SECRET`). Of all codes only hashes are stored, in the MongoDB collection `mzinga_second_step`, which no API shows. **After a new `MZINGA_SECRET`** recovery codes don't work any more, and without `MZINGA_SECRETS_KEY` the apps don't either: set that key before you ask people to use an app. You can also add it later: what was stored before stays readable as long as `MZINGA_SECRET` is the same.
 - [API clients](#api-clients-application-credentials) have no second step.
 
 **Your own login form.** `POST /api/users/login` answers `401` when more than the password is needed, with `errors[0].data.secondStep`:
@@ -1149,7 +1149,7 @@ Statuses: `pending`, `delivered`, `dead` (gave up after `OUTBOX_MAX_ATTEMPTS`), 
 - Enabling signing creates a secret; the management API returns it once (`secret` in the response). Secrets are stored encrypted and never shown again.
 - `POST /event-subscriptions/:id/rotate-secret` with `{ "graceSeconds": 86400 }` (default 24 h, at most 7 days) returns a new secret; the previous one also signs during the grace period, so `webhook-signature` then carries two signatures. The backoffice has the same action (**Generate new secret**).
 - `POST /event-subscriptions/:id/test` sends a `mzinga.test` event to that subscription only, through the outbox; follow its `eventId` in the delivery log. Not available for v1 RabbitMQ subscriptions, whose exchange every v1 consumer reads.
-- `MZINGA_SECRETS_KEY` encrypts the secrets: a base64 32-byte key (`openssl rand -base64 32`), or `<id>:<key>,<id>:<key>` to rotate it (the first encrypts, all decrypt). Without it, a key derived from `MZINGA_SECRET` is used; set it explicitly in production, before the first secret is stored: secrets from before can't be read afterwards.
+- `MZINGA_SECRETS_KEY` encrypts the secrets: a base64 32-byte key (`openssl rand -base64 32`), or `<id>:<key>,<id>:<key>` to rotate it (the first encrypts, all decrypt). Without it, a key derived from `MZINGA_SECRET` is used; set it explicitly in production. You can also set it later: what was stored before stays readable as long as `MZINGA_SECRET` is the same.
 - `HOOKS_SIGNING_SECRET` signs the v2 HTTP deliveries of `HOOKSURL_*` env subscriptions (one secret for all of them).
 
 ### Supported Hook Types
