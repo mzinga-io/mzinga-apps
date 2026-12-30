@@ -634,6 +634,16 @@ describe("What happens to the person counts at once", () => {
     expect((await renew(refresh_token)).status).toBe(400);
   });
 
+  it("when the account expires, and goes on when it is extended", async () => {
+    const { access_token, refresh_token } = await connect();
+    users.ada.accountExpiresAt = new Date(Date.now() - 1000).toISOString();
+    expect(await works(access_token)).toBe(401);
+    expect((await renew(refresh_token)).status).toBe(400);
+    users.ada.accountExpiresAt = new Date(Date.now() + 60_000).toISOString();
+    expect(await works(access_token)).toBe(200);
+    expect((await renew(refresh_token)).status).toBe(200);
+  });
+
   it("when the person isn't an admin any more", async () => {
     const { access_token } = await connect("ada", "administration");
     const names = async () => {

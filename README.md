@@ -278,6 +278,16 @@ A role without capabilities grants nothing on its own: use it in custom entity `
 
 **Removed variables.** Mzinga apps 2.0 no longer reads `PAYLOAD_PUBLIC_ADDITIONAL_ROLES`, `PAYLOAD_PUBLIC_ADMIN_PANEL_ROLES`, `PAYLOAD_PUBLIC_CONTENT_WRITE_ROLES` or `PAYLOAD_PUBLIC_API_KEY_SELF_SERVICE_ROLES`: roles and their capabilities live only in the `roles` collection. Their values are copied there once, at the first start of 2.0 (see [Upgrading from 0.x](#upgrading-from-0x)), and a warning is logged while they're still set.
 
+### Accounts that expire
+
+An administrator can give a user an **Account expires** date (`accountExpiresAt`), for example for a contractor. From that moment the person can't use Mzinga in any way: login, the user's own API key, open sessions, external provider and [connected assistants](#mcp-server-for-ai-assistants) are all refused.
+
+- Nothing is deleted or reset. **A later date, or none, lets the person in again** with the same password, second step and API key.
+- To lock somebody at once, set the date to now. It counts from the next request.
+- With the right password, `POST /api/users/login` answers `403` with the reason. It is in the [audit log](#audit-log) as `login-failed` with `account-expired`.
+- Only administrators can change the date, and not the one of their own account, so the last administrator can't be locked out by mistake.
+- [API clients](#api-clients-application-credentials) that the person made go on working: they have their own expiry date.
+
 ### Second step at login
 
 People with a password in Mzinga can protect their account with a code: from an authenticator app (Google Authenticator, Microsoft Authenticator or any other that knows [RFC 6238](https://www.rfc-editor.org/rfc/rfc6238)), or by email. Logins with an external provider aren't touched: the provider has its own second step.

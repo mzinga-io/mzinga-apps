@@ -18,6 +18,7 @@ import ConnectAssistantView from "./components/views/ConnectAssistantView";
 import ConnectSystemView from "./components/views/ConnectSystemView";
 import LoginView from "./components/views/LoginView";
 import SecondStepView from "./components/views/SecondStepView";
+import { RequireLiveAccount } from "./accounts/AccountExpiry";
 import { SecondStepMutations } from "./secondStep/SecondStep";
 import { SECOND_STEP_PATH } from "./secondStep/SecondStepModel";
 import { CONNECT_PATH } from "./pipelines/setup/SetupGuides";
@@ -241,6 +242,7 @@ const config = {
             [path.resolve(__dirname, "pipelines/PipelinePreview")]: false,
             // The MCP server and its SDK: server only.
             [path.resolve(__dirname, "mcp/McpEndpoint")]: false,
+            [path.resolve(__dirname, "accounts/AccountExpiry")]: false,
             [path.resolve(__dirname, "secondStep/SecondStep")]: false,
             [path.resolve(__dirname, "mcp/signin/SignInEndpoints")]: false,
             payload: path.resolve("./node_modules/mzinga"),
@@ -268,7 +270,10 @@ const config = {
       ...(typeof window === "undefined" ? [TakeAssistantToken] : []),
     ],
     // Runs after authentication, before every REST and GraphQL route.
-    postMiddleware: [APIKeyUtils.RequireEnabledAPIKey],
+    postMiddleware: [
+      APIKeyUtils.RequireEnabledAPIKey,
+      ...(typeof window === "undefined" ? [RequireLiveAccount] : []),
+    ],
   },
   upload: {
     // Browsers send file names in UTF-8; without this, "è" becomes "Ã¨".

@@ -3,6 +3,7 @@ import type { Express, NextFunction, Request, Response } from "express";
 import type { Payload } from "mzinga";
 import { getAbsoluteFSPath } from "swagger-ui-dist";
 import { MANAGEMENT_PREFIX } from "../management/ManagementApi";
+import { RequireLiveAccount } from "../accounts/AccountExpiry";
 import { APIKeyUtils } from "../utils/APIKeyUtils";
 import { API_DOCS_PATH, ApiDocsAccess } from "./ApiDocsAccess";
 
@@ -110,6 +111,7 @@ export const RegisterApiDocs = (
   });
   router.use(payload.authenticate);
   router.use(APIKeyUtils.RequireEnabledAPIKey);
+  router.use(RequireLiveAccount);
   router.use((req: Request, res: Response, next: NextFunction) => {
     const { user } = req as Request & { user?: unknown };
     if (ApiDocsAccess.CanOpen(user)) {
