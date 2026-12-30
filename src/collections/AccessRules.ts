@@ -18,6 +18,7 @@ import { SlugUtils } from "../utils/SlugUtils";
 import { CollectionSlugField } from "../fields/CollectionSlugField";
 import { RefreshWithChange } from "../utils/TransactionUtils";
 import { HelpField, HelpInList } from "../components/HelpLink";
+import { SendQuestion } from "../privileged/PrivilegedModel";
 
 const access = new AccessUtils();
 
@@ -393,6 +394,9 @@ const withErrors =
     try {
       await handler(req, res);
     } catch (error) {
+      if (SendQuestion(res, error)) {
+        return;
+      }
       MZingaLogger.Instance?.error(
         `[ACCESS-RULES] ${req.method} ${req.path}: ${error}`,
       );

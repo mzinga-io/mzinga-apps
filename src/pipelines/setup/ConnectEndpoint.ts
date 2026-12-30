@@ -7,6 +7,7 @@ import { PIPELINE_CREDENTIALS_SLUG } from "../CredentialModel";
 import { ReadAnswersOf, SetupGuideOf, WithoutSecrets } from "./SetupGuides";
 import type { SetupGuide } from "./SetupGuides";
 import { TestSetup } from "./SetupTest";
+import { SendQuestion } from "../../privileged/PrivilegedModel";
 
 /** Set only here: a caller can't claim that a credential was tested. */
 export const TESTED_CONTEXT = "mzingaCredentialTested";
@@ -141,6 +142,9 @@ const connect = async (req: PayloadRequest, res: Response): Promise<void> => {
         } as any));
     res.json({ id: saved.id, name: saved.name, tested, message });
   } catch (error) {
+    if (SendQuestion(res, error)) {
+      return;
+    }
     const { status, message: text, data: fields } = error as any;
     if (Array.isArray(fields) || (status >= 400 && status < 600)) {
       return problems(

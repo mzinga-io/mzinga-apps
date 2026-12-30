@@ -41,7 +41,7 @@ export type SecondStepRecord = {
   setup?: Timed;
   done?: Timed;
 };
-export type MailPurpose = "login" | "setup";
+export type MailPurpose = "login" | "setup" | "confirm";
 
 export type SecondStepCollection = {
   findOne(filter: object): Promise<SecondStepRecord | null>;
@@ -129,12 +129,16 @@ export class SecondStepStore {
   }
 
   /** Any code that is good now: of the app, sent by email, or for recovery. */
-  async Check(user: string, given: string): Promise<CodeResult> {
+  async Check(
+    user: string,
+    given: string,
+    purpose: "login" | "confirm" = "login",
+  ): Promise<CodeResult> {
     if (!(await this.mayTry(user))) {
       return "locked";
     }
     const code = given.replace(/[\s-]/g, "").toUpperCase();
-    const result = await this.match(user, code);
+    const result = await this.match(user, code, purpose);
     if (result !== "wrong") {
       await this.set(user, {}, ["wrong", "lockedUntil"]).catch(() => undefined);
       return result;
@@ -151,7 +155,11 @@ export class SecondStepStore {
     return locked.modifiedCount ? "locked" : "wrong";
   }
 
-  private async match(user: string, code: string): Promise<CodeResult> {
+  private async match(
+    user: string,
+    code: string,
+    purpose: "login" | "confirm",
+  ): Promise<CodeResult> {
     const record = await this.Get(user);
     if (record?.app) {
       const secret = Decrypt(record.app, SecretKeys(this.env()));
@@ -170,7 +178,11 @@ export class SecondStepStore {
         return first.modifiedCount === 1 ? "app" : "wrong";
       }
     }
-    if (record?.email && (await this.takeMail(user, code, "login"))) {
+    // Who logs in with an external provider confirms by email without a setup.
+    if (
+      (record?.email || purpose === "confirm") &&
+      (await this.takeMail(user, code, purpose))
+    ) {
       return "email";
     }
     const hash = this.hash(user, `recovery:${code}`);
@@ -213,7 +225,9 @@ export class SecondStepStore {
     }
     const goesOn =
       record?.mails && now.getTime() - record.mails.since.getTime() < MAILS_MS;
-    if (goesOn && record.mails.count >= MAX_MAILS) {
+    // Only a logged-in person asks for a code to confirm, one for each change.
+    const counts = purpose !== "confirm";
+    if (counts && goesOn && record.mails.count >= MAX_MAILS) {
       return null;
     }
     const code = String(randomInt(1_000_000)).padStart(6, "0");
@@ -224,9 +238,13 @@ export class SecondStepStore {
         sentAt: now,
         expiresAt: this.in(MAIL_CODE_MS),
       },
-      mails: goesOn
-        ? { ...record.mails, count: record.mails.count + 1 }
-        : { count: 1, since: now },
+      ...(counts
+        ? {
+            mails: goesOn
+              ? { ...record.mails, count: record.mails.count + 1 }
+              : { count: 1, since: now },
+          }
+        : {}),
     });
     return code;
   }

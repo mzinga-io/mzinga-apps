@@ -11,6 +11,8 @@ import { HelpField, HelpInList } from "../components/HelpLink";
 import { RefuseExpiredLogin, KeepOwnExpiry } from "../accounts/AccountExpiry";
 import { ACCOUNT_EXPIRY_FIELD } from "../accounts/AccountExpiryModel";
 import SecondStepField from "../components/fields/SecondStepField";
+import { SendPrivilegedCode } from "../privileged/PrivilegedAccess";
+import { PRIVILEGED_CODE_PATH } from "../privileged/PrivilegedModel";
 import SessionsField from "../components/fields/SessionsField";
 import {
   EndSessionAtLogout,
@@ -97,7 +99,15 @@ const Users: CollectionConfig = {
     admin: access.GetCanAccessAdminPanel,
   },
   endpoints: isServer
-    ? [...SessionEndpoints, ...(secondStep ? SecondStepEndpoints : [])]
+    ? [
+        {
+          path: PRIVILEGED_CODE_PATH,
+          method: "post",
+          handler: SendPrivilegedCode,
+        },
+        ...SessionEndpoints,
+        ...(secondStep ? SecondStepEndpoints : []),
+      ]
     : [],
   hooks: isServer
     ? {

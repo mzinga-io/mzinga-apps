@@ -310,6 +310,26 @@ People with a password in Mzinga can protect their account with a code: from an 
 
 In GraphQL, send the code in the header `x-mzinga-second-step`. A status `429` means too many wrong codes.
 
+### Privileged identity management
+
+Off by default. `PRIVILEGED_IDENTITY_MANAGEMENT_ENABLED=true` (in the Helm chart `privilegedIdentityManagement.enabled`) protects what administrators can do, also when somebody else gets hold of an open login. Set it for **every** Mzinga process, the API ones too: otherwise the others don't ask. With it:
+
+- **The role `admin` needs a [second step at login](#second-step-at-login).** Who has none sets it up at the next login. Whoever is logged in goes on, but can't administer anything before the setup.
+- **Each administration action asks for a new code:** creating, changing, deleting or restoring users, roles, access rules, API clients and their keys, custom entities, event subscriptions, pipelines and their credentials, scheduled tasks and database indexes; turning off the second step of somebody; ending the sessions of others; a restart. The administrator's own account counts, too. Content doesn't ask.
+- **Every administrator gets an email** after each one: who, what (records and names of fields, no values), when and from where. Mzinga writes it as a **Communication**, so it is kept there. Accounts that have [expired](#accounts-that-expire) get none.
+
+Good to know:
+
+- **A code works once.** An app shows a new one every 30 seconds, so two changes in a row have to wait for it. One request that changes many records, such as an import, asks once. A code is also used up when Mzinga then refuses the change, for example for a value that isn't valid.
+- **API keys and [assistants](#mcp-server-for-ai-assistants) can't administer any more,** also with the role `admin`: they can't confirm. They still read, and work with content. Automations that change users, roles or custom entities need the setting off.
+- **People with another role,** such as `pipelines-admin`, aren't asked and cause no email.
+- **External providers:** they do the second step at login. Mzinga then sends the codes for the changes by email.
+- **Needs a mail service** (`SENDGRID_API_KEY`). Without it nobody gets the emails, and administrators with an external provider can't confirm. An email that can't be sent doesn't undo the change; the log says so.
+- **The last administrator lost the phone and the recovery codes?** Turn the setting off, and on again after the new setup.
+- Wrong codes are in the [audit log](#audit-log) as `confirmation-failed`, and count towards the lock of 15 minutes.
+
+**With the API.** A refused action answers `403` with `errors[0].data.privileged`: `needs` is `code` (send the same request again with the code in the header `x-mzinga-second-step`), `setup` (no second step yet) or `person` (an API key or assistant). `sent: true` says that a code was sent by email; `POST /api/users/privileged-code` sends one to somebody who has both ways.
+
 ### Sessions
 
 **Your account > Sessions** in the backoffice (`/admin/sessions`) shows every place where a person is logged in: how they got in (password, with which second step, or external provider), when, from which IP address, with which browser and system, and when it was last used. Each person sees and ends the own sessions. Administrators see and end those of one person or of everybody.

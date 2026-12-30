@@ -81,3 +81,51 @@ export const RefreshWithChange = async (
   }
   await registry.Refresh(req.payload, session ? req : undefined).catch(onError);
 };
+
+type Adapter = {
+  commitTransaction?: (id: unknown) => Promise<void>;
+  sessions?: Record<string, TransactionSessionLike>;
+};
+/** What waits for the commit of a transaction, by session. */
+const committed = new WeakMap<object, (() => void)[]>();
+const watched = new WeakSet<object>();
+
+/**
+ * Runs what waits once the adapter has committed. The driver can't tell: a
+ * session that ends looks the same after a commit and a rollback. After a
+ * rollback or a failed commit nothing runs.
+ */
+const WatchCommits = (db: Adapter) => {
+  const commit = db?.commitTransaction;
+  if (!commit || watched.has(db)) {
+    return;
+  }
+  watched.add(db);
+  db.commitTransaction = async function (this: Adapter, id: unknown) {
+    const session = db.sessions?.[String(id)];
+    const actions =
+      session?.inTransaction() === true ? committed.get(session) : undefined;
+    await commit.call(this, id);
+    if (session && actions) {
+      committed.delete(session);
+      actions.forEach((action) => action());
+    }
+  };
+};
+
+/**
+ * Runs `action` when the change of the request is final: after the commit of
+ * its transaction, or at once without one. It must not throw.
+ */
+export const AfterCommit = async (
+  req: unknown,
+  action: () => void,
+): Promise<void> => {
+  const session = await TransactionSession(req);
+  if (!session) {
+    action();
+    return;
+  }
+  WatchCommits((req as { payload: { db: Adapter } }).payload.db);
+  committed.set(session, [...(committed.get(session) || []), action]);
+};
