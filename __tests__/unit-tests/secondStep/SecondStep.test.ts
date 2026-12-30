@@ -1,3 +1,6 @@
+import { generatePasswordSaltHash } from "mzinga/dist/auth/strategies/local/generatePasswordSaltHash";
+import { PasswordHistoryDeps } from "../../../src/passwords/PasswordHistory";
+import { FakeHistory } from "../../../test-helpers/FakeHistory";
 import express from "express";
 import type { AddressInfo } from "net";
 import { createHash } from "crypto";
@@ -616,6 +619,12 @@ describe("an administrator", () => {
 });
 
 describe("a new password by email", () => {
+  const kept = new Map<string, any>();
+  beforeEach(() => {
+    kept.clear();
+    PasswordHistoryDeps.collection = () => FakeHistory(kept);
+  });
+
   const body = { token: "good", password: "Correct4Horses" };
 
   it("is core's work without a second step", async () => {
@@ -644,6 +653,31 @@ describe("a new password by email", () => {
     await refused();
     expect(core.resolve).not.toHaveBeenCalled();
     expect(resets).toHaveLength(0);
+  });
+
+  it("can't be one from before, with and without a second step", async () => {
+    const core = { args: {}, resolve: jest.fn(async () => ({ token: "t" })) };
+    payload.Mutation = { fields: { resetPasswordUser: core } };
+    const { resetPasswordUser } = SecondStepMutations(null, payload) as any;
+    Object.assign(
+      people.u1,
+      await generatePasswordSaltHash({ password: body.password } as any),
+    );
+    for (const prepare of [async () => undefined, withApp]) {
+      await prepare();
+      expect((await ask("POST", "/reset-password", body)).body.from).not.toBe(
+        "core",
+      );
+      await expect(resetPasswordUser.resolve(null, body)).rejects.toThrow(
+        "Used before",
+      );
+    }
+    expect(resets).toHaveLength(0);
+    expect(core.resolve).not.toHaveBeenCalled();
+    // Another one is fine, and the old one is kept for the next time.
+    const other = { ...body, password: "Another5Horses" };
+    expect((await ask("POST", "/reset-password", other)).status).toBe(200);
+    expect(kept.get("u1").used).toHaveLength(1);
   });
 
   it("takes only a token that is text", async () => {

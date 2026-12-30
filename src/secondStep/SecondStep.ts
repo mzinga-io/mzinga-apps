@@ -1,13 +1,18 @@
 import type { Response } from "express";
 import type { Payload } from "mzinga";
 import type { Endpoint } from "mzinga/config";
-import { APIError, ValidationError } from "mzinga/errors";
+import { APIError } from "mzinga/errors";
 import type { PayloadRequest } from "mzinga/types";
 import { AuditActions } from "../audit/AuthEvents";
 import { RecordAudit } from "../audit/AuditLog";
 import { Slugs } from "../collections/Slugs";
+import {
+  IsUsedBefore,
+  KeepPassword,
+  USED_BEFORE,
+} from "../passwords/PasswordHistory";
 import { PasswordProblem } from "../passwords/PasswordModel";
-import { RulesFrom } from "../passwords/PasswordRules";
+import { PasswordError, RulesFrom } from "../passwords/PasswordRules";
 import { STEP_CONTEXT, type SessionStep } from "../sessions/SessionModel";
 import {
   NotePrivileged,
@@ -186,15 +191,15 @@ const isProtected = async (payload: Payload, user: any): Promise<boolean> =>
   MethodsOf(await SecondStepDeps.store(payload).Get(String(user.id))).length >
     0 || IsRequired(payload, user.roles);
 
-/** The account that a reset link belongs to, when it needs a second step. */
-const protectedAccountOf = async (
+/** The account that a reset link belongs to. */
+const accountOfToken = async (
   payload: Payload,
   token: unknown,
-): Promise<boolean> => {
+): Promise<any> => {
   if (typeof token !== "string" || !token) {
-    return false;
+    return null;
   }
-  const user = await (payload.db as any).findOne({
+  return (payload.db as any).findOne({
     collection: Slugs.Users,
     where: {
       resetPasswordToken: { equals: token },
@@ -202,7 +207,26 @@ const protectedAccountOf = async (
     },
     req: { payload },
   });
-  return Boolean(user) && isProtected(payload, user);
+};
+
+/**
+ * What is wrong with the new password. Core changes the account without the
+ * hooks of a change, so the old one is kept here for the next time.
+ */
+const problemOfReset = async (
+  payload: Payload,
+  account: any,
+  password: any,
+): Promise<string | null> => {
+  const problem = PasswordProblem(password, RulesFrom());
+  if (problem || !account) {
+    return problem;
+  }
+  if (await IsUsedBefore({ payload }, account, password)) {
+    return USED_BEFORE;
+  }
+  await KeepPassword({ payload }, account);
+  return null;
 };
 
 const resetWithoutLogin = async (
@@ -227,13 +251,13 @@ const resetPassword = async (req: any, res: Response, next: any) => {
     fail(res, 400, "The token is missing.");
     return;
   }
-  const problem = PasswordProblem(req.body.password, RulesFrom());
+  const account = await accountOfToken(req.payload, req.body.token);
+  const problem = await problemOfReset(req.payload, account, req.body.password);
   if (problem) {
-    // As core answers for a field, so that the page shows it there.
-    next(new ValidationError([{ field: "password", message: problem }]));
+    next(PasswordError(problem));
     return;
   }
-  if (!(await protectedAccountOf(req.payload, req.body?.token))) {
+  if (!account || !(await isProtected(req.payload, account))) {
     next();
     return;
   }
@@ -255,11 +279,16 @@ export const SecondStepMutations = (_graphQL: unknown, payload: any) => {
             context: any,
             info: any,
           ) => {
-            const problem = PasswordProblem(args?.password, RulesFrom());
+            const account = await accountOfToken(payload, args?.token);
+            const problem = await problemOfReset(
+              payload,
+              account,
+              args?.password,
+            );
             if (problem) {
               throw new APIError(problem, 400, null, true);
             }
-            return (await protectedAccountOf(payload, args?.token))
+            return account && (await isProtected(payload, account))
               ? { token: null, user: await resetWithoutLogin(payload, args) }
               : core.resolve(source, args, context, info);
           },

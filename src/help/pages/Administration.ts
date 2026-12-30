@@ -63,6 +63,8 @@ export const USERS_HELP: HelpContent = {
       points: [
         "**What a password needs** is shown on the form of the user and where a new one is chosen. Without other settings: 12 characters, with an uppercase letter, a lowercase letter and a number. Whoever installed Mzinga can change it.",
         "**Passwords from before** go on working, also shorter ones. The rules count when somebody sets a new one.",
+        "**Not one from before:** a new password can't be one of the last 12 of the account, also when an administrator sets it. Whoever installed Mzinga can choose another number. Mzinga remembers them from version 2.6 on, and never the passwords themselves.",
+        "**Passwords don't expire,** unless whoever installed Mzinga set a number of days. After them, the login asks for a new password. Nobody is locked out.",
         "**Must change the password at the next login:** turn it on when you choose a password for somebody. After the login with it, the page asks for a new one, and then Mzinga clears the setting. A code of the second step is still needed.",
         "**It doesn't end open sessions.** Do you think that somebody else knows the password? Set a new one and end the sessions, too.",
       ],

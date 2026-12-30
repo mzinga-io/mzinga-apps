@@ -16,6 +16,12 @@ import {
   ForgetMustChangeAfterReset,
   SaveNewPassword,
 } from "../passwords/NewPassword";
+import {
+  ForgetPasswords,
+  NotePassword,
+  NotePasswordAfterReset,
+  RefuseUsedPassword,
+} from "../passwords/PasswordHistory";
 import { MUST_CHANGE_PASSWORD_FIELD } from "../passwords/PasswordModel";
 import {
   PasswordRulesEndpoint,
@@ -134,8 +140,12 @@ const Users: CollectionConfig = {
         ],
         ...(secondStep
           ? {
-              beforeValidate: [RefuseWeakPassword],
-              afterAuthEvent: [ForgetMustChangeAfterReset],
+              beforeValidate: [RefuseWeakPassword, RefuseUsedPassword],
+              afterChange: [NotePassword],
+              afterAuthEvent: [
+                ForgetMustChangeAfterReset,
+                NotePasswordAfterReset,
+              ],
             }
           : {}),
         afterLogin: [OpenSession],
@@ -143,7 +153,7 @@ const Users: CollectionConfig = {
         afterLogout: [EndSessionAtLogout],
         afterDelete: [
           ForgetSessions,
-          ...(secondStep ? [ForgetSecondStep] : []),
+          ...(secondStep ? [ForgetSecondStep, ForgetPasswords] : []),
         ],
       }
     : {},
