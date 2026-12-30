@@ -38,6 +38,8 @@ export type SetupGuide = {
   /** Systems of the work tools that it is for. */
   systems: string[];
   type: CredentialType;
+  /** What the form offers for the same system, on an own server if possible. */
+  manualSystem: string;
   /** Of the new credential; a number follows when it is taken. */
   credentialName: string;
   boxes: SetupBox[];
@@ -105,7 +107,7 @@ const readJiraSite = (value: string): Read => {
     ? { value: `https://${host}` }
     : {
         problem:
-          "This isn't an address of Jira in the cloud: it ends in `.atlassian.net`. Open Jira in your browser and copy the address from the top. For Jira on your own server, go back and choose **Another system**.",
+          "This isn't an address of Jira in the cloud: it ends in `.atlassian.net`. Open Jira in your browser and copy the address from the top. For Jira on your own server, click **Set it up manually** at the top of this page.",
       };
 };
 
@@ -123,6 +125,7 @@ const JIRA: SetupGuide = {
     "Read, create and change issues, also of Jira Service Management. For Jira in the cloud.",
   systems: ["jira", "jiraService"],
   type: "basic",
+  manualSystem: "jira-server",
   credentialName: "jira",
   boxes: [
     {
@@ -224,6 +227,7 @@ const AZURE_DEVOPS: SetupGuide = {
   purpose: "Work items, pull requests and comments. With a token of a person.",
   systems: ["azureDevOps"],
   type: "basic",
+  manualSystem: "azure-devops-server",
   credentialName: "azure-devops",
   boxes: [
     PROJECT_BOX,
@@ -374,6 +378,7 @@ const AZURE_DEVOPS_APP: SetupGuide = {
     "The same, without a person. For companies that don't allow personal access tokens. You need an administrator.",
   systems: ["azureDevOps"],
   type: "oauth2",
+  manualSystem: "azure-devops-application",
   credentialName: "azure-devops-app",
   boxes: [PROJECT_BOX, USE_BOX, ...ENTRA_BOXES],
   steps: ({ project }) => [
@@ -462,6 +467,7 @@ const TEAMS_SEND: SetupGuide = {
   purpose: "Send messages to one channel. You don't need an administrator.",
   systems: ["teamsSend"],
   type: "api-key",
+  manualSystem: "teams-send",
   credentialName: "teams-channel",
   boxes: [
     {
@@ -535,6 +541,7 @@ const TEAMS_READ: SetupGuide = {
     "Read the messages of channels. You need an administrator of Microsoft 365.",
   systems: ["teamsRead"],
   type: "oauth2",
+  manualSystem: "teams-read",
   credentialName: "teams-read",
   boxes: [
     {
@@ -587,7 +594,7 @@ const readRepository = (value: string): Read => {
   if (!parts) {
     return {
       problem:
-        "This isn't an address of GitHub: it begins with `https://github.com/`. Open your repository in your browser and copy the address from the top. For GitHub on your own server, go back and choose **Another system**.",
+        "This isn't an address of GitHub: it begins with `https://github.com/`. Open your repository in your browser and copy the address from the top. For GitHub on your own server, click **Set it up manually** at the top of this page.",
     };
   }
   const [owner, repository] = [parts[0], withoutGit(parts[1])];
@@ -614,6 +621,7 @@ const GITHUB: SetupGuide = {
     "Read, create and change issues, comment, and review pull requests. For github.com.",
   systems: ["github"],
   type: "bearer",
+  manualSystem: "github-server",
   credentialName: "github",
   boxes: [
     {
@@ -698,7 +706,7 @@ const readGitLabProject = (value: string): Read => {
   if (!parts) {
     return {
       problem:
-        "This isn't an address of GitLab: it begins with `https://gitlab.com/`. Open your project in your browser and copy the address from the top. For GitLab on your own server, go back and choose **Another system**.",
+        "This isn't an address of GitLab: it begins with `https://gitlab.com/`. Open your project in your browser and copy the address from the top. For GitLab on your own server, click **Set it up manually** at the top of this page.",
     };
   }
   // What comes after `/-/` is a page of the project.
@@ -724,6 +732,7 @@ const GITLAB: SetupGuide = {
     "Issues, merge requests and their comments. With a token of a person, for gitlab.com.",
   systems: ["gitlab"],
   type: "bearer",
+  manualSystem: "gitlab-server",
   credentialName: "gitlab",
   boxes: [
     {
@@ -836,6 +845,7 @@ const SLACK: SetupGuide = {
   purpose: "Send messages to channels, and read them.",
   systems: ["slack"],
   type: "bearer",
+  manualSystem: "slack",
   credentialName: "slack",
   boxes: [
     {

@@ -81,7 +81,7 @@ const KINDS: Kind[] = [
     label: "pipeline credential",
     id: "Name of the credential. Pipelines refer to it; it can't be changed later",
     about:
-      "How a pipeline signs in to another system. Never send a password, key or token here, and never ask for one: the credential is saved without it, and a person enters it in the backoffice. For a system that describe_connectors gives a guidedSetup, always use its guide: ask the person the questions, send guide and answers, and give them the address of the page that shows every click. For others: describe_credential_types has the settings of each type, and read_help pipeline-credentials says what to do in the other system.",
+      "How a pipeline signs in to another system. Never send a password, key or token here, and never ask for one: the credential is saved without it, and a person enters it in the backoffice. For a system that describe_connectors gives a guidedSetup, always use its guide, except when the person has it on their own server: ask the person the questions, send guide and answers, and give them the address of the page that shows every click. For others, and for an own server: send type and settings, with the address in systemAddress. describe_credential_types has the settings of each type, and read_help pipeline-credentials says what to do in the other system.",
     value: object({
       type: { type: "string", enum: [...CREDENTIAL_TYPES] },
       description: text("What it is for"),

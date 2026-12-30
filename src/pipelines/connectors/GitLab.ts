@@ -25,7 +25,7 @@ export const GitLab: Connector = {
   label: "GitLab",
   defaultUrl: "https://gitlab.com",
   urlHelp:
-    "Your own server, e.g. https://gitlab.example.com. Empty: gitlab.com",
+    "Your own server, e.g. https://gitlab.example.com. Empty: the address of the credential, or gitlab.com",
   signIn: "Type bearer: an access token with the scope api or read_api.",
   operations: {
     listIssues: {

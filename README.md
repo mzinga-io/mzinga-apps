@@ -1165,7 +1165,7 @@ Statuses: `pending`, `delivered`, `dead` (gave up after `OUTBOX_MAX_ATTEMPTS`), 
 - Enabling signing creates a secret; the management API returns it once (`secret` in the response). Secrets are stored encrypted and never shown again.
 - `POST /event-subscriptions/:id/rotate-secret` with `{ "graceSeconds": 86400 }` (default 24 h, at most 7 days) returns a new secret; the previous one also signs during the grace period, so `webhook-signature` then carries two signatures. The backoffice has the same action (**Generate new secret**).
 - `POST /event-subscriptions/:id/test` sends a `mzinga.test` event to that subscription only, through the outbox; follow its `eventId` in the delivery log. Not available for v1 RabbitMQ subscriptions, whose exchange every v1 consumer reads.
-- `MZINGA_SECRETS_KEY` encrypts the secrets: a base64 32-byte key (`openssl rand -base64 32`), or `<id>:<key>,<id>:<key>` to rotate it (the first encrypts, all decrypt). Without it, a key derived from `MZINGA_SECRET` is used; set it explicitly in production.
+- `MZINGA_SECRETS_KEY` encrypts the secrets: a base64 32-byte key (`openssl rand -base64 32`), or `<id>:<key>,<id>:<key>` to rotate it (the first encrypts, all decrypt). Without it, a key derived from `MZINGA_SECRET` is used; set it explicitly in production. You can also set it later: what was stored before stays readable as long as `MZINGA_SECRET` is the same.
 - `HOOKS_SIGNING_SECRET` signs the v2 HTTP deliveries of `HOOKSURL_*` env subscriptions (one secret for all of them).
 
 ### Supported Hook Types
@@ -1640,6 +1640,8 @@ The chart sets all of them.
 ### Pipeline credentials
 
 **Jira, Azure DevOps, GitHub, GitLab, Microsoft Teams and Slack, step by step:** **Connect a system** above the list of credentials (`/admin/connect-system`) shows every click, also in the other system, and has one box for each thing to bring back. **Test and save** signs in to the system from Mzinga before anything is saved, and says in plain words what to correct. The type, servers and headers follow from the answers. The test for sending to Teams writes a short message to the channel; the others only read. It needs a way out from the backoffice to `*.atlassian.net`, `dev.azure.com`, `api.github.com`, `gitlab.com`, `slack.com`, `login.microsoftonline.com`, `graph.microsoft.com` or `*.api.powerplatform.com`, and follows `HOOKS_ALLOWED_URL_PATTERNS`; without it, **Save it anyway** skips the test. A **Work tool** step can leave its address empty: the credential has it.
+
+**Another system and manual setup** on the same page opens the form with all settings. **System** (`system`) offers the same systems, also Jira, Azure DevOps, GitHub and GitLab on your own server: it sets the type and says what to enter. **Address of the system** (`systemAddress`, for example `https://gitlab.example.com`) is where a **Work tool** step without its own address goes; **Servers** can then stay empty. The guides have a link to this form too. Kestra refuses private addresses by default: for a server that is only in your own network, allow its addresses in Kestra (`kestra.http.deniedAddresses`) and in the network policies.
 
 The **Pipeline credentials** collection (`/api/pipeline-credentials`) holds what pipelines sign in with. It comes with the same setting as pipelines, and with the same access: `admin` and `pipelines-admin` work with all of them, a custom role with **Can define pipelines** with the ones its users own.
 
