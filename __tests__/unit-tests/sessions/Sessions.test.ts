@@ -1,6 +1,9 @@
 import {
   EndSessionAtLogout,
+  EndSessionsAfterNewPassword,
+  EndSessionsAfterReset,
   ForgetSessions,
+  NoteNewPassword,
   OpenSession,
   RenewSession,
   RequireOpenSession,
@@ -499,6 +502,86 @@ describe("ending sessions", () => {
     await logIn("ada");
     await ForgetSessions({ id: "ada", req: { payload } });
     expect(db.all()).toEqual([]);
+  });
+});
+
+describe("a new password", () => {
+  const change = async (req: any, id: string, data: object) => {
+    const originalDoc = { id };
+    NoteNewPassword({ data, operation: "update", originalDoc, req });
+    await EndSessionsAfterNewPassword({ doc: { id }, req });
+  };
+
+  it("set by the person ends the others, not the browser in use", async () => {
+    const here = jwt("ada");
+    const there = jwt("ada");
+    const other = jwt("bob");
+    await Promise.all([works("ada", there), works("bob", other)]);
+    const { req } = await pass(requestOf("ada", `JWT ${here}`));
+    await change(req, "ada", { password: "a new one" });
+    expect(await works("ada", here)).toBe(true);
+    expect(await works("ada", there)).toBe(false);
+    expect(await works("bob", other)).toBe(true);
+  });
+
+  it("set by somebody else ends all of the person, and none of the other", async () => {
+    const mine = jwt("ada");
+    const theirs = jwt("bob");
+    await works("bob", theirs);
+    const { req } = await pass(requestOf("ada", `JWT ${mine}`));
+    await change(req, "bob", { password: "a new one" });
+    expect(await works("bob", theirs)).toBe(false);
+    expect(await works("ada", mine)).toBe(true);
+  });
+
+  it("ends a login that has no session yet", async () => {
+    const old = jwt("bob");
+    now += 5000;
+    await change(requestOf("ada"), "bob", { password: "a new one" });
+    expect(await works("bob", old)).toBe(false);
+    expect(await works("bob", jwt("bob"))).toBe(true);
+  });
+
+  it("other changes end nothing", async () => {
+    const token = jwt("ada");
+    await works("ada", token);
+    for (const data of [{ email: "x@example.com" }, { password: "" }]) {
+      await change(requestOf("bob"), "ada", data);
+    }
+    expect(await works("ada", token)).toBe(true);
+  });
+
+  it("after a reset only the new login works", async () => {
+    const old = jwt("ada");
+    await works("ada", old);
+    // Signed a moment before the sessions are ended.
+    const fresh = jwt("ada");
+    now += 1500;
+    const cookies = [
+      "lng=en; Path=/",
+      `mzinga-token=${fresh}; Path=/; HttpOnly`,
+    ];
+    const req = requestOf(null, undefined, {
+      res: { getHeader: () => cookies },
+    });
+    const user = { id: "ada" };
+    await EndSessionsAfterReset({ event: "login", req, user });
+    expect(await works("ada", old)).toBe(true);
+    await EndSessionsAfterReset({ event: "passwordReset", req, user });
+    expect(await works("ada", old)).toBe(false);
+    expect(await works("ada", fresh)).toBe(true);
+  });
+
+  it("after a reset without an answer in a browser, nothing works", async () => {
+    const old = jwt("ada");
+    await works("ada", old);
+    const user = { id: "ada" };
+    await EndSessionsAfterReset({
+      event: "passwordReset",
+      req: requestOf(null),
+      user,
+    });
+    expect(await works("ada", old)).toBe(false);
   });
 });
 

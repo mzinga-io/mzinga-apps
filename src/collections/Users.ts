@@ -34,7 +34,10 @@ import { PRIVILEGED_CODE_PATH } from "../privileged/PrivilegedModel";
 import SessionsField from "../components/fields/SessionsField";
 import {
   EndSessionAtLogout,
+  EndSessionsAfterNewPassword,
+  EndSessionsAfterReset,
   ForgetSessions,
+  NoteNewPassword,
   OpenSession,
   RenewSession,
   SessionEndpoints,
@@ -140,11 +143,16 @@ const Users: CollectionConfig = {
         ],
         ...(secondStep
           ? {
-              beforeValidate: [RefuseWeakPassword, RefuseUsedPassword],
-              afterChange: [NotePassword],
+              beforeValidate: [
+                RefuseWeakPassword,
+                RefuseUsedPassword,
+                NoteNewPassword,
+              ],
+              afterChange: [NotePassword, EndSessionsAfterNewPassword],
               afterAuthEvent: [
                 ForgetMustChangeAfterReset,
                 NotePasswordAfterReset,
+                EndSessionsAfterReset,
               ],
             }
           : {}),
@@ -178,7 +186,7 @@ const Users: CollectionConfig = {
             hooks: isServer ? { beforeChange: [ForgetMustChange] } : {},
             admin: {
               description:
-                "For a password that you choose for somebody else: it works for one login, which asks for a new one. Mzinga then clears this by itself. It doesn't end open sessions.",
+                "For a password that you choose for somebody else: it works for one login, which asks for a new one. Mzinga then clears this by itself. The new password also ends the open sessions of this person.",
             },
           } as Field,
           {

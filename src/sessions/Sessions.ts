@@ -182,6 +182,78 @@ export const EndSessionAtLogout = async ({ req }: any) => {
   }
 };
 
+/** Key in the request context: the accounts whose password changes. */
+const PASSWORDS_CONTEXT = "mzingaSessionPasswords";
+
+/**
+ * `beforeValidate` of the users, after the rules for passwords. Core takes the
+ * password out of the data before the hooks that run after the change.
+ */
+export const NoteNewPassword = ({ data, operation, originalDoc, req }: any) => {
+  if (
+    operation === "update" &&
+    typeof data?.password === "string" &&
+    data.password
+  ) {
+    req.context = req.context || {};
+    const ids: Set<string> = (req.context[PASSWORDS_CONTEXT] =
+      req.context[PASSWORDS_CONTEXT] || new Set<string>());
+    ids.add(String(originalDoc.id));
+  }
+  return data;
+};
+
+/**
+ * `afterChange` of the users: a new password ends every other session of the
+ * person, whoever set it. The browser in which the person set it stays logged
+ * in. Assistants stop by themselves: they belong to the password of their day.
+ */
+export const EndSessionsAfterNewPassword = async ({ doc, req }: any) => {
+  const ids: Set<string> | undefined = req.context?.[PASSWORDS_CONTEXT];
+  const id = String(doc.id);
+  if (ids?.delete(id)) {
+    const isOwn = isPerson(req.user) && String(req.user.id) === id;
+    await SessionDeps.store(req.payload).EndAll(
+      id,
+      isOwn ? req.mzingaSession : undefined,
+    );
+  }
+  return doc;
+};
+
+/** The token that the answer to this request sets as cookie. */
+const newTokenOf = (req: any): string | null => {
+  const name = `${req.payload.config.cookiePrefix}-token`;
+  const cookies = [req.res?.getHeader?.("Set-Cookie") ?? []].flat();
+  const found = cookies
+    .map(String)
+    .reverse()
+    .find((text) => text.startsWith(`${name}=`));
+  return found ? cookie({ headers: { cookie: found } }, name) : null;
+};
+
+/**
+ * The same after a reset with the link of the email, which has no hooks. Core
+ * logs the person in with it, so that login gets its session first.
+ */
+export const EndSessionsAfterReset = async ({ event, req, user }: any) => {
+  if (event !== "passwordReset" || !user) {
+    return;
+  }
+  const store = SessionDeps.store(req.payload);
+  const id = String(user.id);
+  const token = newTokenOf(req);
+  const opened = token
+    ? await store.Open({
+        user: id,
+        token: ReadToken(token),
+        method: "unknown",
+        ...from(req),
+      })
+    : null;
+  await store.EndAll(id, opened?._id);
+};
+
 export const ForgetSessions = async ({ id, req }: any) => {
   await SessionDeps.store(req.payload).Forget(String(id));
 };

@@ -370,7 +370,7 @@ Good to know:
 - **An ended session is over with the next request,** on every instance. A logout now ends the session as well, not only the cookie in that browser.
 - **End all** also disconnects the [AI assistants](#mcp-server-for-ai-assistants) that work with the account, and refuses older logins that Mzinga hasn't seen since the upgrade.
 - **After the upgrade** nobody has to log in again: an open login becomes a session with its first request. How it began isn't known then; the same goes for a login through a link for a new password.
-- **API keys have no session.** Turn off the key of a user on the form of the user, or give the account an [expiry date](#accounts-that-expire). A new password doesn't end the sessions: do it on the page.
+- **API keys have no session.** Turn off the key of a user on the form of the user, or give the account an [expiry date](#accounts-that-expire). A new password ends every other session of the person, whoever sets it; only the browser in which the person changes their own password stays logged in (from 2.6.1).
 - **External providers:** ending a session refuses its token in Mzinga. The person can log in again as long as the provider lets them. A client that gets a new access token from the provider starts a new session with it.
 - **Stored** in the MongoDB collection `mzinga_user_sessions`, which no API shows: tokens as hashes only, with IP address and browser, which are personal data. A session is removed when its last token is over, that is 2 hours after the last renewal with Mzinga's own logins.
 - Ended sessions are in the [audit log](#audit-log) as `session-ended` and `all-sessions-ended`.
