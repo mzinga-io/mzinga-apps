@@ -236,6 +236,33 @@ describe("privileged identity management", () => {
     expect(sentMails[0].text).toContain("end all your sessions");
   });
 
+  it.each(["users-oidc", "users-oidc-bearer"])(
+    "asks them by email also with the random password of Mzinga (%s)",
+    async (_strategy) => {
+      record = null;
+      const user = { ...ADMIN, _strategy };
+      const error = await during({ user }, () => RequireConfirmation(user));
+      expect(QuestionOf(error)).toEqual({
+        needs: "code",
+        methods: ["email"],
+        sent: true,
+      });
+      check.mockResolvedValue("email");
+      expect(
+        await during({ user, code: "654321" }, () => RequireConfirmation(user)),
+      ).toBeUndefined();
+    },
+  );
+
+  it("says what is missing when it can't send them a code", async () => {
+    record = null;
+    SecondStepDeps.canMail = () => false;
+    const user = { ...ADMIN, _strategy: "users-oidc" };
+    const error = await during({ user }, () => RequireConfirmation(user));
+    expect(QuestionOf(error)).toEqual({ needs: "person", methods: [] });
+    expect(error.message).toContain("mail service");
+  });
+
   it("asks before each kind of change, and not for reads", async () => {
     const [first] = collectionWithHooks("roles").beforeOperation;
     for (const operation of ["create", "update", "delete", "restoreVersion"]) {

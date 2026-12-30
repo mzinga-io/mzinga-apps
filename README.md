@@ -347,7 +347,7 @@ Good to know:
 - **A code works once.** An app shows a new one every 30 seconds, so two changes in a row have to wait for it. One request that changes many records, such as an import, asks once. A code is also used up when Mzinga then refuses the change, for example for a value that isn't valid.
 - **API keys and [assistants](#mcp-server-for-ai-assistants) can't administer any more,** also with the role `admin`: they can't confirm. They still read, and work with content. Automations that change users, roles or custom entities need the setting off.
 - **People with another role,** such as `pipelines-admin`, aren't asked and cause no email.
-- **External providers:** they do the second step at login. Mzinga then sends the codes for the changes by email.
+- **External providers:** they do the second step at login. Mzinga then sends the codes for the changes by email, also where passwords of Mzinga are on as well.
 - **Needs a mail service** (`SENDGRID_API_KEY`). Without it nobody gets the emails, and administrators with an external provider can't confirm. An email that can't be sent doesn't undo the change; the log says so.
 - **The last administrator lost the phone and the recovery codes?** Turn the setting off, and on again after the new setup.
 - Wrong codes are in the [audit log](#audit-log) as `confirmation-failed`, and count towards the lock of 15 minutes.

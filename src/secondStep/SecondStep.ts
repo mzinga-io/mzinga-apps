@@ -14,6 +14,7 @@ import {
   RequireConfirmation,
 } from "../privileged/PrivilegedAccess";
 import { ADMIN_ROLE, IsPrivilegedOn } from "../privileged/PrivilegedSettings";
+import { IsExternalLogin } from "../utils/ExternalLogin";
 import { ROLES_SLUG } from "../utils/RolesRegistry";
 import { LOCKED, MailCode, SecondStepDeps } from "./SecondStepCodes";
 import {
@@ -285,6 +286,20 @@ const rawAccount = (payload: Payload, id: string): Promise<any> =>
     req: { payload },
   });
 
+/**
+ * Whether this person can type a password of Mzinga. After a login with an
+ * external provider only who has a second step here surely can.
+ */
+const hasOwnPassword = async (
+  payload: Payload,
+  person: any,
+  account: any,
+): Promise<boolean> =>
+  Boolean(account?.hash) &&
+  (!IsExternalLogin(person) ||
+    MethodsOf(await SecondStepDeps.store(payload).Get(String(person.id)))
+      .length > 0);
+
 /** Through core's login, so wrong passwords count and lock as always. */
 const isPassword = async (
   payload: Payload,
@@ -337,7 +352,7 @@ const allowed = async (
     return null;
   }
   const account = await rawAccount(payload, String(person.id));
-  if (!account?.hash) {
+  if (!(await hasOwnPassword(payload, person, account))) {
     fail(res, 409, "You log in with an external provider: set it up there.");
     return null;
   }
@@ -390,7 +405,11 @@ const state = async (req: PayloadRequest, res: Response) => {
   const id = String(person.id);
   const record = await SecondStepDeps.store(payload).Get(id);
   res.json({
-    ownPassword: Boolean((await rawAccount(payload, id))?.hash),
+    ownPassword: await hasOwnPassword(
+      payload,
+      person,
+      await rawAccount(payload, id),
+    ),
     methods: MethodsOf(record),
     available: available(),
     required: await IsRequired(payload, person.roles),
