@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { SECOND_STEP_PATH } from "../src/secondStep/SecondStepModel";
+import { SESSIONS_PATH } from "../src/sessions/SessionModel";
 import { TotpCode } from "../src/secondStep/Totp";
 import { Admin, Api, FillLogin, Login, UniqueSlug } from "./helpers";
 
@@ -75,5 +76,48 @@ test.describe("login", () => {
     await expect(next.locator(".nav__log-out")).toBeAttached();
 
     await Api(page, "DELETE", `/users/${created.body.doc.id}`);
+  });
+
+  test("ends a session elsewhere, and refuses an expired account", async ({
+    page,
+    browser,
+  }) => {
+    await Login(page);
+    const person = {
+      email: `${UniqueSlug("sessions")}@example.com`,
+      password: crypto.randomUUID(),
+    };
+    const created = await Api(page, "POST", "/users", {
+      ...person,
+      firstName: "Two",
+      lastName: "Places",
+      roles: ["editor"],
+    });
+    expect(created.status).toBe(201);
+    const address = `/users/${created.body.doc.id}`;
+
+    const elsewhere = await (await browser.newContext()).newPage();
+    await Login(elsewhere, person);
+    const here = await (await browser.newContext()).newPage();
+    await Login(here, person);
+    await here.goto(`/admin${SESSIONS_PATH}`);
+    await expect(here.locator("[data-session]")).toHaveCount(2);
+    await expect(here.getByText("You are here")).toHaveCount(1);
+    await here.getByRole("button", { name: "End this session" }).click();
+    await expect(here.getByText("The session is over.")).toBeVisible();
+    await expect(here.locator("[data-session]")).toHaveCount(1);
+    await elsewhere.goto("/admin/account");
+    await expect(elsewhere).toHaveURL(/\/admin\/login/);
+
+    const expire = (accountExpiresAt: string | null) =>
+      page.request.patch(`/api${address}`, { data: { accountExpiresAt } });
+    expect((await expire(new Date().toISOString())).ok()).toBe(true);
+    await FillLogin(elsewhere, person);
+    await expect(elsewhere.getByRole("alert")).toContainText("expired");
+    expect((await Api(here, "GET", "/users/sessions")).status).toBe(401);
+    expect((await expire(null)).ok()).toBe(true);
+    expect((await Api(here, "GET", "/users/sessions")).status).toBe(200);
+
+    await Api(page, "DELETE", address);
   });
 });

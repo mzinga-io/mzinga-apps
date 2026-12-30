@@ -6,6 +6,7 @@ import type { PayloadRequest } from "mzinga/types";
 import { AuditActions } from "../audit/AuthEvents";
 import { RecordAudit } from "../audit/AuditLog";
 import { Slugs } from "../collections/Slugs";
+import { STEP_CONTEXT, type SessionStep } from "../sessions/SessionModel";
 import { MZingaLogger } from "../utils/MZingaLogger";
 import { ROLES_SLUG } from "../utils/RolesRegistry";
 import {
@@ -132,6 +133,11 @@ const LOCKED =
 const text = (value: unknown): string =>
   typeof value === "string" ? value.trim().slice(0, 300) : "";
 
+/** For the list of sessions: how the person got in. */
+const rememberStep = (req: any, step: SessionStep) => {
+  req.context = { ...req.context, [STEP_CONTEXT]: step };
+};
+
 /** Core calls it when the password is right and before it makes a token. */
 export const AskSecondStep = async ({ req, user, context }: any) => {
   if (context?.[CHECK_CONTEXT] || req.context?.[CHECK_CONTEXT]) {
@@ -155,6 +161,7 @@ export const AskSecondStep = async ({ req, user, context }: any) => {
   }
   const ticket = text(body.secondStepTicket);
   if (ticket && (await store.TicketOf("done", ticket, true)) === id) {
+    rememberStep(req, "setup");
     return user;
   }
   const code =
@@ -199,6 +206,7 @@ export const AskSecondStep = async ({ req, user, context }: any) => {
       collection: Slugs.Users,
     });
   }
+  rememberStep(req, result);
   return user;
 };
 

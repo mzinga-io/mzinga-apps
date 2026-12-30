@@ -30,6 +30,8 @@ export const AUDIT_ACTION_GROUPS: { label: string; actions: string[] }[] = [
       "second-step-off",
       "second-step-reset",
       "recovery-code-used",
+      "session-ended",
+      "all-sessions-ended",
     ],
   },
   {

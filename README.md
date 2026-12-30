@@ -310,18 +310,38 @@ People with a password in Mzinga can protect their account with a code: from an 
 
 In GraphQL, send the code in the header `x-mzinga-second-step`. A status `429` means too many wrong codes.
 
+### Sessions
+
+**Your account > Sessions** in the backoffice (`/admin/sessions`) shows every place where a person is logged in: how they got in (password, with which second step, or external provider), when, from which IP address, with which browser and system, and when it was last used. Each person sees and ends the own sessions. Administrators see and end those of one person or of everybody.
+
+- **An ended session is over with the next request,** on every instance. A logout now ends the session as well, not only the cookie in that browser.
+- **End all** also disconnects the [AI assistants](#mcp-server-for-ai-assistants) that work with the account, and refuses older logins that Mzinga hasn't seen since the upgrade.
+- **After the upgrade** nobody has to log in again: an open login becomes a session with its first request. How it began isn't known then; the same goes for a login through a link for a new password.
+- **API keys have no session.** Turn off the key of a user on the form of the user, or give the account an [expiry date](#accounts-that-expire). A new password doesn't end the sessions: do it on the page.
+- **External providers:** ending a session refuses its token in Mzinga. The person can log in again as long as the provider lets them. A client that gets a new access token from the provider starts a new session with it.
+- **Stored** in the MongoDB collection `mzinga_user_sessions`, which no API shows: tokens as hashes only, with IP address and browser, which are personal data. A session is removed when its last token is over, that is 2 hours after the last renewal with Mzinga's own logins.
+- Ended sessions are in the [audit log](#audit-log) as `session-ended` and `all-sessions-ended`.
+
+| Request | What |
+|---|---|
+| `GET /api/users/sessions` | The own sessions and assistants. `page`; for administrators `user` (ID) or `everybody=true` |
+| `POST /api/users/sessions/:id/end` | Ends one |
+| `POST /api/users/sessions/end-all` | Ends all of the own. Body: `keepThisOne: true` leaves the one that asks; for administrators `user` or `everybody: true` |
+
+An API client with the role `admin` can use them, too, and has to name `user` or `everybody`.
+
 ### Audit log
 
 Mzinga records changes to every collection, logins and operations in the **Audit log** collection (Admin group, `audit-log`). Nobody can create, change or delete entries through the API, GraphQL or the backoffice, admins included: only Mzinga writes them.
 
 - **Changes:** creates, updates and deletes in every collection, custom entities included. Not recorded: Mzinga's own technical records (view preferences, running instances, delivery queue), saves that change nothing, and reads unless you turn them on.
 - **Reads:** off by default. With `AUDIT_LOG_READS=true` (chart value `auditLog.reads`), each request of a logged-in user or an API client that reads records gives one `read` entry: the record, or for a list the names of the fields it was filtered by, the number of results and up to 100 of their IDs. Not recorded: anonymous reads, your own account, related records loaded with the ones asked for, version history and downloads of files. Expect many entries: one page of the backoffice reads several collections.
-- **Accounts:** `login`, `login-failed`, `logout`, `password-changed`, `password-reset-requested`, `password-reset`, `account-unlocked`, for passwords and single sign-on. Calls with an API key or a bearer token aren't logins; the changes they make are recorded with their name.
+- **Accounts:** `login`, `login-failed`, `logout`, `password-changed`, `password-reset-requested`, `password-reset`, `account-unlocked`, `session-ended`, `all-sessions-ended`, for passwords and single sign-on. Calls with an API key or a bearer token aren't logins; the changes they make are recorded with their name.
 - **Failed logins** name the account only when it exists: the text typed is never recorded. Each instance records up to 60 a minute, then one `login-failed-skipped` entry with the number left out.
 - **Operations:** instance restarts, signing secret rotations, test events, delivery replays, reads of delivery bodies, and pipeline runs started by hand.
 - **Each entry:** time, action, collection and document ID, outcome, actor (user, API client, system or anonymous), origin and correlation ID (from `X-Correlation-Id`, or the trace ID), what changed, and details.
-- **Values:** old and new values are recorded for administration collections, and for `roles` on users. For content, only the names of the changed fields are, because content can hold personal data and an entry can't be corrected. If you need a value, look it up in a point-in-time restore of the database. Secrets (keys, passwords, tokens, signing secrets) are always shown as `[redacted]`. Long values are cut at 300 characters; for custom entity definitions, `details.definitionChanges` lists what changed field by field, and a deletion keeps the whole definition in `details.definition`.
-- **Administration entries** (`administration: true`): changes to administration collections, operations, and on users new and deleted accounts, roles, API keys and passwords set by someone else. Entries written before Mzinga apps 2.4 are all administration entries.
+- **Values:** old and new values are recorded for administration collections, and for `roles` and `accountExpiresAt` on users. For content, only the names of the changed fields are, because content can hold personal data and an entry can't be corrected. If you need a value, look it up in a point-in-time restore of the database. Secrets (keys, passwords, tokens, signing secrets) are always shown as `[redacted]`. Long values are cut at 300 characters; for custom entity definitions, `details.definitionChanges` lists what changed field by field, and a deletion keeps the whole definition in `details.definition`.
+- **Administration entries** (`administration: true`): changes to administration collections, operations, and on users new and deleted accounts, roles, expiry dates, API keys and passwords set by someone else. Entries written before Mzinga apps 2.4 are all administration entries.
 - **Reading:** admins and roles with **Can read the audit log**, in the backoffice, with filters by collection, by type of operation and for administration only. Or with `GET /api/management/v1/audit-log` (filters `action` and `collection`, each with one or more values separated by commas, `administration`, `documentId`, `actor`, `outcome`, `correlationId`, `since`, `until`; newest first) and `GET /api/management/v1/audit-log/:id`.
 - **Retention:** `AUDIT_LOG_RETENTION_DAYS` (default 365; `0` keeps entries forever). It applies to entries written after the change.
 - **Admin operations:** the `admin-operations` collection was removed in Mzinga apps 2.0. Its records are copied into the audit log once at startup (see [Upgrading from 0.x](#upgrading-from-0x)).

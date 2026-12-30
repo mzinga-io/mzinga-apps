@@ -17,8 +17,12 @@ import Logo from "./components/graphics/Logo";
 import ConnectAssistantView from "./components/views/ConnectAssistantView";
 import ConnectSystemView from "./components/views/ConnectSystemView";
 import LoginView from "./components/views/LoginView";
+import SessionsNavLink from "./components/views/SessionsNavLink";
+import SessionsView from "./components/views/SessionsView";
 import SecondStepView from "./components/views/SecondStepView";
 import { RequireLiveAccount } from "./accounts/AccountExpiry";
+import { RequireOpenSession } from "./sessions/Sessions";
+import { SESSIONS_PATH } from "./sessions/SessionModel";
 import { SecondStepMutations } from "./secondStep/SecondStep";
 import { SECOND_STEP_PATH } from "./secondStep/SecondStepModel";
 import { CONNECT_PATH } from "./pipelines/setup/SetupGuides";
@@ -169,7 +173,7 @@ const config = {
       beforeDashboard: [RestartPending, AdministerInstance],
       // Reloads once after login when the config was built without custom entities.
       providers: [ConfigRefresh],
-      afterNavLinks: [PermissionsNavLink, ApiDocsNavLink],
+      afterNavLinks: [SessionsNavLink, PermissionsNavLink, ApiDocsNavLink],
       views: {
         Permissions: {
           Component: PermissionsView,
@@ -183,6 +187,11 @@ const config = {
         SecondStep: {
           Component: SecondStepView,
           path: SECOND_STEP_PATH,
+          exact: true,
+        },
+        Sessions: {
+          Component: SessionsView,
+          path: SESSIONS_PATH,
           exact: true,
         },
         // The ID of the request follows.
@@ -243,6 +252,7 @@ const config = {
             // The MCP server and its SDK: server only.
             [path.resolve(__dirname, "mcp/McpEndpoint")]: false,
             [path.resolve(__dirname, "accounts/AccountExpiry")]: false,
+            [path.resolve(__dirname, "sessions/Sessions")]: false,
             [path.resolve(__dirname, "secondStep/SecondStep")]: false,
             [path.resolve(__dirname, "mcp/signin/SignInEndpoints")]: false,
             payload: path.resolve("./node_modules/mzinga"),
@@ -272,7 +282,9 @@ const config = {
     // Runs after authentication, before every REST and GraphQL route.
     postMiddleware: [
       APIKeyUtils.RequireEnabledAPIKey,
-      ...(typeof window === "undefined" ? [RequireLiveAccount] : []),
+      ...(typeof window === "undefined"
+        ? [RequireLiveAccount, RequireOpenSession]
+        : []),
     ],
   },
   upload: {

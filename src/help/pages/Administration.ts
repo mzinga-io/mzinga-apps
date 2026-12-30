@@ -70,6 +70,20 @@ export const USERS_HELP: HelpContent = {
       ],
     },
     {
+      id: "sessions",
+      title: "Where you are logged in",
+      intro:
+        "**Your account > Sessions** in the menu lists every browser and program that is logged in with your account, and how it got in.",
+      points: [
+        "**You don't know one of them?** Click **End this session**, then change your password.",
+        "**You lost a device, or used a computer of somebody else?** End its session from here.",
+        "**End all other sessions** leaves only the browser that you use now. Connected AI assistants lose their access, too.",
+        "**Administrators** also see the sessions of everybody. For one person, open the user and click **Where this person is logged in**.",
+        "**Ending a session doesn't lock anybody out:** the person can log in again. To prevent it, set **Account expires**.",
+        "The name of the browser is what the program says of itself. API keys aren't in the list: they have no session.",
+      ],
+    },
+    {
       id: "expiry",
       title: "An account that expires",
       intro:
