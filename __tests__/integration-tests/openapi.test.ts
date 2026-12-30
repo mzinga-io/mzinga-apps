@@ -37,7 +37,8 @@ describe("GET /api/openapi.json", () => {
   const slug = `items-${suffix}`;
   const role = `limited-${suffix}`;
   const email = `${role}@example.com`;
-  const password = crypto.randomUUID();
+  // Keeps the rules for passwords.
+  const password = `A1${crypto.randomUUID()}`;
   const cleanUp: string[] = [];
 
   const create = async (path: string, body: unknown) => {

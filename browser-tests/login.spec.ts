@@ -38,7 +38,7 @@ test.describe("login", () => {
     await Login(page);
     const person = {
       email: `${UniqueSlug("second-step")}@example.com`,
-      password: crypto.randomUUID(),
+      password: `A1${crypto.randomUUID()}`,
     };
     const created = await Api(page, "POST", "/users", {
       ...person,
@@ -85,7 +85,7 @@ test.describe("login", () => {
     await Login(page);
     const person = {
       email: `${UniqueSlug("sessions")}@example.com`,
-      password: crypto.randomUUID(),
+      password: `A1${crypto.randomUUID()}`,
     };
     const created = await Api(page, "POST", "/users", {
       ...person,
