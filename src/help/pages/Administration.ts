@@ -70,10 +70,23 @@ export const USERS_HELP: HelpContent = {
       ],
     },
     {
+      id: "expiry",
+      title: "An account that expires",
+      intro:
+        "For people who need Mzinga for a limited time, or to lock somebody without deleting anything.",
+      points: [
+        "Open the user in Admin > Users and set **Account expires**. From that moment they can't log in, and their API key, open sessions and connected assistants stop, too.",
+        "**To lock somebody now,** choose the current time.",
+        "**To let them in again,** choose a later date or clear it. Password, second step and API key are still the same.",
+        "You can't change the date of your own account. Ask another administrator.",
+      ],
+    },
+    {
       id: "leave",
       title: "When somebody leaves",
       points: [
         "**Block them at your login provider** if you use single sign-on. If you only delete the user here, their next login creates it again, with the role `public`.",
+        "**You know the last day already?** Set **Account expires** on the user.",
         "**Remove their roles** or delete the user. Removing the roles keeps the name next to what they wrote.",
         "**API clients** that they created stay. Look in Admin > API clients for keys that they know, and generate new ones.",
       ],

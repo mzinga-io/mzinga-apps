@@ -1,5 +1,6 @@
 import { createHash } from "crypto";
 import type { Payload } from "mzinga";
+import { IsExpired } from "../../accounts/AccountExpiryModel";
 import { Slugs } from "../../collections/Slugs";
 import { MZingaLogger } from "../../utils/MZingaLogger";
 import { MCP_LEVELS, type McpLevel, McpSettings } from "../McpSettings";
@@ -129,7 +130,12 @@ const personOf = async (
   accountMark: string | undefined,
 ): Promise<any> => {
   const raw = await rawAccount(payload, id);
-  if (!raw || raw._verified === false || markOf(raw) !== accountMark) {
+  if (
+    !raw ||
+    raw._verified === false ||
+    IsExpired(raw) ||
+    markOf(raw) !== accountMark
+  ) {
     return null;
   }
   const user: any = await payload.findByID({

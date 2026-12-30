@@ -332,6 +332,11 @@ export const SignInEndpoints = ({ store, read }: SignInOptions): Endpoint[] => {
     if (!known || known.clientId !== body.client_id) {
       return oauthError(res, "invalid_grant");
     }
+    // First: an expired account keeps its token, for when it is extended.
+    const person = await PersonOf(payload, known);
+    if (!person) {
+      return oauthError(res, "invalid_grant");
+    }
     const used = await store(req).Use<SignInToken>("refresh", secret);
     if (
       used.state === "again" &&
@@ -344,8 +349,7 @@ export const SignInEndpoints = ({ store, read }: SignInOptions): Endpoint[] => {
         "renewal used twice",
       );
     }
-    const person = used.state === "ok" && (await PersonOf(payload, used.data));
-    if (!person) {
+    if (used.state !== "ok") {
       return oauthError(res, "invalid_grant");
     }
     await giveTokens(req, res, known, person.assistant.level);

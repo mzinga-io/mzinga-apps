@@ -8,6 +8,8 @@ import { RolesUtils } from "../utils/RolesUtils";
 import { Media } from "./Media";
 import { Slugs } from "./Slugs";
 import { HelpField, HelpInList } from "../components/HelpLink";
+import { RefuseExpiredLogin, KeepOwnExpiry } from "../accounts/AccountExpiry";
+import { ACCOUNT_EXPIRY_FIELD } from "../accounts/AccountExpiryModel";
 import SecondStepField from "../components/fields/SecondStepField";
 import {
   AskSecondStep,
@@ -60,7 +62,8 @@ const HasOwnPasswords = !EnvUtils.GetAsBoolean(
   Env["PAYLOAD_PUBLIC_DISABLE_LOCAL_STRATEGY"],
 );
 // The browser has no use for the server's part.
-const secondStep = HasOwnPasswords && typeof window === "undefined";
+const isServer = typeof window === "undefined";
+const secondStep = HasOwnPasswords && isServer;
 const Users: CollectionConfig = {
   slug: Slugs.Users,
   auth: {
@@ -87,7 +90,11 @@ const Users: CollectionConfig = {
   },
   endpoints: secondStep ? SecondStepEndpoints : [],
   hooks: secondStep
-    ? { beforeLogin: [AskSecondStep], afterDelete: [ForgetSecondStep] }
+    ? {
+        // The expiry first: nobody sets up a second step for a closed account.
+        beforeLogin: [RefuseExpiredLogin, AskSecondStep],
+        afterDelete: [ForgetSecondStep],
+      }
     : {},
   fields: [
     HelpField("users"),
@@ -108,6 +115,22 @@ const Users: CollectionConfig = {
       type: "email",
       admin: {
         readOnly: true,
+      },
+    },
+    {
+      name: ACCOUNT_EXPIRY_FIELD,
+      label: "Account expires",
+      type: "date",
+      access: {
+        create: access.GetIsAdminFieldLevelAccess,
+        update: access.GetIsAdminFieldLevelAccess,
+      },
+      hooks: isServer ? { beforeChange: [KeepOwnExpiry] } : {},
+      admin: {
+        position: "sidebar",
+        date: { pickerAppearance: "dayAndTime" },
+        description:
+          "From then on, this person can't use Mzinga: no login, no API key, no open session. Nothing is deleted. A later date, or none, lets them in again with the same password and key.",
       },
     },
     {
@@ -210,6 +233,7 @@ export interface User {
   resetPasswordExpiration?: string;
   loginAttempts?: number;
   lockUntil?: string;
+  accountExpiresAt?: string;
   createdAt: string;
   updatedAt: string;
 }

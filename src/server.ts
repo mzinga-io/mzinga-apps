@@ -17,7 +17,6 @@ import payloadPkg from "mzinga/package.json";
 import { PayloadRequest } from "mzinga/types";
 import path from "path";
 import vm from "vm";
-import { RegisterApiDocs } from "./apiDocs/ApiDocs";
 import { RegisterConfigRoutes } from "./endpoints/configRoutes";
 import type { OutboxRelay } from "./events/outbox/OutboxRelay";
 import type { TaskScheduler } from "./scheduler/TaskScheduler";
@@ -410,6 +409,9 @@ const start = async () => {
     OIDCRoutes(app);
   }
   if (ServeModes.ServesAdmin(serveMode)) {
+    // Loaded here, not at the top: it needs the collections, which can only be
+    // loaded once core has read the configuration (it takes care of the styles).
+    const { RegisterApiDocs } = await import("./apiDocs/ApiDocs");
     RegisterApiDocs(app, payload);
     if (ArePipelinesEnabled(process.env)) {
       // Not at the top: it reads the collections, which need Mzinga's configuration.

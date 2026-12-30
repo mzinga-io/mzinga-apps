@@ -1,3 +1,4 @@
+import { ACCOUNT_EXPIRY_FIELD } from "../accounts/AccountExpiryModel";
 import type { CollectionConfig } from "mzinga/types";
 import { Slugs } from "../collections/Slugs";
 import { DefinitionChanges } from "../customizations/DefinitionDiff";
@@ -65,7 +66,12 @@ const ACCOUNT_STATE_FIELDS = [
   "_verificationToken",
 ];
 
-const ACCOUNT_RIGHTS_FIELDS = new Set(["roles", "apiKey", "enableAPIKey"]);
+const ACCOUNT_RIGHTS_FIELDS = new Set([
+  "roles",
+  "apiKey",
+  "enableAPIKey",
+  ACCOUNT_EXPIRY_FIELD,
+]);
 
 /** Administration collections (decision AO1): recorded with values. */
 export const AuditedCollections = (): Record<string, AuditSettings> => ({
@@ -88,7 +94,7 @@ export const AuditedCollections = (): Record<string, AuditSettings> => ({
   },
   // Accounts and their rights are administration, a new phone number isn't.
   [Slugs.Users]: {
-    values: ["roles", "enableAPIKey"],
+    values: ["roles", "enableAPIKey", ACCOUNT_EXPIRY_FIELD],
     administration: (operation, changes) =>
       operation !== "update" ||
       changes.some(({ field }) => ACCOUNT_RIGHTS_FIELDS.has(field)),

@@ -138,6 +138,16 @@ describe("changes to users (AO7)", () => {
     expect(JSON.stringify(created)).not.toMatch(/secret-key|new@example/);
   });
 
+  it("say until when an account can be used", async () => {
+    const { created, save } = setup(users(), EDITOR);
+    const accountExpiresAt = "2030-01-01T00:00:00.000Z";
+    await save("update", before, { accountExpiresAt });
+    expect(created[0].administration).toBe(true);
+    expect(created[0].changes).toMatchObject([
+      { field: "accountExpiresAt", to: accountExpiresAt },
+    ]);
+  });
+
   it("give no entry for what a login writes", async () => {
     const { created, save } = setup(users());
     await save("update", before, { loginAttempts: 3, lockUntil: "x" });
