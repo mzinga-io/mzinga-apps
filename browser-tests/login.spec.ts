@@ -78,6 +78,50 @@ test.describe("login", () => {
     await Api(page, "DELETE", `/users/${created.body.doc.id}`);
   });
 
+  test("asks for a new password after a temporary one", async ({
+    page,
+    browser,
+  }) => {
+    await Login(page);
+    const person = {
+      email: `${UniqueSlug("temporary")}@example.com`,
+      password: `A1${crypto.randomUUID()}`,
+    };
+    const user = {
+      ...person,
+      firstName: "New",
+      lastName: "Person",
+      roles: ["editor"],
+      mustChangePassword: true,
+    };
+    const weak = await Api(page, "POST", "/users", {
+      ...user,
+      password: "short",
+    });
+    expect(weak.status).toBe(400);
+    const created = await Api(page, "POST", "/users", user);
+    expect(created.status).toBe(201);
+
+    const own = await (await browser.newContext()).newPage();
+    await FillLogin(own, person);
+    await expect(own.getByText("Choose a new password")).toBeVisible();
+    const choose = async (password: string) => {
+      await own.getByLabel("New password").fill(password);
+      await own.getByLabel("The same again").fill(password);
+      await own.getByRole("button", { name: "Save and log in" }).click();
+    };
+    await choose("short");
+    await expect(own.getByRole("alert")).toContainText("Still needs");
+    const password = `B2${crypto.randomUUID()}`;
+    await choose(password);
+    await expect(own.locator(".nav__log-out")).toBeAttached();
+
+    const next = await (await browser.newContext()).newPage();
+    await Login(next, { ...person, password });
+
+    await Api(page, "DELETE", `/users/${created.body.doc.id}`);
+  });
+
   test("ends a session elsewhere, and refuses an expired account", async ({
     page,
     browser,
