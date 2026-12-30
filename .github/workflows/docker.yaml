@@ -123,6 +123,20 @@ jobs:
             -t $ACR_NAME.azurecr.io/${{ needs.set-version.outputs.api_image }}:${{ needs.set-version.outputs.version }} .
           docker push $ACR_NAME.azurecr.io/${{ needs.set-version.outputs.api_image }}:${{ needs.set-version.outputs.version }}
 
+      # Stops here, before the public registry, on a critical finding that has a
+      # fix. The log is public: it says that there is one, not which. Code
+      # scanning has the details for branch builds.
+      - name: Check API image
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ${{ env.ACR_NAME }}.azurecr.io/${{ needs.set-version.outputs.api_image }}:${{ needs.set-version.outputs.version }}
+          scanners: vuln
+          severity: CRITICAL
+          ignore-unfixed: true
+          format: json
+          output: trivy-api-critical.json
+          exit-code: "1"
+
       # Builds of apps 2.0 and later: branch builds, and pull requests (the e2e
       # job deploys them from here), except into release/2.0, which has no e2e
       # job. 0.x builds stay on ACR only.
@@ -143,9 +157,9 @@ jobs:
           fi
 
       # Release images only: results go to code scanning (maintainers only),
-      # the log shows no findings. Report-only: never fails the build.
+      # the log shows no findings. Report-only: also when the check above failed.
       - name: Scan API image
-        if: ${{ github.event_name != 'pull_request' }}
+        if: ${{ !cancelled() && github.event_name != 'pull_request' }}
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         continue-on-error: true
         with:
@@ -158,7 +172,7 @@ jobs:
           exit-code: "0"
 
       - name: Upload API scan to code scanning
-        if: ${{ github.event_name != 'pull_request' && hashFiles('trivy-api.sarif') != '' }}
+        if: ${{ !cancelled() && github.event_name != 'pull_request' && hashFiles('trivy-api.sarif') != '' }}
         uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         continue-on-error: true
         with:
@@ -194,6 +208,20 @@ jobs:
             -t $ACR_NAME.azurecr.io/${{ needs.set-version.outputs.bo_image }}:${{ needs.set-version.outputs.version }} .
           docker push $ACR_NAME.azurecr.io/${{ needs.set-version.outputs.bo_image }}:${{ needs.set-version.outputs.version }}
 
+      # Stops here, before the public registry, on a critical finding that has a
+      # fix. The log is public: it says that there is one, not which. Code
+      # scanning has the details for branch builds.
+      - name: Check Backoffice image
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ${{ env.ACR_NAME }}.azurecr.io/${{ needs.set-version.outputs.bo_image }}:${{ needs.set-version.outputs.version }}
+          scanners: vuln
+          severity: CRITICAL
+          ignore-unfixed: true
+          format: json
+          output: trivy-backoffice-critical.json
+          exit-code: "1"
+
       # Builds of apps 2.0 and later: branch builds, and pull requests (the e2e
       # job deploys them from here), except into release/2.0, which has no e2e
       # job. 0.x builds stay on ACR only.
@@ -214,9 +242,9 @@ jobs:
           fi
 
       # Release images only: results go to code scanning (maintainers only),
-      # the log shows no findings. Report-only: never fails the build.
+      # the log shows no findings. Report-only: also when the check above failed.
       - name: Scan Backoffice image
-        if: ${{ github.event_name != 'pull_request' }}
+        if: ${{ !cancelled() && github.event_name != 'pull_request' }}
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         continue-on-error: true
         with:
@@ -229,7 +257,7 @@ jobs:
           exit-code: "0"
 
       - name: Upload Backoffice scan to code scanning
-        if: ${{ github.event_name != 'pull_request' && hashFiles('trivy-backoffice.sarif') != '' }}
+        if: ${{ !cancelled() && github.event_name != 'pull_request' && hashFiles('trivy-backoffice.sarif') != '' }}
         uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         continue-on-error: true
         with:

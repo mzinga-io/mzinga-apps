@@ -125,6 +125,26 @@ Tags are the release versions (for example `2.0.0`); `latest` points to the newe
 
 These are the official images from Mzinga 2.0 (apps 2.0) onward. Earlier versions (0.x and 1.0.0) were published only to `newesissrl.azurecr.io/mzinga/payload/gh/api` and `newesissrl.azurecr.io/mzinga/payload/gh/backoffice`. Every build is still pushed there too, for compatibility, until that registry is retired. To run Mzinga on Kubernetes, use the Helm chart in [mzinga-io/helm-charts](https://github.com/mzinga-io/helm-charts).
 
+**What is inside (from 2.7).** Alpine Linux, the `node` program, the built server and the packages it needs. There is no `npm`, `npx`, `bash` or `curl`: for a look inside, use `sh` and `wget`. Run the maintenance scripts with `node`, as shown with each of them, for example `node dist/scripts/runStartupMigrations.js`.
+
+### Container user
+
+From 2.7 the images run as user and group `1000` (`node`), not as root. The server writes only to:
+
+| Path | What |
+|---|---|
+| `/app/<TENANT>` | Uploads, when they are stored on disk |
+| `/app/dist/env-config.js`, `/app/build/index.html` | The settings for the browser, at each start |
+
+**When you update from 2.6 with uploads on disk,** user 1000 must be able to write to the volume. If it can't, Mzinga starts, existing files still open, and the log has a warning that names the folder. Uploads fail until you do one of these:
+
+- **Kubernetes, block volumes:** set `fsGroup: 1000` in the pod's `securityContext`. Kubernetes then changes the group of the files.
+- **Kubernetes, file shares:** mount them for user 1000 (`uid=1000,gid=1000` in the mount options of Azure Files, an access point for EFS).
+- **Docker:** change the owner once: `docker run --rm -v <volume>:/data alpine chown -R 1000:1000 /data`.
+- **For now:** run the container as root as before, with `runAsUser: 0` or `docker run --user 0`.
+
+Nothing changes with [cloud storage](#cloud-storage).
+
 ## Running with Docker Compose
 
 You can run the stack using Docker Compose in two modes.
