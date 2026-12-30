@@ -370,7 +370,7 @@ Good to know:
 - **An ended session is over with the next request,** on every instance. A logout now ends the session as well, not only the cookie in that browser.
 - **End all** also disconnects the [AI assistants](#mcp-server-for-ai-assistants) that work with the account, and refuses older logins that Mzinga hasn't seen since the upgrade.
 - **After the upgrade** nobody has to log in again: an open login becomes a session with its first request. How it began isn't known then; the same goes for a login through a link for a new password.
-- **API keys have no session.** Turn off the key of a user on the form of the user, or give the account an [expiry date](#accounts-that-expire). A new password doesn't end the sessions: do it on the page.
+- **API keys have no session.** Turn off the key of a user on the form of the user, or give the account an [expiry date](#accounts-that-expire). A new password ends every other session of the person, whoever sets it; only the browser in which the person changes their own password stays logged in (from 2.6.1).
 - **External providers:** ending a session refuses its token in Mzinga. The person can log in again as long as the provider lets them. A client that gets a new access token from the provider starts a new session with it.
 - **Stored** in the MongoDB collection `mzinga_user_sessions`, which no API shows: tokens as hashes only, with IP address and browser, which are personal data. A session is removed when its last token is over, that is 2 hours after the last renewal with Mzinga's own logins.
 - Ended sessions are in the [audit log](#audit-log) as `session-ended` and `all-sessions-ended`.
@@ -461,6 +461,8 @@ Applications and integrations authenticate as **API clients** (Admin > API clien
 | Expire | **Expires at** | `PATCH` with `{"expiresAt": "<ISO date>"}` |
 
 A disabled, expired or revoked key is refused and the request continues as anonymous. **Last used at** is updated at most once a minute. A client reads its own record at `GET /api/api-clients/me`.
+
+**Profile fields from the OIDC provider.** First and last name of a user come from the claims `given_name` and `family_name`. To copy other claims, set `OIDC_FIELDS_MAPPINGS` (from 2.6.1), for example `[{"from":"given_name","to":"firstName"},{"from":"family_name","to":"lastName"},{"from":"nickname","to":"nickname"}]`. It replaces the default, so list the names, too. The fields must exist on the user.
 
 **OIDC service accounts.** A service account of the OIDC provider (a Zitadel machine user, or a Keycloak client with service accounts enabled) can act as an API client with its own access token, `Authorization: Bearer <token>`, instead of a key. Open the client's **OIDC service account** section and set the provider's **Issuer** (the token's `iss`) and the account's **Subject** (its `sub`: the Zitadel machine user ID, or the ID of Keycloak's `service-account-<client>` user). The token is checked like any bearer token (`OIDC_AUDIENCE` must be set, see the OIDC plugin), then the client's roles apply, not the token's. A disabled or expired client is refused, as is a service account linked to more than one client. Without a linked client, service-account tokens are refused.
 

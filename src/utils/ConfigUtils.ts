@@ -861,16 +861,14 @@ export class ConfigUtils {
     // The plugin reads its settings itself: `*_OIDC_*` variables first, the
     // `PAYLOAD_PUBLIC_ZITADEL_*` names as fallback with a warning (P2, P7).
     const oidcPlugin = OIDCStrategyPlugin({
-      fieldsMappings: [
-        {
-          from: "given_name",
-          to: "firstName",
-        },
-        {
-          from: "family_name",
-          to: "lastName",
-        },
-      ],
+      // What is given here wins over the variable, so nothing is given when it
+      // is set: the plugin then reads it itself.
+      fieldsMappings: this.config.Env?.OIDC_FIELDS_MAPPINGS?.trim()
+        ? undefined
+        : [
+            { from: "given_name", to: "firstName" },
+            { from: "family_name", to: "lastName" },
+          ],
       // Bearer tokens of OIDC service accounts act as the API client linked
       // to their issuer and subject (AK5), with the client's roles.
       serviceAccounts: {
