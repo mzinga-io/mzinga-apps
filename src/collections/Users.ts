@@ -11,6 +11,14 @@ import { HelpField, HelpInList } from "../components/HelpLink";
 import { RefuseExpiredLogin, KeepOwnExpiry } from "../accounts/AccountExpiry";
 import { ACCOUNT_EXPIRY_FIELD } from "../accounts/AccountExpiryModel";
 import SecondStepField from "../components/fields/SecondStepField";
+import SessionsField from "../components/fields/SessionsField";
+import {
+  EndSessionAtLogout,
+  ForgetSessions,
+  OpenSession,
+  RenewSession,
+  SessionEndpoints,
+} from "../sessions/Sessions";
 import {
   AskSecondStep,
   ForgetSecondStep,
@@ -88,12 +96,23 @@ const Users: CollectionConfig = {
     // auto-created by SSO.
     admin: access.GetCanAccessAdminPanel,
   },
-  endpoints: secondStep ? SecondStepEndpoints : [],
-  hooks: secondStep
+  endpoints: isServer
+    ? [...SessionEndpoints, ...(secondStep ? SecondStepEndpoints : [])]
+    : [],
+  hooks: isServer
     ? {
         // The expiry first: nobody sets up a second step for a closed account.
-        beforeLogin: [RefuseExpiredLogin, AskSecondStep],
-        afterDelete: [ForgetSecondStep],
+        beforeLogin: [
+          RefuseExpiredLogin,
+          ...(secondStep ? [AskSecondStep] : []),
+        ],
+        afterLogin: [OpenSession],
+        afterRefresh: [RenewSession],
+        afterLogout: [EndSessionAtLogout],
+        afterDelete: [
+          ForgetSessions,
+          ...(secondStep ? [ForgetSecondStep] : []),
+        ],
       }
     : {},
   fields: [
@@ -107,6 +126,11 @@ const Users: CollectionConfig = {
           } as Field,
         ]
       : []),
+    {
+      name: "sessions",
+      type: "ui",
+      admin: { components: { Field: SessionsField } },
+    },
     // Only with user API keys on: without useAPIKey, core adds no key
     // fields and these would become plain fields.
     ...(UserApiKeysEnabled ? UserApiKeyFields : []),

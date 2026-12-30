@@ -9,6 +9,7 @@ import { pipeline as pipeStreams } from "stream/promises";
 import { RecordAudit } from "../../audit/AuditLog";
 import { Slugs } from "../../collections/Slugs";
 import { RequireLiveAccount } from "../../accounts/AccountExpiry";
+import { RequireOpenSession } from "../../sessions/Sessions";
 import { APIKeyUtils } from "../../utils/APIKeyUtils";
 import { MZingaLogger } from "../../utils/MZingaLogger";
 import { FLOW_NAMESPACE } from "../FlowGenerator";
@@ -266,6 +267,7 @@ export const KestraUiProxy = (
   router.use(payload.authenticate);
   router.use(APIKeyUtils.RequireEnabledAPIKey);
   router.use(RequireLiveAccount);
+  router.use(RequireOpenSession);
   router.use((req: Request, res: Response, next: NextFunction) => {
     const user = (req as any).user as (User & { _strategy?: string }) | null;
     if (!user) {
