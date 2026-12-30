@@ -1,6 +1,7 @@
 import type { PipelineLake } from "./PipelineModel";
 import { Dialect, HasCatalogs, SqlProblem } from "./Sql";
 import { ConnectorUrl } from "./connectors";
+import { SystemsOf } from "./setup/ManualSystems";
 import {
   FindKestraExpressions,
   Problem,
@@ -176,9 +177,12 @@ export const UsesField = (type: unknown, field: string): boolean =>
 /** What to enter for a type, without and with the secrets. */
 export const FieldsOfType = (type: CredentialType) => ({
   // Both are read from the key file.
-  settings: PLAIN_FIELDS[type].filter(
-    (field) => !["projectId", "clientEmail"].includes(field),
-  ),
+  settings: [
+    ...PLAIN_FIELDS[type].filter(
+      (field) => !["projectId", "clientEmail"].includes(field),
+    ),
+    ...(UsesField(type, "hosts") ? ["systemAddress"] : []),
+  ],
   secrets: SECRET_FIELDS[type],
   secretList: SECRET_LISTS[type],
 });
@@ -268,8 +272,12 @@ export type CredentialDoc = {
   storedSecrets?: string[] | null;
   /** Which required secrets nobody has entered yet, named the same way. */
   missingSecrets?: string[] | null;
-  /** Of the guided setup: a work tool without its own address uses it. */
+  /** A work tool without its own address uses it. */
   systemAddress?: string | null;
+  /** Of the guided setup, see SetupGuides. */
+  guide?: string | null;
+  /** Chosen in the form, see ManualSystems. */
+  system?: string | null;
   [field: string]: unknown;
 };
 
@@ -806,6 +814,23 @@ export const CredentialUses = (pipeline: any): CredentialUse[] => {
   return uses.filter((use): use is CredentialUse => Boolean(use.name));
 };
 
+/**
+ * Where a work tool sends to: its own address, else the one of its credential
+ * when that is for this system, else the usual one of the system.
+ */
+export const AddressOf = (
+  step: { system?: unknown; url?: unknown },
+  credential?: Pick<CredentialDoc, "systemAddress" | "guide" | "system">,
+): string => {
+  const systems = credential && SystemsOf(credential);
+  const isForSystem = !systems || systems.includes(String(step?.system));
+  return String(
+    step?.url ||
+      (isForSystem && credential?.systemAddress) ||
+      ConnectorUrl(step),
+  );
+};
+
 /** Work tools without an address get the one of their credential. */
 export const WithSystemAddresses = <T>(
   pipeline: T,
@@ -816,8 +841,8 @@ export const WithSystemAddresses = <T>(
       ? blocks.map((block) => ({
           ...block,
           ...(block?.steps ? { steps: fill(block.steps) } : {}),
-          ...(block?.blockType === "connector" && !ConnectorUrl(block)
-            ? { url: credentials.get(block.credential)?.systemAddress }
+          ...(block?.blockType === "connector" && !block.url
+            ? { url: AddressOf(block, credentials.get(block.credential)) }
             : {}),
         }))
       : blocks;
