@@ -687,7 +687,7 @@ const connectorFields: Field[] = [
         : ValidateHttpUrl(value)) as any,
     admin: {
       description:
-        "Leave it empty with a credential from the guided setup: that has the address.",
+        "Leave it empty when the credential has the address.",
     },
   },
   credentialField("http", false, "How to sign in to the system."),
