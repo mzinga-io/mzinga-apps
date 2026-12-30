@@ -1145,7 +1145,7 @@ Statuses: `pending`, `delivered`, `dead` (gave up after `OUTBOX_MAX_ATTEMPTS`), 
 - Enabling signing creates a secret; the management API returns it once (`secret` in the response). Secrets are stored encrypted and never shown again.
 - `POST /event-subscriptions/:id/rotate-secret` with `{ "graceSeconds": 86400 }` (default 24 h, at most 7 days) returns a new secret; the previous one also signs during the grace period, so `webhook-signature` then carries two signatures. The backoffice has the same action (**Generate new secret**).
 - `POST /event-subscriptions/:id/test` sends a `mzinga.test` event to that subscription only, through the outbox; follow its `eventId` in the delivery log. Not available for v1 RabbitMQ subscriptions, whose exchange every v1 consumer reads.
-- `MZINGA_SECRETS_KEY` encrypts the secrets: a base64 32-byte key (`openssl rand -base64 32`), or `<id>:<key>,<id>:<key>` to rotate it (the first encrypts, all decrypt). Without it, a key derived from `MZINGA_SECRET` is used; set it explicitly in production.
+- `MZINGA_SECRETS_KEY` encrypts the secrets: a base64 32-byte key (`openssl rand -base64 32`), or `<id>:<key>,<id>:<key>` to rotate it (the first encrypts, all decrypt). Without it, a key derived from `MZINGA_SECRET` is used; set it explicitly in production. You can also set it later: what was stored before stays readable as long as `MZINGA_SECRET` is the same.
 - `HOOKS_SIGNING_SECRET` signs the v2 HTTP deliveries of `HOOKSURL_*` env subscriptions (one secret for all of them).
 
 ### Supported Hook Types
