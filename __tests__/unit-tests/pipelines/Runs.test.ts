@@ -393,18 +393,18 @@ describe("runs through the API", () => {
   });
 
   it("starts a run by hand, and records it", async () => {
-    expect((await ask("post", "/:id/runs", owner)).status).toBe(400);
+    const event = { data: { operation: "create", doc: { id: "1" } } };
     const { status, body } = await ask(
       "post",
       "/:id/runs",
       owner,
       {},
       {
-        body: { data: { id: "e1" } },
+        body: { data: event },
       },
     );
     expect([status, body]).toEqual([201, { id: "new1" }]);
-    expect(calls.at(-1).body.get("event")).toBe('{"id":"e1"}');
+    expect(calls.at(-1).body.get("event")).toBe(JSON.stringify(event));
     expect(audits.at(-1)).toMatchObject({
       action: "pipeline.run",
       documentId: "p1",
@@ -412,6 +412,36 @@ describe("runs through the API", () => {
     });
     stored.enabled = false;
     expect((await ask("post", "/:id/runs", owner)).status).toBe(409);
+  });
+
+  it("doesn't start on an incomplete event: the run would send empty records", async () => {
+    const start = (body: any) => ask("post", "/:id/runs", owner, {}, { body });
+    const doc = { id: "1", title: "One" };
+    for (const data of [
+      undefined,
+      null,
+      "x",
+      [doc],
+      {},
+      { doc },
+      { data: null },
+      { data: [doc] },
+      { data: {} },
+      { data: doc },
+      { data: { operation: "create", doc: "1" } },
+      { data: { operation: "create", doc: {} } },
+    ]) {
+      const { status, body } = await start({ data });
+      expect([status, body.errors[0].path]).toEqual([400, "data"]);
+      expect(body.errors[0].message).toMatch(/whole event/);
+    }
+    expect(calls).toEqual([]);
+    expect(audits).toEqual([]);
+    // Only events have this form.
+    stored.trigger = { type: "amqp" };
+    expect((await start({ data: { doc } })).status).toBe(201);
+    stored.trigger = { type: "schedule" };
+    expect((await start({})).status).toBe(201);
   });
 
   describe("again", () => {
