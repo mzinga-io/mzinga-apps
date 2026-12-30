@@ -13,6 +13,7 @@ import { AccessUtils, Roles } from "../utils/AccessUtils";
 import { RolesUtils } from "../utils/RolesUtils";
 import { Slugs } from "./Slugs";
 import { HelpField, HelpInList } from "../components/HelpLink";
+import { RequireConfirmation } from "../privileged/PrivilegedAccess";
 
 const access = new AccessUtils();
 const never = () => false;
@@ -86,6 +87,8 @@ const revoke = async (req: PayloadRequest, res: Response) => {
       .json({ errors: [{ message: "Forbidden" }] });
     return;
   }
+  // Here too: any error below is told as "Not Found".
+  await RequireConfirmation(req.user);
   try {
     await req.payload.update({
       collection: API_CLIENTS_SLUG,

@@ -1,5 +1,6 @@
 import type { Response } from "express";
 import type { PayloadRequest } from "mzinga/types";
+import { SendQuestion } from "../privileged/PrivilegedModel";
 
 /**
  * Shared pieces of the management API (`/api/management/v1`, implementation
@@ -101,6 +102,9 @@ export const SendError = (
   res: Response,
   error: unknown,
 ) => {
+  if (SendQuestion(res, error)) {
+    return;
+  }
   const e = error as PayloadError;
   const status =
     e?.status && e.status >= 400 && e.status < 600 ? e.status : 500;

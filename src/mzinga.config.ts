@@ -8,6 +8,7 @@ import { collections } from "./collections";
 import { Slugs } from "./collections/Slugs";
 import AdministerInstance from "./components/AdministerInstance";
 import ConfigRefresh from "./components/ConfigRefresh";
+import ConfirmPrivileged from "./components/ConfirmPrivileged";
 import RestartPending from "./components/RestartPending";
 import Avatar from "./components/Avatar";
 import PoweredByMzinga from "./components/PoweredByMzinga";
@@ -21,6 +22,10 @@ import SessionsNavLink from "./components/views/SessionsNavLink";
 import SessionsView from "./components/views/SessionsView";
 import SecondStepView from "./components/views/SecondStepView";
 import { RequireLiveAccount } from "./accounts/AccountExpiry";
+import {
+  AttachPrivilegedHooks,
+  TrackPrivileged,
+} from "./privileged/PrivilegedAccess";
 import { RequireOpenSession } from "./sessions/Sessions";
 import { SESSIONS_PATH } from "./sessions/SessionModel";
 import { SecondStepMutations } from "./secondStep/SecondStep";
@@ -172,7 +177,8 @@ const config = {
         : { beforeNavLinks: [PoweredByMzinga] }),
       beforeDashboard: [RestartPending, AdministerInstance],
       // Reloads once after login when the config was built without custom entities.
-      providers: [ConfigRefresh],
+      // ConfirmPrivileged asks administrators for a code when Mzinga wants one.
+      providers: [ConfigRefresh, ConfirmPrivileged],
       afterNavLinks: [SessionsNavLink, PermissionsNavLink, ApiDocsNavLink],
       views: {
         Permissions: {
@@ -254,6 +260,7 @@ const config = {
             [path.resolve(__dirname, "accounts/AccountExpiry")]: false,
             [path.resolve(__dirname, "sessions/Sessions")]: false,
             [path.resolve(__dirname, "secondStep/SecondStep")]: false,
+            [path.resolve(__dirname, "privileged/PrivilegedAccess")]: false,
             [path.resolve(__dirname, "mcp/signin/SignInEndpoints")]: false,
             payload: path.resolve("./node_modules/mzinga"),
           },
@@ -283,7 +290,7 @@ const config = {
     postMiddleware: [
       APIKeyUtils.RequireEnabledAPIKey,
       ...(typeof window === "undefined"
-        ? [RequireLiveAccount, RequireOpenSession]
+        ? [RequireLiveAccount, RequireOpenSession, TrackPrivileged]
         : []),
     ],
   },
@@ -398,6 +405,10 @@ const buildConfigAsync = async () => {
   utils.AttachIngestionEndpoints(builtConfig.collections);
   // Audit log (AO1): administration collections, including custom entity definitions.
   AttachAuditHooks(builtConfig.collections);
+  // After it: the code is asked before anything else happens.
+  if (typeof window === "undefined") {
+    AttachPrivilegedHooks(builtConfig.collections);
+  }
   // The same steps for custom entities registered at runtime.
   SetCustomEntityTransforms({
     transform: (current, definition) =>

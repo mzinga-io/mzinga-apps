@@ -9,6 +9,10 @@ import { Slugs } from "../collections/Slugs";
 import { Disconnect } from "../mcp/signin/Assistants";
 import { ASSISTANTS_SLUG } from "../mcp/signin/SignInModel";
 import { GetSignInStore } from "../mcp/signin/SignInStore";
+import {
+  NotePrivileged,
+  RequireConfirmation,
+} from "../privileged/PrivilegedAccess";
 import { MZingaLogger } from "../utils/MZingaLogger";
 import {
   DeviceOf,
@@ -342,10 +346,16 @@ const end = async (req: any, res: Response) => {
     return;
   }
   const id = text(req.params.id);
-  const user = await SessionDeps.store(req.payload).End(
-    id,
-    caller.isAdmin ? undefined : (caller.own as string),
-  );
+  const store = SessionDeps.store(req.payload);
+  // The own ones first: only those of others need an administrator.
+  let user = caller.own && (await store.End(id, caller.own));
+  if (!user && caller.isAdmin) {
+    await RequireConfirmation(caller.user);
+    user = await store.End(id);
+    if (user) {
+      NotePrivileged(`Ended a session of user ${user}`);
+    }
+  }
   if (!user) {
     fail(res, 404, "This session is over already.");
     return;
@@ -368,6 +378,10 @@ const endAll = async (req: any, res: Response) => {
     return;
   }
   const { payload } = req;
+  const ofOthers = asked.user !== caller.own;
+  if (ofOthers) {
+    await RequireConfirmation(caller.user);
+  }
   const sessions = await SessionDeps.store(payload).EndAll(
     asked.user,
     body.keepThisOne === true ? req.mzingaSession : undefined,
@@ -388,6 +402,11 @@ const endAll = async (req: any, res: Response) => {
     assistants,
     ...(asked.user ? {} : { everybody: true }),
   });
+  if (ofOthers) {
+    NotePrivileged(
+      `Ended all sessions of ${asked.user ? `user ${asked.user}` : "everybody"}`,
+    );
+  }
   res.json({ sessions, assistants });
 };
 

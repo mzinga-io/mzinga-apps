@@ -17,6 +17,7 @@ export const AuditActions = {
   RecoveryCodeUsed: "recovery-code-used",
   SessionEnded: "session-ended",
   AllSessionsEnded: "all-sessions-ended",
+  ConfirmationFailed: "confirmation-failed",
 } as const;
 
 const ACTIONS: Record<string, string> = {

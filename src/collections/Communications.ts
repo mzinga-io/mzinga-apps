@@ -52,7 +52,10 @@ const Communications: CollectionConfig = {
         }
         const html = TextUtils.Serialize(body || "");
         try {
+          // Everybody who is named: without it, core gives the first ten.
+          const all = { depth: 0, pagination: false };
           const users = await payload.find({
+            ...all,
             collection: tos[0].relationTo,
             where: {
               id: {
@@ -70,6 +73,7 @@ const Communications: CollectionConfig = {
           let cc;
           if (ccs) {
             const copiedusers = await payload.find({
+              ...all,
               collection: ccs[0].relationTo,
               where: {
                 id: {
@@ -82,6 +86,7 @@ const Communications: CollectionConfig = {
           let bcc;
           if (bccs) {
             const blindcopiedusers = await payload.find({
+              ...all,
               collection: bccs[0].relationTo,
               where: {
                 id: {

@@ -70,6 +70,19 @@ export const USERS_HELP: HelpContent = {
       ],
     },
     {
+      id: "privileged",
+      title: "Confirm each administration change",
+      intro:
+        "Only where **privileged identity management** is turned on for the installation. It protects Mzinga also when somebody else gets hold of the open login of an administrator.",
+      points: [
+        "**Administrators need a second step at login.** Who has none sets it up at the next login.",
+        "**Saving a user, a role, an access rule or anything else of the administration asks for a code.** Type the one that your app shows now, or the one from your mail. Without it nothing is saved.",
+        "**A code works once.** After a change, wait until the app shows the next one.",
+        "**All administrators get an email** about each change: who made it, what changed and from where. If nobody knows about it, end the sessions of that person and set **Account expires**.",
+        "**API keys and AI assistants can't change the administration** then. They still read, and work with content.",
+      ],
+    },
+    {
       id: "sessions",
       title: "Where you are logged in",
       intro:

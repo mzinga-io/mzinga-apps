@@ -1,5 +1,5 @@
 import { trace } from "@opentelemetry/api";
-import { TransactionSession } from "../utils/TransactionUtils";
+import { AfterCommit, TransactionSession } from "../utils/TransactionUtils";
 
 /**
  * Audit entries on standard output (decision AO8): one JSON object per line,
@@ -58,40 +58,11 @@ export const AuditLine = (
       });
 };
 
-type Session = { inTransaction(): boolean };
-type Adapter = {
-  commitTransaction?: (id: unknown) => Promise<void>;
-  sessions?: Record<string, Session>;
-};
 /** Lines that wait for the commit of their transaction, by session. */
 const waiting = new WeakMap<object, string[]>();
-const watched = new WeakSet<object>();
 
 const write = (lines: string[]) =>
   process.stdout.write(lines.map((line) => `${line}\n`).join(""));
-
-/**
- * Writes the waiting lines once the adapter has committed. The driver can't
- * tell: a session that ends looks the same after a commit and a rollback.
- * After a rollback or a failed commit nothing is written.
- */
-const WatchCommits = (db: Adapter) => {
-  const commit = db?.commitTransaction;
-  if (!commit || watched.has(db)) {
-    return;
-  }
-  watched.add(db);
-  db.commitTransaction = async function (this: Adapter, id: unknown) {
-    const session = db.sessions?.[String(id)];
-    const lines =
-      session?.inTransaction() === true ? waiting.get(session) : undefined;
-    await commit.call(this, id);
-    if (session && lines) {
-      waiting.delete(session);
-      write(lines);
-    }
-  };
-};
 
 /**
  * Writes the line of an entry. Inside a transaction it waits for the commit: a
@@ -110,11 +81,20 @@ export const StreamAudit = async (
     env,
     trace.getActiveSpan()?.spanContext().traceId,
   );
-  const session = await TransactionSession<Session>(req);
-  if (!session) {
-    write([line]);
+  const session = await TransactionSession(req);
+  const lines = session && waiting.get(session);
+  if (lines) {
+    lines.push(line);
     return;
   }
-  WatchCommits((req as { payload: { db: Adapter } }).payload.db);
-  waiting.set(session, [...(waiting.get(session) || []), line]);
+  const own = [line];
+  if (session) {
+    waiting.set(session, own);
+  }
+  await AfterCommit(req, () => {
+    if (session) {
+      waiting.delete(session);
+    }
+    write(own);
+  });
 };

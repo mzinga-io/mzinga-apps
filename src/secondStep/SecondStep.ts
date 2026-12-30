@@ -7,8 +7,13 @@ import { AuditActions } from "../audit/AuthEvents";
 import { RecordAudit } from "../audit/AuditLog";
 import { Slugs } from "../collections/Slugs";
 import { STEP_CONTEXT, type SessionStep } from "../sessions/SessionModel";
-import { MZingaLogger } from "../utils/MZingaLogger";
+import {
+  NotePrivileged,
+  RequireConfirmation,
+} from "../privileged/PrivilegedAccess";
+import { ADMIN_ROLE, IsPrivilegedOn } from "../privileged/PrivilegedSettings";
 import { ROLES_SLUG } from "../utils/RolesRegistry";
+import { LOCKED, MailCode, SecondStepDeps } from "./SecondStepCodes";
 import {
   SECOND_STEP_HEADER,
   SECOND_STEP_PATH,
@@ -17,20 +22,8 @@ import {
   type SecondStepQuestion,
   type SecondStepState,
 } from "./SecondStepModel";
-import {
-  GetSecondStepStore,
-  MethodsOf,
-  type SecondStepRecord,
-  type SecondStepStore,
-} from "./SecondStepStore";
+import { MethodsOf, type SecondStepRecord } from "./SecondStepStore";
 import { TotpAddress } from "./Totp";
-
-/** Only for tests: another store and another way to send. */
-export const SecondStepDeps = {
-  store: GetSecondStepStore as (payload: Payload) => SecondStepStore,
-  /** Without a mail service nobody would get a code. */
-  canMail: () => Boolean(process.env.SENDGRID_API_KEY),
-};
 
 /** Set by the check of a password: the login stops before it gives a token. */
 const CHECK_CONTEXT = "mzingaPasswordCheck";
@@ -41,6 +34,8 @@ const available = (): SecondStepMethod[] => [
   ...(SecondStepDeps.canMail() ? (["email"] as const) : []),
 ];
 
+export { SecondStepDeps };
+
 /** Whether one of the roles needs it. Built-in roles can have the setting too. */
 export const IsRequired = async (
   payload: Payload,
@@ -49,6 +44,9 @@ export const IsRequired = async (
   const ids = (Array.isArray(roles) ? roles : []).map((role) =>
     String(role?.id ?? role),
   );
+  if (ids.includes(ADMIN_ROLE) && IsPrivilegedOn()) {
+    return true;
+  }
   if (!ids.length || !(payload.collections as any)?.[ROLES_SLUG]) {
     return false;
   }
@@ -93,43 +91,6 @@ const audit = (
 const ask = (message: string, secondStep: SecondStepQuestion) =>
   new APIError(message, 401, { secondStep }, true);
 
-const mailCode = async (
-  payload: Payload,
-  store: SecondStepStore,
-  user: { id: unknown; email?: string },
-  purpose: "login" | "setup",
-): Promise<void> => {
-  const id = String(user.id);
-  const code = await store.NewMailCode(id, purpose);
-  if (!code) {
-    return;
-  }
-  try {
-    // Not payload.sendEmail: it hides a failure and logs the message's subject.
-    const { transport } = await payload.email;
-    await transport.sendMail({
-      to: user.email,
-      from: `"${process.env.EMAIL_FROM_NAME || "Mzinga.io"}" <${process.env.EMAIL_FROM_ADDRESS || "admin@mzinga.io"}>`,
-      subject: "Your code for Mzinga",
-      text: `Your code for Mzinga is ${code}. It is good for 10 minutes.\n\nNever give it to anybody, also not to somebody who says that they work for Mzinga. If you didn't just log in, somebody knows your password: change it now.`,
-      html: `<p>Your code for Mzinga is</p><p style="font-size:28px;letter-spacing:4px"><strong>${code}</strong></p><p>It is good for 10 minutes.</p><p>Never give it to anybody, also not to somebody who says that they work for Mzinga. If you didn't just log in, somebody knows your password: change it now.</p>`,
-    } as any);
-  } catch (error) {
-    await store.ForgetMail(id);
-    MZingaLogger.Instance?.error(
-      `[SECOND-STEP] The code couldn't be sent: ${(error as Error)?.name}`,
-    );
-    throw new APIError(
-      "The code couldn't be sent by email. Try again, or use another way.",
-      503,
-      null,
-      true,
-    );
-  }
-};
-
-const LOCKED =
-  "Too many wrong codes. Wait a quarter of an hour, then try again.";
 const text = (value: unknown): string =>
   typeof value === "string" ? value.trim().slice(0, 300) : "";
 
@@ -150,7 +111,10 @@ export const AskSecondStep = async ({ req, user, context }: any) => {
   const methods = MethodsOf(record);
   const body = (req.body || {}) as Record<string, unknown>;
   if (!methods.length) {
-    if (!(await IsRequired(payload, user.roles))) {
+    // The first user of a new installation is made and logged in at once.
+    // Nothing that needs an administrator works before the setup.
+    const isFirst = String(req.path || "").endsWith("/first-register");
+    if (isFirst || !(await IsRequired(payload, user.roles))) {
       return user;
     }
     throw ask("Your account needs a second step at login. Set it up now.", {
@@ -174,7 +138,7 @@ export const AskSecondStep = async ({ req, user, context }: any) => {
       methods.includes("email") &&
       (methods.length === 1 || body.secondStepMail === true);
     if (sent) {
-      await mailCode(payload, store, user, "login");
+      await MailCode(payload, store, user, "login");
     }
     throw ask("Enter your code.", {
       needs: "code",
@@ -373,7 +337,7 @@ const allowed = async (
     if (!code) {
       const isMailed = methods.includes("email");
       if (isMailed) {
-        await mailCode(payload, store, account, "login");
+        await MailCode(payload, store, account, "login");
       }
       fail(
         res,
@@ -433,7 +397,7 @@ const start = async (req: PayloadRequest, res: Response) => {
   // The next request proves with it that the password was typed.
   const setupTicket = await store.NewTicket(id, "setup");
   if (method === "email") {
-    await mailCode(payload, store, who.account, "setup");
+    await MailCode(payload, store, who.account, "setup");
     res.json({ setupTicket, email: who.account.email });
     return;
   }
@@ -533,8 +497,10 @@ const reset = async (req: PayloadRequest, res: Response) => {
     return;
   }
   const payload = req.payload as any as Payload;
+  await RequireConfirmation(admin);
   await SecondStepDeps.store(payload).TurnOff(id);
   await audit(payload, AuditActions.SecondStepReset, id, admin);
+  NotePrivileged(`Turned off the second step of user ${id}`);
   res.json({ message: "The second step of this person is off." });
 };
 
