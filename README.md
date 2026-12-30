@@ -41,14 +41,14 @@ Mzinga is built on [Mzinga Core](https://github.com/mzinga-io/mzinga-core), the 
 
 ## 📋 System Overview
 
-| Feature           | Description                                                                                                       |
-| ----------------- | ----------------------------------------------------------------------------------------------------------------- |
-| **Base Platform** | Mzinga Core 2.x (hard fork of Payload CMS 2)                                                                      |
-| **Runtime**       | Node.js 22.12 or later                                                                                            |
+| Feature           | Description                                                                 |
+| ----------------- | --------------------------------------------------------------------------- |
+| **Base Platform** | Mzinga Core 2.x (hard fork of Payload CMS 2)                                |
+| **Runtime**       | Node.js 22.12 or later                                                      |
 | **Data**          | MongoDB (replica set); Redis (optional cache); RabbitMQ (messaging); Kestra with PostgreSQL (optional, pipelines) |
-| **Processes**     | One image per role: API, backoffice, real-time (`MZINGA_MODE`)                                                    |
-| **Security**      | Roles and capabilities, access rules, OIDC SSO, API clients, audit log                                            |
-| **Deployment**    | Container images on `ghcr.io/mzinga-io`, Helm chart `mzinga`                                                      |
+| **Processes**     | One image per role: API, backoffice, real-time (`MZINGA_MODE`)              |
+| **Security**      | Roles and capabilities, access rules, OIDC SSO, API clients, audit log      |
+| **Deployment**    | Container images on `ghcr.io/mzinga-io`, Helm chart `mzinga`                |
 
 # SETUP
 
@@ -67,23 +67,23 @@ To run Mzinga locally, you need to configure several environment variables. Thes
 
 ### Required Configuration Keys
 
-| Key                                 | Description                                                                                                                                                                  | Example Value                                                                    | Required |
-| ----------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- | -------- |
-| `MONGODB_URI`                       | MongoDB connection string.                                                                                                                                                   | mongodb://admin:admin@localhost:27017/app?authSource=admin&directConnection=true | Yes      |
-| `MZINGA_SECRET`                     | Secret key for session and JWT signing. Use a long random value.                                                                                                             | [RANDOM_SECRET]                                                                  | Yes      |
-| `PORT`                              | Port on which the Mzinga app will run.                                                                                                                                       | 3031                                                                             | No       |
-| `MZINGA_PUBLIC_SERVER_URL`          | Public URL of the Mzinga server (used for links, etc.).                                                                                                                      | [http://localhost:3031](http://localhost:3031)                                   | No       |
-| `TENANT`                            | Tenant identifier (used for multi-tenancy or data separation).                                                                                                               | local-tenant                                                                     | Yes      |
-| `ENV`                               | Environment (e.g., `prod`, `dev`).                                                                                                                                           | prod                                                                             | Yes      |
-| `MZINGA_TRUST_PROXY`                | Number of reverse proxies in front of Mzinga (see [Behind a proxy](#behind-a-proxy)). `0` when clients connect directly.                                                     | 1                                                                                | No       |
-| `DISABLE_TRACING`                   | Set to `1` to disable OpenTelemetry tracing (recommended for local dev).                                                                                                     | 1                                                                                | No       |
-| `REDIS_URI`                         | Redis connection string (required if using Redis cache plugin).                                                                                                              | redis://localhost:6379                                                           | No\*     |
-| `MZINGA_PUBLIC_ENABLE_CACHE_PLUGIN` | Enable Redis cache plugin (`true` or `false`).                                                                                                                               | true                                                                             | No\*     |
-| `DRIVER_OPTS_DEVICE`                | Path for Docker volume data. **Warning:** Defaults to `/tmp` for temporary development. Change to a persistent path (e.g., `~/mzinga-data`) to prevent data loss on restart. | /tmp                                                                             | Yes      |
-| `DRIVER_OPTS_TYPE`                  | Docker volume driver type.                                                                                                                                                   | none                                                                             | Yes      |
-| `DRIVER_OPTS_OPTIONS`               | Docker volume driver options.                                                                                                                                                | bind                                                                             | Yes      |
-| `MZINGA_DOCKER_COMPOSE_REPLICAS`    | Number of replicas for Docker Compose services.                                                                                                                              | 0                                                                                | No       |
-| `MONGO_HOST`\*\*                    | Hostname or IP for MongoDB (used in some healthchecks).                                                                                                                      | 192.168.1.233                                                                    | Yes      |
+| Key                                  | Description                                                              | Example Value                                                                    | Required |
+| ------------------------------------ | ------------------------------------------------------------------------ | -------------------------------------------------------------------------------- | -------- |
+| `MONGODB_URI`                        | MongoDB connection string.                                               | mongodb://admin:admin@localhost:27017/app?authSource=admin&directConnection=true | Yes      |
+| `MZINGA_SECRET`                      | Secret key for session and JWT signing. Use a long random value.         | [RANDOM_SECRET]                                                                  | Yes      |
+| `PORT`                               | Port on which the Mzinga app will run.                                   | 3031                                                                             | No       |
+| `MZINGA_PUBLIC_SERVER_URL`           | Public URL of the Mzinga server (used for links, etc.).                  | [http://localhost:3031](http://localhost:3031)                                   | No       |
+| `TENANT`                             | Tenant identifier (used for multi-tenancy or data separation).           | local-tenant                                                                     | Yes      |
+| `ENV`                                | Environment (e.g., `prod`, `dev`).                                       | prod                                                                             | Yes      |
+| `MZINGA_TRUST_PROXY`                 | Number of reverse proxies in front of Mzinga (see [Behind a proxy](#behind-a-proxy)). `0` when clients connect directly. | 1 | No       |
+| `DISABLE_TRACING`                    | Set to `1` to disable OpenTelemetry tracing (recommended for local dev). | 1                                                                                | No       |
+| `REDIS_URI`                          | Redis connection string (required if using Redis cache plugin).          | redis://localhost:6379                                                           | No\*     |
+| `MZINGA_PUBLIC_ENABLE_CACHE_PLUGIN`  | Enable Redis cache plugin (`true` or `false`).                           | true                                                                             | No\*     |
+| `DRIVER_OPTS_DEVICE`                 | Path for Docker volume data. **Warning:** Defaults to `/tmp` for temporary development. Change to a persistent path (e.g., `~/mzinga-data`) to prevent data loss on restart. | /tmp | Yes      |
+| `DRIVER_OPTS_TYPE`                   | Docker volume driver type.                                               | none                                                                             | Yes      |
+| `DRIVER_OPTS_OPTIONS`                | Docker volume driver options.                                            | bind                                                                             | Yes      |
+| `MZINGA_DOCKER_COMPOSE_REPLICAS`     | Number of replicas for Docker Compose services.                          | 0                                                                                | No       |
+| `MONGO_HOST`\*\*                     | Hostname or IP for MongoDB (used in some healthchecks).                  | 192.168.1.233                                                                    | Yes      |
 
 \*`REDIS_URI` and `MZINGA_PUBLIC_ENABLE_CACHE_PLUGIN` are only required if you want to enable Redis caching.
 
@@ -96,11 +96,11 @@ The 0.x names (`PAYLOAD_SECRET`, `PAYLOAD_PUBLIC_*` and the other `PAYLOAD_*` va
 
 ## Versions and support
 
-| Line              | Status                            | Updates                                              |
-| ----------------- | --------------------------------- | ---------------------------------------------------- |
-| **2.x** (current) | Supported                         | New features, bug fixes and security fixes.          |
-| **1.x**           | End of support (22 December 2026) | No updates, security fixes included. Upgrade to 2.x. |
-| **0.x**           | End of life                       | No updates. Upgrade to 2.x.                          |
+| Line | Status | Updates |
+|---|---|---|
+| **2.x** (current) | Supported | New features, bug fixes and security fixes. |
+| **1.x** | End of support (22 December 2026) | No updates, security fixes included. Upgrade to 2.x. |
+| **0.x** | End of life | No updates. Upgrade to 2.x. |
 
 **0.x to 1.0.0 is a transparent upgrade.** Apps 1.0.0 is apps **0.31.1**, the last 0.x release, promoted to 1.0.0 without code changes (only the version number differs), so that core, apps and the Helm chart share the major version. Likewise, the `mzinga` chart 1.0.0 is chart **0.13.6** (application version 0.31.1) renumbered. From any 0.x release, upgrading to 1.0.0 is the same as upgrading to 0.31.1: no configuration or data changes.
 
@@ -112,10 +112,10 @@ The 0.x names (`PAYLOAD_SECRET`, `PAYLOAD_PUBLIC_*` and the other `PAYLOAD_*` va
 
 Every release is published as two public images, free to pull without credentials:
 
-| Image                                 | Contents                                                |
-| ------------------------------------- | ------------------------------------------------------- |
-| `ghcr.io/mzinga-io/mzinga-api`        | The API (REST, GraphQL, management API, event delivery) |
-| `ghcr.io/mzinga-io/mzinga-backoffice` | The admin panel                                         |
+| Image | Contents |
+|---|---|
+| `ghcr.io/mzinga-io/mzinga-api` | The API (REST, GraphQL, management API, event delivery) |
+| `ghcr.io/mzinga-io/mzinga-backoffice` | The admin panel |
 
 Tags are the release versions (for example `2.0.0`); `latest` points to the newest stable release. Pre-releases (`-alpha.N`, `-beta.N`, `-rc.N`) are never tagged `latest`. Mzinga 2.0 ships core, apps and the Helm chart together as 2.0.0. The `1.0.0-alpha.N` and `1.0.0-beta.N` images were early 2.0 prereleases: use `2.0.0` instead.
 
@@ -148,9 +148,7 @@ Use this method to ensure your data (database, uploads, etc.) is saved permanent
 
     DRIVER_OPTS_DEVICE= # <-- SET YOUR ABSOLUTE PATH HERE
     ```
-
     Also ensure the other required variables are set:
-
     ```sh
     MONGO_HOST=[your_192_ip_address]
     DRIVER_OPTS_TYPE="none"
@@ -183,7 +181,7 @@ Use this method for quick tests where you do not need to keep your data.
     ```sh
     echo "Cleanup"
     rm -rf /tmp/database /tmp/mzinga /tmp/messagebus
-
+    
     echo "Create"
     mkdir -p /tmp/database /tmp/mzinga /tmp/messagebus
     ```
@@ -243,9 +241,9 @@ The backoffice uses the Mzinga palette, in [`src/admin/theme.scss`](src/admin/th
 
 ### Internal endpoints
 
-| Key                   | Default | Effect                                                                                                                                |
-| --------------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| `DEBUG_HOOKS_ENABLED` | `false` | `true` enables `/debug/hooks/<collection>/[<field>/]<hook>`, which logs posted bodies at debug level, for trying out webhook targets. |
+| Key                                | Default  | Effect |
+| ---------------------------------- | -------- | ------ |
+| `DEBUG_HOOKS_ENABLED`              | `false`  | `true` enables `/debug/hooks/<collection>/[<field>/]<hook>`, which logs posted bodies at debug level, for trying out webhook targets. |
 
 **Custom entity definitions:** each instance reads them from the database when it starts. The backoffice admin UI reads them from `GET /api/admin/custom-collections`, which answers logged-in users only (401 otherwise); a tab opened on the login page reloads once after login to show them. `GET /configs/custom-collections` and `CUSTOM_COLLECTIONS_CONFIG_ACCESS` were removed in Mzinga 2.0 (a warning is logged if the variable is still set).
 
@@ -255,24 +253,24 @@ Users have one or more roles. Roles are records in the **Roles** collection (Adm
 
 Built-in roles are created at startup and can't be changed or deleted:
 
-| Role              | Can do                                                                                                                                                                                                                             | Admin panel       |
-| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------- |
-| `admin`           | Everything, including administration: users, roles, custom entity definitions, event subscriptions, DB indexes, audit log, scheduled tasks, communications.                                                                        | Yes               |
-| `editor`          | Create, read, update and delete resources: content (stories, tags, media, files, videos, media galleries, collections), alerts and alert types, forms and form submissions. No administration.                                     | Yes               |
-| `mzinga-owner`    | On the control-plane instance: create organizations, projects, environments and assets, and manage the ones it owns. Elsewhere, same as `public`.                                                                                  | Yes (Owners only) |
-| `pipelines-admin` | Manage every pipeline and the credentials pipelines use. No other administration. See [Pipelines](#pipelines).                                                                                                                     | Yes               |
-| `public`          | Frontend users, and the default for new users (including users created by SSO). Read, through the API, what isn't available to anonymous users; write nothing. Can't use the backoffice: logging in to the admin panel is refused. | No                |
-| `integration`     | Applications and service accounts that load data. No global capability: grant access per collection (for example in a custom entity's `accessByRoles`).                                                                            | No                |
+| Role | Can do | Admin panel |
+|---|---|---|
+| `admin` | Everything, including administration: users, roles, custom entity definitions, event subscriptions, DB indexes, audit log, scheduled tasks, communications. | Yes |
+| `editor` | Create, read, update and delete resources: content (stories, tags, media, files, videos, media galleries, collections), alerts and alert types, forms and form submissions. No administration. | Yes |
+| `mzinga-owner` | On the control-plane instance: create organizations, projects, environments and assets, and manage the ones it owns. Elsewhere, same as `public`. | Yes (Owners only) |
+| `pipelines-admin` | Manage every pipeline and the credentials pipelines use. No other administration. See [Pipelines](#pipelines). | Yes |
+| `public` | Frontend users, and the default for new users (including users created by SSO). Read, through the API, what isn't available to anonymous users; write nothing. Can't use the backoffice: logging in to the admin panel is refused. | No |
+| `integration` | Applications and service accounts that load data. No global capability: grant access per collection (for example in a custom entity's `accessByRoles`). | No |
 
 **Custom roles:** admins create, edit and delete them from the backoffice or the API (`POST /api/roles` with `id`, `label` and the capabilities below). Names use lowercase letters, digits and dashes and can't be changed. A role that is still assigned to a user or used by a custom entity definition can't be deleted. Changes apply without a restart (other pods pick them up within `ROLES_REFRESH_INTERVAL_MS`, default 30 seconds).
 
-| Capability                                               | Grants                                                                                                                                                                    |
-| -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Can open the backoffice** (`adminPanel`)               | Logging in to the admin panel.                                                                                                                                            |
-| **Can create, edit and delete content** (`contentWrite`) | Writing resources and reading drafts, form submissions and version history (built-in: `admin`, `editor`).                                                                 |
-| **Can manage their own API key** (`apiKeySelfService`)   | Enabling, disabling and changing the user's own API key. Admins can always manage every user's key.                                                                       |
-| **Can read the audit log** (`auditRead`)                 | Reading the audit log, in the backoffice and through the management API. Admins can always read it.                                                                       |
-| **Can define pipelines** (`pipelines`)                   | Creating pipelines, and changing, running and deleting the ones the user owns (built-in: `admin` and `pipelines-admin`, for every pipeline). See [Pipelines](#pipelines). |
+| Capability | Grants |
+|---|---|
+| **Can open the backoffice** (`adminPanel`) | Logging in to the admin panel. |
+| **Can create, edit and delete content** (`contentWrite`) | Writing resources and reading drafts, form submissions and version history (built-in: `admin`, `editor`). |
+| **Can manage their own API key** (`apiKeySelfService`) | Enabling, disabling and changing the user's own API key. Admins can always manage every user's key. |
+| **Can read the audit log** (`auditRead`) | Reading the audit log, in the backoffice and through the management API. Admins can always read it. |
+| **Can define pipelines** (`pipelines`) | Creating pipelines, and changing, running and deleting the ones the user owns (built-in: `admin` and `pipelines-admin`, for every pipeline). See [Pipelines](#pipelines). |
 
 The management API lists roles read-only: `GET /api/management/v1/roles` (built-in and custom roles with all their capabilities) and `GET /api/management/v1/roles/:id`, for admins.
 
@@ -304,10 +302,10 @@ People with a password in Mzinga can protect their account with a code: from an 
 
 **Your own login form.** `POST /api/users/login` answers `401` when more than the password is needed, with `errors[0].data.secondStep`:
 
-| Answer                                     | What to do                                                                                                                                                                                                                                                                    |
-| ------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `{ "needs": "code", "methods": ["app"] }`  | Ask for the code, and send the login again with `secondStepCode` (a code of the app, of the mail, or a recovery code)                                                                                                                                                         |
-| `methods` has `email`, and no `sent`       | Send the login again with `"secondStepMail": true` to have a code sent by email                                                                                                                                                                                               |
+| Answer | What to do |
+|---|---|
+| `{ "needs": "code", "methods": ["app"] }` | Ask for the code, and send the login again with `secondStepCode` (a code of the app, of the mail, or a recovery code) |
+| `methods` has `email`, and no `sent` | Send the login again with `"secondStepMail": true` to have a code sent by email |
 | `{ "needs": "setup", "setupTicket": "…" }` | The role needs it and it isn't set up: send the person to the login page of the backoffice, or use `POST /api/users/second-step/start` (`setupTicket`, `method`) and `/confirm` (`setupTicket`, `method`, `code`), and log in again with the `secondStepTicket` of the answer |
 
 In GraphQL, send the code in the header `x-mzinga-second-step`. A status `429` means too many wrong codes.
@@ -344,10 +342,10 @@ Good to know:
 - **Stored** in the MongoDB collection `mzinga_user_sessions`, which no API shows: tokens as hashes only, with IP address and browser, which are personal data. A session is removed when its last token is over, that is 2 hours after the last renewal with Mzinga's own logins.
 - Ended sessions are in the [audit log](#audit-log) as `session-ended` and `all-sessions-ended`.
 
-| Request                            | What                                                                                                                    |
-| ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| `GET /api/users/sessions`          | The own sessions and assistants. `page`; for administrators `user` (ID) or `everybody=true`                             |
-| `POST /api/users/sessions/:id/end` | Ends one                                                                                                                |
+| Request | What |
+|---|---|
+| `GET /api/users/sessions` | The own sessions and assistants. `page`; for administrators `user` (ID) or `everybody=true` |
+| `POST /api/users/sessions/:id/end` | Ends one |
 | `POST /api/users/sessions/end-all` | Ends all of the own. Body: `keepThisOne: true` leaves the one that asks; for administrators `user` or `everybody: true` |
 
 An API client with the role `admin` can use them, too, and has to name `user` or `everybody`.
@@ -373,21 +371,7 @@ Mzinga records changes to every collection, logins and operations in the **Audit
 With `AUDIT_LOG_STDOUT=true` (off by default; chart value `auditLog.stdout`), Mzinga also writes each entry to standard output, as one JSON object on one line. A log aggregator collects them with the other logs; `"type": "mzinga.audit"` tells them apart.
 
 ```json
-{
-  "type": "mzinga.audit",
-  "version": 1,
-  "id": "[ID]",
-  "time": "2026-12-27T10:00:00.000Z",
-  "tenant": "demo",
-  "action": "login",
-  "collection": "users",
-  "documentId": "[ID]",
-  "outcome": "success",
-  "administration": false,
-  "actor": { "type": "user", "id": "[ID]", "label": "user@example.com" },
-  "origin": "user:[ID]",
-  "details": { "method": "password" }
-}
+{"type":"mzinga.audit","version":1,"id":"[ID]","time":"2026-12-27T10:00:00.000Z","tenant":"demo","action":"login","collection":"users","documentId":"[ID]","outcome":"success","administration":false,"actor":{"type":"user","id":"[ID]","label":"user@example.com"},"origin":"user:[ID]","details":{"method":"password"}}
 ```
 
 - **After the commit:** a change that is rolled back gives no line. If a pod is killed at that moment, the line can be missing while the entry is in the database, which is the complete record.
@@ -407,13 +391,13 @@ A custom entity does the same with drafts, a localized field and this in its def
 { "custom": { "publishByLanguage": true } }
 ```
 
-| Request                                                           | Effect                                                                                                       |
-| ----------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| `PATCH /api/stories/<id>?locale=it` with `"_status": "published"` | Publishes Italian                                                                                            |
-| the same with `&publish=all`                                      | Publishes all languages with a title                                                                         |
-| the same with `&publish=remove`                                   | Takes Italian off the site; its text stays as a draft. The last language unpublishes the document            |
-| `"_status": "draft"` without `draft=true`                         | Unpublishes every language                                                                                   |
-| `GET /api/stories/<id>/languages`                                 | State of each language: `published`, `changed`, `draft` or `empty`. For logged-in users who may see versions |
+| Request | Effect |
+| --- | --- |
+| `PATCH /api/stories/<id>?locale=it` with `"_status": "published"` | Publishes Italian |
+| the same with `&publish=all` | Publishes all languages with a title |
+| the same with `&publish=remove` | Takes Italian off the site; its text stays as a draft. The last language unpublishes the document |
+| `"_status": "draft"` without `draft=true` | Unpublishes every language |
+| `GET /api/stories/<id>/languages` | State of each language: `published`, `changed`, `draft` or `empty`. For logged-in users who may see versions |
 
 - **`publishedLanguages`** in each document says where it is published. Mzinga sets it.
 - **Shared content:** blocks, images, dates and other fields without a language are the same everywhere. They are published with the next language, whichever it is.
@@ -436,12 +420,12 @@ Applications and integrations authenticate as **API clients** (Admin > API clien
 2. **Generate new key** in the backoffice, or `POST /api/api-clients/<id>/rotate`, returns the key **once**. Mzinga stores only a hash of it.
 3. The application sends `Authorization: api-clients API-Key <key>`.
 
-| Action  | Backoffice                                                          | API (admins)                                                                                                 |
-| ------- | ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| Rotate  | **Generate new key**, with the hours the previous key keeps working | `POST /api/api-clients/<id>/rotate` with `{"graceHours": 24}` (0 to 168; 0 revokes the previous key at once) |
-| Revoke  | **Revoke key**                                                      | `POST /api/api-clients/<id>/revoke`                                                                          |
-| Suspend | untick **Enabled**                                                  | `PATCH` with `{"enabled": false}`                                                                            |
-| Expire  | **Expires at**                                                      | `PATCH` with `{"expiresAt": "<ISO date>"}`                                                                   |
+| Action | Backoffice | API (admins) |
+|---|---|---|
+| Rotate | **Generate new key**, with the hours the previous key keeps working | `POST /api/api-clients/<id>/rotate` with `{"graceHours": 24}` (0 to 168; 0 revokes the previous key at once) |
+| Revoke | **Revoke key** | `POST /api/api-clients/<id>/revoke` |
+| Suspend | untick **Enabled** | `PATCH` with `{"enabled": false}` |
+| Expire | **Expires at** | `PATCH` with `{"expiresAt": "<ISO date>"}` |
 
 A disabled, expired or revoked key is refused and the request continues as anonymous. **Last used at** is updated at most once a minute. A client reads its own record at `GET /api/api-clients/me`.
 
@@ -467,24 +451,24 @@ Fields accept `safeAccess` with `read`, `create` and `update`, including fields 
 
 Operations a definition doesn't set depend on `CUSTOM_ENTITIES_DEFAULT_ACCESS`:
 
-| Value                                    | Unset operations                                                                                                                                     |
-| ---------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `closed` (default since Mzinga apps 2.0) | Staff only (roles that can create, edit and delete content).                                                                                         |
-| `open`                                   | The 0.x behaviour, kept for one more major: any logged-in user when the definition has no `accessByRoles`; **nobody, admins included,** when it has. |
+| Value | Unset operations |
+|---|---|
+| `closed` (default since Mzinga apps 2.0) | Staff only (roles that can create, edit and delete content). |
+| `open` | The 0.x behaviour, kept for one more major: any logged-in user when the definition has no `accessByRoles`; **nobody, admins included,** when it has. |
 
 The JSON editor offers templates that set every operation explicitly ("staff" means `admin` and `editor`):
 
-| Template                                                | Access                                                                                                               |
-| ------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
-| Simple                                                  | Logged-in users read; staff create and update; admins delete.                                                        |
-| Simple Public                                           | Same, but anyone reads, anonymous users included.                                                                    |
-| Advanced: versioning                                    | Version history that staff can view and restore; no draft or published status.                                       |
-| Advanced: versioning and published status               | Drafts and publishing; non-staff see published records only.                                                         |
+| Template | Access |
+|---|---|
+| Simple | Logged-in users read; staff create and update; admins delete. |
+| Simple Public | Same, but anyone reads, anonymous users included. |
+| Advanced: versioning | Version history that staff can view and restore; no draft or published status. |
+| Advanced: versioning and published status | Drafts and publishing; non-staff see published records only. |
 | Advanced: versioning, published status and private flag | Anonymous users see published, non-private records; logged-in users see all published records; staff see everything. |
-| Field permissions: staff-only fields                    | Public records; some fields returned to and writable by staff only.                                                  |
-| Field permissions: members-only fields                  | Public records; one field returned to logged-in users only.                                                          |
-| Field permissions: owner field                          | Users create records and see only their own; the owner is set automatically.                                         |
-| Extension entity                                        | Adds fields and rules to an existing collection.                                                                     |
+| Field permissions: staff-only fields | Public records; some fields returned to and writable by staff only. |
+| Field permissions: members-only fields | Public records; one field returned to logged-in users only. |
+| Field permissions: owner field | Users create records and see only their own; the owner is set automatically. |
+| Extension entity | Adds fields and rules to an existing collection. |
 
 **Forms:** anonymous users read published, non-private forms whose publish date has passed; other logged-in users read published forms. Anyone can submit a form. Only staff (roles that can create, edit and delete content) can read or delete submissions, and nobody can change them. Extension definitions on `forms` or `form-submissions` still override these rules.
 
@@ -494,12 +478,12 @@ The JSON editor offers templates that set every operation explicitly ("staff" me
 
 Mzinga computes it from the running configuration: it calls each access function as a user that has only that role, and once without a user (anonymous). It can't drift from the code or the custom entity definitions.
 
-| Result               | Meaning                                                                                                                                                                         |
-| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `allowed` / `denied` | The access function returned true / false.                                                                                                                                      |
-| `filtered`           | It returned a query: the role sees or changes only the matching records (`where` holds the query). Rules that depend on the user, such as "own records", show up as `filtered`. |
-| `inherit`            | A field without its own rule: it follows the collection.                                                                                                                        |
-| `error`              | The access function threw or didn't answer within 2 seconds.                                                                                                                    |
+| Result | Meaning |
+|---|---|
+| `allowed` / `denied` | The access function returned true / false. |
+| `filtered` | It returned a query: the role sees or changes only the matching records (`where` holds the query). Rules that depend on the user, such as "own records", show up as `filtered`. |
+| `inherit` | A field without its own rule: it follows the collection. |
+| `error` | The access function threw or didn't answer within 2 seconds. |
 
 Field results are computed without a record, so field rules that depend on the record show their result for a new one. The response also lists, for each role, how many users and API clients hold it; roles that a custom entity uses but that don't exist in Admin > Roles are listed with `known: false`.
 
@@ -513,13 +497,13 @@ curl -H "Authorization: api-clients API-Key [API_KEY]" "https://tenant.example.c
 
 **Admin > Access rules** (`/api/access-rules`, admins only, with version history) lets admins narrow access on top of what the code and the custom entity definitions allow. A rule can only **restrict**: it never grants access.
 
-| Field                           | Meaning                                                                                                                                                                                         |
-| ------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `collectionSlug`, `operation`   | What the rule applies to: `create`, `read`, `update`, `delete`, `readVersions` (collections with versions), `unlock` (auth collections).                                                        |
-| `field`                         | Optional field path (`price`, `meta.note`, `items.sku`): the rule then applies to that field only, for `create`, `read` or `update`.                                                            |
-| `roles`                         | Empty: everyone except admins, **anonymous requests included**. Otherwise callers (users or API clients) holding one of the roles; tick **Also applies to anonymous requests** to include them. |
-| `effect`                        | `deny`, or `filter` with a query in `where` (read, update, delete, readVersions; not on fields).                                                                                                |
-| `enabled`, `description`, `key` | `key` is the stable name used by export and import; generated when empty.                                                                                                                       |
+| Field | Meaning |
+|---|---|
+| `collectionSlug`, `operation` | What the rule applies to: `create`, `read`, `update`, `delete`, `readVersions` (collections with versions), `unlock` (auth collections). |
+| `field` | Optional field path (`price`, `meta.note`, `items.sku`): the rule then applies to that field only, for `create`, `read` or `update`. |
+| `roles` | Empty: everyone except admins, **anonymous requests included**. Otherwise callers (users or API clients) holding one of the roles; tick **Also applies to anonymous requests** to include them. |
+| `effect` | `deny`, or `filter` with a query in `where` (read, update, delete, readVersions; not on fields). |
+| `enabled`, `description`, `key` | `key` is the stable name used by export and import; generated when empty. |
 
 How rules combine with the code: the result is the code's result **and** every matching rule. A `deny` wins; filters are added to the code's own query with `and`. Rule order doesn't matter.
 
@@ -565,13 +549,13 @@ Publishing, changing or deleting a custom entity definition (**Admin > Custom En
 
 The management API creates, changes and deletes definitions, for scripts, pipelines and the operator. Admins only (users or API clients with the `admin` role), on the backoffice deployment:
 
-| Request                                                                       | What it does                                                          |
-| ----------------------------------------------------------------------------- | --------------------------------------------------------------------- |
-| `GET /api/management/v1/entities`                                             | Lists the definitions (`status`, `limit`, `page`)                     |
-| `POST /api/management/v1/entities`                                            | Creates one                                                           |
-| `GET`, `PUT`, `DELETE /api/management/v1/entities/<slug>`                     | Reads, creates or replaces, deletes one. `PUT` can be repeated safely |
-| `GET /api/management/v1/entities/<slug>/status`                               | Says whether every running instance serves the current revision       |
-| `GET /api/management/v1/entities/deleted`, `POST .../entities/<slug>/restore` | Lists deleted definitions, restores one                               |
+| Request | What it does |
+|---|---|
+| `GET /api/management/v1/entities` | Lists the definitions (`status`, `limit`, `page`) |
+| `POST /api/management/v1/entities` | Creates one |
+| `GET`, `PUT`, `DELETE /api/management/v1/entities/<slug>` | Reads, creates or replaces, deletes one. `PUT` can be repeated safely |
+| `GET /api/management/v1/entities/<slug>/status` | Says whether every running instance serves the current revision |
+| `GET /api/management/v1/entities/deleted`, `POST .../entities/<slug>/restore` | Lists deleted definitions, restores one |
 
 ```bash
 curl -X PUT "$MZINGA_URL/api/management/v1/entities/books?dryRun=true" \
@@ -633,21 +617,21 @@ Assistants that speak the [Model Context Protocol](https://modelcontextprotocol.
   - **Admin > Connected assistants** lists them: people see their own, admins all. Deleting one ends its access at once. Unused for 30 days, it ends by itself. The audit log has the person, and the name of the assistant.
   - Only people who can open the backoffice can connect one.
   - **Technically:** OAuth 2.1 authorization code with PKCE. The assistant identifies itself with a [Client ID Metadata Document](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization/client-registration), so nobody registers it; Mzinga reads that document from the internet over https, never from an internal address. Dynamic client registration isn't offered. Access tokens last one hour, only `/api/mcp` accepts them, and only their hashes are stored. `PAYLOAD_PUBLIC_SERVER_URL` must be the public https address of the backoffice, and `/.well-known/oauth-protected-resource` and `/.well-known/oauth-authorization-server` must reach it.
-- **An automation:** send `Authorization: api-clients API-Key <key>`. A login cookie or token isn't accepted. **Access through MCP** on the [API client](#api-clients-application-credentials) says what it may do (none, read, content, administration); it is _None_ until an admin changes it, and it never gives more than the roles.
-- **Structure of the API:** `list_collections`, `describe_collection` and `get_openapi` describe what the client's roles allow, never content; `who_am_i` says who the client is. To build a site on Mzinga, use a client with the roles of the site and the level _read_.
+- **An automation:** send `Authorization: api-clients API-Key <key>`. A login cookie or token isn't accepted. **Access through MCP** on the [API client](#api-clients-application-credentials) says what it may do (none, read, content, administration); it is *None* until an admin changes it, and it never gives more than the roles.
+- **Structure of the API:** `list_collections`, `describe_collection` and `get_openapi` describe what the client's roles allow, never content; `who_am_i` says who the client is. To build a site on Mzinga, use a client with the roles of the site and the level *read*.
 - **Documents of every collection,** custom entities included. The list comes from the running configuration, as in the [API description](#api-description-openapi), so a custom entity is there as soon as it is published, for the callers whose roles allow it.
-  - **Read** (level _read_ or more): `search_documents`, `get_document`, `list_versions` and `read_file` (texts and images up to 5 MB).
-  - **Change** (level _content_ or more): `save_document` and `upload_file` (up to 10 MB) save a draft where the collection has drafts, `publish_document` publishes and unpublishes, also [each language on its own](#publishing-each-language-on-its-own), `restore_version` and `delete_document`. What makes something public or takes it away needs the `updatedAt` of the document as it was read, so nobody's newer change is lost.
-  - **Records of administration** (level _administration_): `preview_record_change` and `apply_record_change` for users, organizations, projects, environments, assets, scheduled tasks, database indexes and communications.
-  - **Logins stay out:** no passwords, no keys, no email address of an existing user. A new user gets a password that nobody knows, and sets one with _Forgot password_. Hidden fields are never shown and can't be used to search.
-- **Operations** (admins): `read_audit_log` (also roles that can read the audit log), `list_deliveries`, `get_delivery_stats`, `list_instances`; with the level _administration_ also `replay_delivery` and `restart_mzinga`, which restarts only with the code of its first call.
+  - **Read** (level *read* or more): `search_documents`, `get_document`, `list_versions` and `read_file` (texts and images up to 5 MB).
+  - **Change** (level *content* or more): `save_document` and `upload_file` (up to 10 MB) save a draft where the collection has drafts, `publish_document` publishes and unpublishes, also [each language on its own](#publishing-each-language-on-its-own), `restore_version` and `delete_document`. What makes something public or takes it away needs the `updatedAt` of the document as it was read, so nobody's newer change is lost.
+  - **Records of administration** (level *administration*): `preview_record_change` and `apply_record_change` for users, organizations, projects, environments, assets, scheduled tasks, database indexes and communications.
+  - **Logins stay out:** no passwords, no keys, no email address of an existing user. A new user gets a password that nobody knows, and sets one with *Forgot password*. Hidden fields are never shown and can't be used to search.
+- **Operations** (admins): `read_audit_log` (also roles that can read the audit log), `list_deliveries`, `get_delivery_stats`, `list_instances`; with the level *administration* also `replay_delivery` and `restart_mzinga`, which restarts only with the code of its first call.
 - **Help:** `read_help` gives the assistant the [help pages](#help-pages), one part at a time.
 - **Administration tools** (API clients with the `admin` role):
-  - **Read** (level _read_ or more): `list_roles`, `list_access_rules`, `list_event_subscriptions`, `list_event_types`, `list_custom_entities`, `get_custom_entity`.
-  - **Change** (level _administration_): for each of `role`, `access_rule`, `event_subscription` and `custom_entity`, `preview_<name>_change` says what a change would do, and `apply_<name>_change` makes it. Applying needs the code of the preview, which lasts 15 minutes and is only good for the same client, the same change and an unchanged record.
+  - **Read** (level *read* or more): `list_roles`, `list_access_rules`, `list_event_subscriptions`, `list_event_types`, `list_custom_entities`, `get_custom_entity`.
+  - **Change** (level *administration*): for each of `role`, `access_rule`, `event_subscription` and `custom_entity`, `preview_<name>_change` says what a change would do, and `apply_<name>_change` makes it. Applying needs the code of the preview, which lasts 15 minutes and is only good for the same client, the same change and an unchanged record.
   - A new custom entity is saved as a draft, and published with a second change. A change that loses data needs `acceptDataLoss`, and a restart starts only with `restart`.
   - **Secrets stay out:** signing secrets are never shown, addresses are shown without user name, query and fragment, and an address that has them is refused: type it in the backoffice.
-  - **Pipelines** (also with the `pipelines-admin` role, where pipelines are turned on): `list_pipelines`, `get_pipeline`, `list_pipeline_credentials`, `describe_credential_types`, `describe_connectors`, `list_pipeline_runs` and `get_pipeline_run`; with the level _administration_ also preview and apply for `pipeline` and `pipeline_credential`, `try_jsonata`, and `control_pipeline_run`, which starts, repeats or stops a run.
+  - **Pipelines** (also with the `pipelines-admin` role, where pipelines are turned on): `list_pipelines`, `get_pipeline`, `list_pipeline_credentials`, `describe_credential_types`, `describe_connectors`, `list_pipeline_runs` and `get_pipeline_run`; with the level *administration* also preview and apply for `pipeline` and `pipeline_credential`, `try_jsonata`, and `control_pipeline_run`, which starts, repeats or stops a run.
   - **Jira, Azure DevOps, GitHub, GitLab, Microsoft Teams and Slack:** the assistant asks only simple questions (`guide` and `answers`) and gives the person the address of a page that shows every click, see [Pipeline credentials](#pipeline-credentials).
   - A new pipeline is saved disabled, and enabled with a second change. A new credential is saved **without its secret**: the answer has the address where a person enters it, and no pipeline that uses it can be enabled before.
   - The audit log has every change with the API client, `via: mcp` and the tool.
@@ -657,13 +641,13 @@ Assistants that speak the [Model Context Protocol](https://modelcontextprotocol.
 
 The backoffice has a help page for everything an administrator sets up. A link above each list and at the top of each form opens it:
 
-| Page                                                              | What it explains                                                                                                |
-| ----------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
-| Custom entities                                                   | The syntax of a definition, every type of field, and which changes need a restart                               |
-| Users, Roles, API clients, Access rules, Permissions              | Who may do what; for access rules, filters with their effect on sample documents                                |
-| AI assistants                                                     | How to connect one, what to ask, and how to stay safe                                                           |
-| Audit log, Event subscriptions, Database indexes, Scheduled tasks | What they do and how to set them up                                                                             |
-| Pipelines, Pipeline credentials, JSONata                          | Every option, how to sign in to each system step by step, and whole pipelines such as the automatic translation |
+| Page | What it explains |
+|---|---|
+| Custom entities | The syntax of a definition, every type of field, and which changes need a restart |
+| Users, Roles, API clients, Access rules, Permissions | Who may do what; for access rules, filters with their effect on sample documents |
+| AI assistants | How to connect one, what to ask, and how to stay safe |
+| Audit log, Event subscriptions, Database indexes, Scheduled tasks | What they do and how to set them up |
+| Pipelines, Pipeline credentials, JSONata | Every option, how to sign in to each system step by step, and whole pipelines such as the automatic translation |
 
 They are at `/assets/help/<page>.html` on the backoffice, in English, and need no login. The texts are in `src/help/pages`: the unit tests check their samples against the real forms, so a change that makes a page wrong is noticed.
 
@@ -706,9 +690,7 @@ const socket = io("https://ws.tenant.example.com", {
   auth: { token: "JWT <token>", locale: "it" },
 });
 socket.on("connect", async () => {
-  const { subscribed, refused } = await socket.emitWithAck("subscribe", [
-    "alerts",
-  ]);
+  const { subscribed, refused } = await socket.emitWithAck("subscribe", ["alerts"]);
 });
 socket.on("alerts", (doc) => {}); // created or changed, same shape as GET /api/alerts
 socket.on("alerts:delete", ({ id }) => {}); // deleted, or no longer visible to this client
@@ -723,16 +705,16 @@ socket.on("unauthorized", () => {}); // the credential stopped working: the sock
 - **Publish dates:** a document that becomes visible only when its `publishDate` passes (the frontend rule for anonymous readers) has no change at that moment. The `realtime` process reads it again just after the date and sends it to the clients that didn't have it. It learns the dates from the changes it sees, and from the documents with a future `publishDate` (up to 1000 per collection) when a collection gets its first subscriber.
 - **Scale:** every `realtime` pod reads all changes; clients can connect to any of them. With more than one pod, use sticky sessions or the WebSocket transport only (`transports: ["websocket"]`).
 
-| Key                             | Default      | Effect                                                                                                                              |
-| ------------------------------- | ------------ | ----------------------------------------------------------------------------------------------------------------------------------- |
-| `REALTIME_COLLECTIONS`          | (all)        | Comma-separated collections clients may subscribe to. Empty: any collection the client can read.                                    |
-| `REALTIME_DEFAULT_COLLECTIONS`  | (none)       | Collections every socket is subscribed to when it connects, for clients that never send `subscribe`.                                |
-| `REALTIME_ALLOWED_ORIGINS`      | (none)       | Origins whose session cookie is accepted on the handshake. Tokens and API keys work from any origin.                                |
-| `REALTIME_AUTH_RECHECK_SECONDS` | `60`         | How often authenticated sockets' credentials are checked again.                                                                     |
-| `REALTIME_WARMUP_LIMIT`         | `1000`       | Newest documents read when a client first subscribes, to know which deletes it may receive.                                         |
-| `REALTIME_VISIBLE_CACHE_SIZE`   | `10000`      | Document IDs remembered per audience and collection for deletes.                                                                    |
+| Key                             | Default      | Effect |
+| ------------------------------- | ------------ | ------ |
+| `REALTIME_COLLECTIONS`          | (all)        | Comma-separated collections clients may subscribe to. Empty: any collection the client can read. |
+| `REALTIME_DEFAULT_COLLECTIONS`  | (none)       | Collections every socket is subscribed to when it connects, for clients that never send `subscribe`. |
+| `REALTIME_ALLOWED_ORIGINS`      | (none)       | Origins whose session cookie is accepted on the handshake. Tokens and API keys work from any origin. |
+| `REALTIME_AUTH_RECHECK_SECONDS` | `60`         | How often authenticated sockets' credentials are checked again. |
+| `REALTIME_WARMUP_LIMIT`         | `1000`       | Newest documents read when a client first subscribes, to know which deletes it may receive. |
+| `REALTIME_VISIBLE_CACHE_SIZE`   | `10000`      | Document IDs remembered per audience and collection for deletes. |
 | `REALTIME_READ_DELAY_MS`        | `2000`       | Wait after each change before reading it, so the secondaries have applied it. Counted from the change's arrival; `0` reads at once. |
-| `REALTIME_PATH`                 | `/socket.io` | Socket.IO path.                                                                                                                     |
+| `REALTIME_PATH`                 | `/socket.io` | Socket.IO path. |
 
 ### Messages: from the WSS service to `realtime`
 
@@ -794,15 +776,15 @@ When the alert is deleted, or the client can no longer read it, `realtime` also 
 { "id": "6b2798db399afb85f51b78f6" }
 ```
 
-|                  | WSS service (0.x)                                                       | `realtime` (2.0)                                                          |
-| ---------------- | ----------------------------------------------------------------------- | ------------------------------------------------------------------------- |
-| Document ID      | `_id`                                                                   | `id`                                                                      |
-| Localized fields | an object with every locale (`{ "en": "..." }`)                         | the value in the client's locale (`auth.locale`, else the default locale) |
-| Relationships    | `alertType` and `thumb` replaced by the stored documents (`_id`, `__v`) | as the REST API populates them (depth 1)                                  |
-| Internal keys    | `__v`                                                                   | none                                                                      |
-| Receivers        | every connected client                                                  | clients that subscribed to `alerts`, through the REST API's access rules  |
-| Deletes          | not sent                                                                | `alerts:delete` with `{ "id" }`                                           |
-| Connection       | no credential                                                           | optional `auth.token`; anonymous clients get what anonymous requests see  |
+| | WSS service (0.x) | `realtime` (2.0) |
+| --- | --- | --- |
+| Document ID | `_id` | `id` |
+| Localized fields | an object with every locale (`{ "en": "..." }`) | the value in the client's locale (`auth.locale`, else the default locale) |
+| Relationships | `alertType` and `thumb` replaced by the stored documents (`_id`, `__v`) | as the REST API populates them (depth 1) |
+| Internal keys | `__v` | none |
+| Receivers | every connected client | clients that subscribed to `alerts`, through the REST API's access rules |
+| Deletes | not sent | `alerts:delete` with `{ "id" }` |
+| Connection | no credential | optional `auth.token`; anonymous clients get what anonymous requests see |
 
 Moving a client: connect to the `realtime` host, call `emitWithAck("subscribe", ["alerts"])` (or set `REALTIME_DEFAULT_COLLECTIONS=alerts` for clients that can't be changed yet), read `id` instead of `_id`, read localized fields as plain values, and handle `alerts:delete`.
 
@@ -810,14 +792,15 @@ Moving a client: connect to the `realtime` host, call `emitWithAck("subscribe", 
 
 This section applies to 1.x too: apps 1.0.0 is 0.31.1 renumbered (see [Versions and support](#versions-and-support)).
 
+
 At its first start, Mzinga apps 2.0 runs the migrations that 0.x left to scripts (M2-1), so a tenant can upgrade from any 0.x release. Each runs once, on one instance, is logged (`[MIGRATIONS]`) and recorded in the `apps-migrations` collection; a migration that fails is retried at the next start.
 
-| Migration                                | What it does                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| ---------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Roles from the environment               | Copies the 0.x role lists into the `roles` collection: creates the roles named in `PAYLOAD_PUBLIC_ADDITIONAL_ROLES`, `PAYLOAD_PUBLIC_ADMIN_PANEL_ROLES`, `PAYLOAD_PUBLIC_CONTENT_WRITE_ROLES` and `PAYLOAD_PUBLIC_API_KEY_SELF_SERVICE_ROLES`, and gives each custom role the capability of the list it was in. Built-in roles keep their capabilities: a list that left one out (for example `PAYLOAD_PUBLIC_ADMIN_PANEL_ROLES=admin`, without `editor`) is logged as a warning, because that can't be expressed any more. After the upgrade the variables are no longer read; remove them. |
-| `admin-webhooks` → `event-subscriptions` | Each group of rows (same target, envelope version and field) becomes an event subscription with the row's envelope version; migrated rows are disabled in the stored documents. A group the event subscription rules reject (for example an `http://` URL with `HOOKS_REQUIRE_HTTPS`) is logged as a warning and its rows stay enabled: fix the target or the rules, then run `node dist/scripts/migrateWebhooks.js --apply` in the API container (with `MZINGA_CONFIG_PATH=dist/mzinga.config.js`), or `npm run webhooks:migrate -- --apply` from a checkout.                               |
-| User API keys → API clients              | Every user with an enabled key gets an API client `user:<email>` with the same roles and the same key. Integrations switch to `Authorization: api-clients API-Key <same key>`. The users keep their key, which works again only with `MZINGA_PUBLIC_USER_API_KEYS_ENABLED=true`.                                                                                                                                                                                                                                                                                                             |
-| `admin-operations` → audit log           | Copies the restart records into the audit log.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| Migration | What it does |
+|---|---|
+| Roles from the environment | Copies the 0.x role lists into the `roles` collection: creates the roles named in `PAYLOAD_PUBLIC_ADDITIONAL_ROLES`, `PAYLOAD_PUBLIC_ADMIN_PANEL_ROLES`, `PAYLOAD_PUBLIC_CONTENT_WRITE_ROLES` and `PAYLOAD_PUBLIC_API_KEY_SELF_SERVICE_ROLES`, and gives each custom role the capability of the list it was in. Built-in roles keep their capabilities: a list that left one out (for example `PAYLOAD_PUBLIC_ADMIN_PANEL_ROLES=admin`, without `editor`) is logged as a warning, because that can't be expressed any more. After the upgrade the variables are no longer read; remove them. |
+| `admin-webhooks` → `event-subscriptions` | Each group of rows (same target, envelope version and field) becomes an event subscription with the row's envelope version; migrated rows are disabled in the stored documents. A group the event subscription rules reject (for example an `http://` URL with `HOOKS_REQUIRE_HTTPS`) is logged as a warning and its rows stay enabled: fix the target or the rules, then run `node dist/scripts/migrateWebhooks.js --apply` in the API container (with `MZINGA_CONFIG_PATH=dist/mzinga.config.js`), or `npm run webhooks:migrate -- --apply` from a checkout. |
+| User API keys → API clients | Every user with an enabled key gets an API client `user:<email>` with the same roles and the same key. Integrations switch to `Authorization: api-clients API-Key <same key>`. The users keep their key, which works again only with `MZINGA_PUBLIC_USER_API_KEYS_ENABLED=true`. |
+| `admin-operations` → audit log | Copies the restart records into the audit log. |
 
 The old collections' documents stay in MongoDB; delete them once the upgrade is confirmed.
 
@@ -1055,15 +1038,15 @@ webhook-signature: v1,zNdvKp1typdK6VrLNlRD8pK1hvZvzv3+mENEgt8w6UE=
 
 `id`, `webhook-id` and `messageId` are the same ULID for every v2 delivery of the event. Without an `X-Correlation-Id` on the request, `correlationid` is the event `id`.
 
-|                         | v1                                            | v2                                                               |
-| ----------------------- | --------------------------------------------- | ---------------------------------------------------------------- |
-| HTTP body               | the payload                                   | the envelope, payload under `data`                               |
-| RabbitMQ body           | `{ "type", "data": payload }`                 | the envelope, payload under `data`                               |
-| RabbitMQ exchange       | `mzinga_events` (and `mzinga_events_durable`) | `mzinga_events_v2`                                               |
-| Content type            | `application/json`                            | `application/cloudevents+json`                                   |
-| Event ID for duplicates | none                                          | `id` (`messageId`, `webhook-id`)                                 |
-| Signature               | none                                          | `webhook-signature`, when signing is on                          |
-| Context                 | none                                          | `source`, `subject`, `tenant`, `origin`, `hops`, `correlationid` |
+| | v1 | v2 |
+| --- | --- | --- |
+| HTTP body | the payload | the envelope, payload under `data` |
+| RabbitMQ body | `{ "type", "data": payload }` | the envelope, payload under `data` |
+| RabbitMQ exchange | `mzinga_events` (and `mzinga_events_durable`) | `mzinga_events_v2` |
+| Content type | `application/json` | `application/cloudevents+json` |
+| Event ID for duplicates | none | `id` (`messageId`, `webhook-id`) |
+| Signature | none | `webhook-signature`, when signing is on |
+| Context | none | `source`, `subject`, `tenant`, `origin`, `hops`, `correlationid` |
 
 A RabbitMQ consumer reads the payload at `body.data` in both versions. An HTTP receiver moving to v2 reads `body.data` instead of `body`, and should drop duplicates by `id`.
 
@@ -1099,11 +1082,11 @@ Every process serves Prometheus metrics at `/metrics`: HTTP requests by path, me
 
 Set `METRICS_PORT` (the Helm chart uses `8888`) to serve them on a port of their own. `/metrics` is then no longer on `PORT`, so it can stay inside the cluster, and it adds the state of the [outbox](#guaranteed-delivery-outbox):
 
-| Metric                                     | Meaning                                                                                     |
-| ------------------------------------------ | ------------------------------------------------------------------------------------------- |
-| `mzinga_outbox_pending_events`             | Events that wait for delivery, retries included                                             |
-| `mzinga_outbox_dead_events`                | Events with a destination that gave up after `OUTBOX_MAX_ATTEMPTS`, until they are replayed |
-| `mzinga_outbox_oldest_pending_age_seconds` | Age of the oldest event that waits, `0` when none does                                      |
+| Metric | Meaning |
+|---|---|
+| `mzinga_outbox_pending_events` | Events that wait for delivery, retries included |
+| `mzinga_outbox_dead_events` | Events with a destination that gave up after `OUTBOX_MAX_ATTEMPTS`, until they are replayed |
+| `mzinga_outbox_oldest_pending_age_seconds` | Age of the oldest event that waits, `0` when none does |
 
 The instances of a tenant share one outbox and report the same values: aggregate them with `max`, not `sum`. The values are read from the database at most every 10 seconds, and left out when it can't be read. With the default retry settings an event is delivered or dead after about 25 minutes, so an older pending event usually means that no relay is running. The Helm chart has optional alerts on both.
 
@@ -1184,10 +1167,10 @@ Each entry in **Admin → Scheduled Tasks** has a cron `schedule` (5 fields, min
 - Slots missed while no pod was running fire once, then the task jumps to the next future slot; no backfill. Delivery is at most once: a slot whose update fails isn't retried.
 - Entries created before Mzinga 2.0 behave as `*/5 * * * *` in UTC; their first slot is scheduled without firing.
 
-| Variable                | Default | Description                                                                                                                  |
-| ----------------------- | ------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| `SCHEDULER_ENABLED`     | `true`  | Set to `false` to turn the loop off in this process (for example in API pods when a dedicated scheduler Deployment runs it). |
-| `SCHEDULER_INTERVAL_MS` | `60000` | How often the loop looks for due tasks (at least 1000).                                                                      |
+| Variable | Default | Description |
+|---|---|---|
+| `SCHEDULER_ENABLED` | `true` | Set to `false` to turn the loop off in this process (for example in API pods when a dedicated scheduler Deployment runs it). |
+| `SCHEDULER_INTERVAL_MS` | `60000` | How often the loop looks for due tasks (at least 1000). |
 
 The Helm chart's `time-based-executions` CronJob, which touched every task every 5 minutes with an API key, isn't needed any more: running both fires each task twice.
 
@@ -1197,12 +1180,12 @@ The Helm chart's `time-based-executions` CronJob, which touched every task every
 
 A pipeline says what starts a run, how the data is transformed and where the result goes. [Kestra](https://kestra.io) runs it; users only work in Mzinga.
 
-| Part           | Choices                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
-| -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `trigger`      | `event` (records created, updated or deleted in a collection), `schedule` (cron), `amqp` (queue), `kafka` (topic). Events can be limited to some `languages`. Optional `condition`: a JSONata expression that must be true                                                                                                                                                                                                                                                 |
-| `steps`        | Up to 20, one after the other: `jsonata` (a [JSONata](https://docs.jsonata.org) transformation), `http` (calls an API and passes the answer on), `connector` (a [work tool](#work-tools)), `ai` (asks an [AI model](#ai-steps)), `file` (works with [files](#files-in-pipelines)), `storage` (files in the [storage of a cloud](#cloud-storage)), `lake` (SQL in a [data lake](#data-lakes)) or `forEach` (runs steps [for each item of a list](#for-each-item-of-a-list)) |
-| `publications` | Up to ten, or none when a step calls an API, saves a file, changes one in a cloud or changes a data lake: `mzinga` ([a collection](#writing-to-mzinga)), `http`, `amqp`, `kafka`, `email`                                                                                                                                                                                                                                                                                  |
-| `onError`      | Email addresses to notify                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| Part | Choices |
+|---|---|
+| `trigger` | `event` (records created, updated or deleted in a collection), `schedule` (cron), `amqp` (queue), `kafka` (topic). Events can be limited to some `languages`. Optional `condition`: a JSONata expression that must be true |
+| `steps` | Up to 20, one after the other: `jsonata` (a [JSONata](https://docs.jsonata.org) transformation), `http` (calls an API and passes the answer on), `connector` (a [work tool](#work-tools)), `ai` (asks an [AI model](#ai-steps)), `file` (works with [files](#files-in-pipelines)), `storage` (files in the [storage of a cloud](#cloud-storage)), `lake` (SQL in a [data lake](#data-lakes)) or `forEach` (runs steps [for each item of a list](#for-each-item-of-a-list)) |
+| `publications` | Up to ten, or none when a step calls an API, saves a file, changes one in a cloud or changes a data lake: `mzinga` ([a collection](#writing-to-mzinga)), `http`, `amqp`, `kafka`, `email` |
+| `onError` | Email addresses to notify |
 
 ```json
 {
@@ -1215,34 +1198,14 @@ A pipeline says what starts a run, how the data is transformed and where the res
     "condition": "data.doc.active = true"
   },
   "steps": [
-    {
-      "blockType": "jsonata",
-      "name": "Read the event",
-      "expression": "{ \"code\": data.doc.id, \"vat\": data.doc.vatNumber }"
-    },
-    {
-      "blockType": "http",
-      "name": "Look up the company",
-      "url": "https://registry.example.com/companies",
-      "method": "GET",
-      "credential": "registry",
-      "request": "{ \"path\": \"/\" & vat }",
-      "acceptStatuses": [404]
-    },
-    {
-      "blockType": "jsonata",
-      "name": "Combine",
-      "expression": "{ \"code\": input.code, \"company\": response.status = 404 ? null : response.body.name }"
-    }
+    { "blockType": "jsonata", "name": "Read the event", "expression": "{ \"code\": data.doc.id, \"vat\": data.doc.vatNumber }" },
+    { "blockType": "http", "name": "Look up the company", "url": "https://registry.example.com/companies", "method": "GET",
+      "credential": "registry", "request": "{ \"path\": \"/\" & vat }", "acceptStatuses": [404] },
+    { "blockType": "jsonata", "name": "Combine", "expression": "{ \"code\": input.code, \"company\": response.status = 404 ? null : response.body.name }" }
   ],
   "publications": [
-    {
-      "blockType": "http",
-      "url": "https://crm.example.com/contacts",
-      "method": "PUT",
-      "credential": "crm",
-      "request": "{ \"path\": \"/\" & code, \"body\": $ }"
-    }
+    { "blockType": "http", "url": "https://crm.example.com/contacts", "method": "PUT", "credential": "crm",
+      "request": "{ \"path\": \"/\" & code, \"body\": $ }" }
   ]
 }
 ```
@@ -1269,20 +1232,14 @@ A pipeline says what starts a run, how the data is transformed and where the res
 
 The target `mzinga` writes the result, one record or a list, to a collection:
 
-| Setting    | Choices                                                                                                                                                                                                           |
-| ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `findBy`   | `externalId` (default): changes the record with this [external ID](#bulk-upsert-by-external-id), or creates it. `id`: changes the document with this Mzinga ID, in any collection, and never creates one          |
-| `language` | The language to write, e.g. `it`. Empty: the default language                                                                                                                                                     |
-| `saveAs`   | Only with `findBy: "id"`, in collections with drafts. `keep` (default): a published document stays published, and one with a draft gets a newer draft. `draft`: always a draft. `publish`: publishes the document |
+| Setting | Choices |
+| --- | --- |
+| `findBy` | `externalId` (default): changes the record with this [external ID](#bulk-upsert-by-external-id), or creates it. `id`: changes the document with this Mzinga ID, in any collection, and never creates one |
+| `language` | The language to write, e.g. `it`. Empty: the default language |
+| `saveAs` | Only with `findBy: "id"`, in collections with drafts. `keep` (default): a published document stays published, and one with a draft gets a newer draft. `draft`: always a draft. `publish`: publishes the document |
 
 ```json
-{
-  "blockType": "mzinga",
-  "collectionSlug": "stories",
-  "findBy": "id",
-  "language": "it",
-  "saveAs": "draft"
-}
+{ "blockType": "mzinga", "collectionSlug": "stories", "findBy": "id", "language": "it", "saveAs": "draft" }
 ```
 
 - **Only the fields in the result change.** Other fields and other languages stay.
@@ -1294,15 +1251,15 @@ The target `mzinga` writes the result, one record or a list, to a collection:
 
 The step and the target **Work tool** hold ready-made operations. Choose the system and the operation, name a credential and fill in the fields; each value is a fixed text or JSONata.
 
-| System                | Operations                                                                                          | Credential                                                                             |
-| --------------------- | --------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
-| Jira Cloud            | Find (JQL), read, create and change issues; comments; transitions                                   | `basic`: email address and API token                                                   |
+| System | Operations | Credential |
+| --- | --- | --- |
+| Jira Cloud | Find (JQL), read, create and change issues; comments; transitions | `basic`: email address and API token |
 | Azure DevOps Services | Find (WIQL), read, create and change work items; comments; pull requests, their comments and status | `basic` with a personal access token as the password, or `oauth2` with Microsoft Entra |
-| GitLab                | Issues, merge requests and their comments                                                           | `bearer`: access token                                                                 |
-| GitHub                | Issues, search, comments, pull requests, reviews                                                    | `bearer`: fine-grained token                                                           |
-| Slack                 | Send messages; read channels, messages and threads                                                  | `bearer`: bot token                                                                    |
-| Microsoft Teams: read | Channels, messages, replies, through Microsoft Graph                                                | `oauth2` with Microsoft Entra                                                          |
-| Microsoft Teams: send | A message to one channel, through a workflow of that channel                                        | `api-key`, sent as the query parameter `sig`                                           |
+| GitLab | Issues, merge requests and their comments | `bearer`: access token |
+| GitHub | Issues, search, comments, pull requests, reviews | `bearer`: fine-grained token |
+| Slack | Send messages; read channels, messages and threads | `bearer`: bot token |
+| Microsoft Teams: read | Channels, messages, replies, through Microsoft Graph | `oauth2` with Microsoft Entra |
+| Microsoft Teams: send | A message to one channel, through a workflow of that channel | `api-key`, sent as the query parameter `sig` |
 
 ```json
 {
@@ -1312,23 +1269,19 @@ The step and the target **Work tool** hold ready-made operations. Choose the sys
   "operation": "createIssue",
   "url": "https://example.atlassian.net",
   "credential": "jira-main",
-  "values": {
-    "project": "ABC",
-    "type": "Task",
-    "summary": { "jsonata": "data.doc.title" }
-  }
+  "values": { "project": "ABC", "type": "Task", "summary": { "jsonata": "data.doc.title" } }
 }
 ```
 
 Business systems work in the same way, from Mzinga 2.5:
 
-| System                                        | Operations                                                                                                     | Credential                                                            |
-| --------------------------------------------- | -------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
-| Salesforce (`salesforce`)                     | Find (SOQL), read, create, change and delete records of any object; create or change by external ID            | `oauth2` with the client credentials flow, on your My Domain address  |
-| HubSpot (`hubspot`)                           | Find, read, create, change and delete companies, contacts, deals, tickets and custom records; link two records | `bearer`: a service key, or the token of a private app                |
-| Dynamics 365, Dataverse (`dynamics`)          | Find (OData), read, create, change and delete rows of any table; create or change by alternate key             | `oauth2` with Microsoft Entra; scope `https://<environment>/.default` |
-| ServiceNow (`serviceNow`)                     | Find (encoded query), read, create, change and delete records of any table; incidents; comments and work notes | `oauth2` with the client credentials grant, or `basic`                |
-| Jira Service Management Cloud (`jiraService`) | Service desks, request types and their fields; find, read and create requests; comments; status; approvals     | `basic`: email address and API token                                  |
+| System | Operations | Credential |
+| --- | --- | --- |
+| Salesforce (`salesforce`) | Find (SOQL), read, create, change and delete records of any object; create or change by external ID | `oauth2` with the client credentials flow, on your My Domain address |
+| HubSpot (`hubspot`) | Find, read, create, change and delete companies, contacts, deals, tickets and custom records; link two records | `bearer`: a service key, or the token of a private app |
+| Dynamics 365, Dataverse (`dynamics`) | Find (OData), read, create, change and delete rows of any table; create or change by alternate key | `oauth2` with Microsoft Entra; scope `https://<environment>/.default` |
+| ServiceNow (`serviceNow`) | Find (encoded query), read, create, change and delete records of any table; incidents; comments and work notes | `oauth2` with the client credentials grant, or `basic` |
+| Jira Service Management Cloud (`jiraService`) | Service desks, request types and their fields; find, read and create requests; comments; status; approvals | `basic`: email address and API token |
 
 - **The next step** gets the same as after an API call: `{ input, response: { status, headers, body } }`. Lists are read with all their pages, and `body` is then the list.
 - **The same rules** as for an API call apply: allowed servers, repeats, and secrets only in credentials. Data in an address stays inside its part of the path.
@@ -1344,56 +1297,29 @@ Business systems work in the same way, from Mzinga 2.5:
 
 The step **File** does one thing with a file. `task` says what:
 
-| `task`         | What                                                                                                       | The next step gets |
-| -------------- | ---------------------------------------------------------------------------------------------------------- | ------------------ |
-| `load`         | Takes the file of a Mzinga document: the one of the event, or the ID in `document`                         | `file`, `document` |
-| `create`       | Makes a file from the data. `createFormat`: `csv`, `xlsx`, `json`, `xml`, `parquet`, `txt`, `md` or `html` | `file`             |
-| `read`         | Reads the content. `readFormat`: `csv`, `xlsx`, `json`, `xml`, `parquet`, `text` or `base64`               | `content`          |
-| `save`         | Saves the file as a new document of `collectionSlug`, or as the new file of the one in `document`          | `saved`            |
-| `markdown`     | Turns Markdown into HTML, for example the answer of an AI step for an email                                | `html`             |
-| `zip`, `unzip` | Puts files in a zip file, takes them out of one                                                            | `file`; `files`    |
+| `task` | What | The next step gets |
+| --- | --- | --- |
+| `load` | Takes the file of a Mzinga document: the one of the event, or the ID in `document` | `file`, `document` |
+| `create` | Makes a file from the data. `createFormat`: `csv`, `xlsx`, `json`, `xml`, `parquet`, `txt`, `md` or `html` | `file` |
+| `read` | Reads the content. `readFormat`: `csv`, `xlsx`, `json`, `xml`, `parquet`, `text` or `base64` | `content` |
+| `save` | Saves the file as a new document of `collectionSlug`, or as the new file of the one in `document` | `saved` |
+| `markdown` | Turns Markdown into HTML, for example the answer of an AI step for an email | `html` |
+| `zip`, `unzip` | Puts files in a zip file, takes them out of one | `file`; `files` |
 
 The next step always gets `input` too: what this step got.
 
 ```json
 {
-  "trigger": {
-    "type": "schedule",
-    "schedule": "0 7 * * 1",
-    "timezone": "Europe/Rome"
-  },
+  "trigger": { "type": "schedule", "schedule": "0 7 * * 1", "timezone": "Europe/Rome" },
   "steps": [
-    {
-      "blockType": "http",
-      "name": "Read the orders",
-      "url": "https://shop.example.com/orders",
-      "method": "GET",
-      "credential": "shop"
-    },
-    {
-      "blockType": "file",
-      "name": "Make the table",
-      "task": "create",
-      "createFormat": "xlsx",
-      "content": "response.body.items",
-      "fileName": "\"orders-\" & $substring($now(), 0, 10)"
-    },
-    {
-      "blockType": "file",
-      "name": "Keep it",
-      "task": "save",
-      "collectionSlug": "files",
-      "data": "{ \"title\": file.name, \"isPrivate\": true }"
-    }
+    { "blockType": "http", "name": "Read the orders", "url": "https://shop.example.com/orders", "method": "GET", "credential": "shop" },
+    { "blockType": "file", "name": "Make the table", "task": "create", "createFormat": "xlsx",
+      "content": "response.body.items", "fileName": "\"orders-\" & $substring($now(), 0, 10)" },
+    { "blockType": "file", "name": "Keep it", "task": "save", "collectionSlug": "files",
+      "data": "{ \"title\": file.name, \"isPrivate\": true }" }
   ],
   "publications": [
-    {
-      "blockType": "email",
-      "credential": "mail",
-      "to": ["sales@example.com"],
-      "subject": "Orders of the week",
-      "attachments": "input.file"
-    }
+    { "blockType": "email", "credential": "mail", "to": ["sales@example.com"], "subject": "Orders of the week", "attachments": "input.file" }
   ]
 }
 ```
@@ -1410,51 +1336,24 @@ The next step always gets `input` too: what this step got.
 
 The step **Cloud storage** works with files in Amazon S3, Google Cloud Storage, Azure Blob Storage and Alibaba Cloud OSS. The type of its credential says which one it is.
 
-| `task`   | What                                                                      | The next step gets                                      |
-| -------- | ------------------------------------------------------------------------- | ------------------------------------------------------- |
-| `list`   | The files whose names start with `prefix`, folders included               | `found`: a list of `{ name, size, modified }`           |
-| `read`   | Takes the file `key`                                                      | `file`, as in [Files in pipelines](#files-in-pipelines) |
-| `write`  | Writes `file` under the name `key`. A file with the same name is replaced | `stored`: `{ bucket, name }`                            |
-| `delete` | Deletes the file `key`                                                    | `deleted`: its name                                     |
+| `task` | What | The next step gets |
+| --- | --- | --- |
+| `list` | The files whose names start with `prefix`, folders included | `found`: a list of `{ name, size, modified }` |
+| `read` | Takes the file `key` | `file`, as in [Files in pipelines](#files-in-pipelines) |
+| `write` | Writes `file` under the name `key`. A file with the same name is replaced | `stored`: `{ bucket, name }` |
+| `delete` | Deletes the file `key` | `deleted`: its name |
 
 Every CSV file in a folder becomes documents of a collection:
 
 ```json
 {
   "steps": [
-    {
-      "blockType": "storage",
-      "name": "Look for files",
-      "task": "list",
-      "credential": "aws-reports",
-      "bucket": "example-reports",
-      "prefix": "\"incoming/\""
-    },
-    {
-      "blockType": "forEach",
-      "name": "Each file",
-      "items": "found",
-      "steps": [
-        {
-          "blockType": "storage",
-          "name": "Take it",
-          "task": "read",
-          "credential": "aws-reports",
-          "bucket": "example-reports"
-        },
-        {
-          "blockType": "file",
-          "name": "Read it",
-          "task": "read",
-          "readFormat": "csv"
-        }
-      ]
-    },
-    {
-      "blockType": "jsonata",
-      "name": "All rows",
-      "expression": "[results.content]"
-    }
+    { "blockType": "storage", "name": "Look for files", "task": "list", "credential": "aws-reports", "bucket": "example-reports", "prefix": "\"incoming/\"" },
+    { "blockType": "forEach", "name": "Each file", "items": "found", "steps": [
+      { "blockType": "storage", "name": "Take it", "task": "read", "credential": "aws-reports", "bucket": "example-reports" },
+      { "blockType": "file", "name": "Read it", "task": "read", "readFormat": "csv" }
+    ] },
+    { "blockType": "jsonata", "name": "All rows", "expression": "[results.content]" }
   ],
   "publications": [{ "blockType": "mzinga", "collectionSlug": "orders" }]
 }
@@ -1473,10 +1372,10 @@ The step **Data lake** runs SQL and loads rows. The type of its credential says 
 
 `database` is the dataset, database or project whose tables need no other name in front. In Databricks and Trino it is a catalog with a schema: `main.sales`. In Fabric it is the schema for `load`; in SQL, write the schema in front of each table, because Fabric takes `dbo` when there is none.
 
-| `task`  | What                                       | The next step gets                                                                                                                                  |
-| ------- | ------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `query` | Runs one statement, `sql`                  | `rows`: a list. With `result` set to `csv` or `json`: `file`, as in [Files in pipelines](#files-in-pipelines). When the SQL changes data: `changed` |
-| `load`  | Adds `rows`, a list of objects, to `table` | `loaded`: `{ table, rows }`                                                                                                                         |
+| `task` | What | The next step gets |
+| --- | --- | --- |
+| `query` | Runs one statement, `sql` | `rows`: a list. With `result` set to `csv` or `json`: `file`, as in [Files in pipelines](#files-in-pipelines). When the SQL changes data: `changed` |
+| `load` | Adds `rows`, a list of objects, to `table` | `loaded`: `{ table, rows }` |
 
 The orders of a customer, whenever the customer changes:
 
@@ -1484,23 +1383,13 @@ The orders of a customer, whenever the customer changes:
 {
   "steps": [
     {
-      "blockType": "lake",
-      "name": "Orders",
-      "task": "query",
-      "credential": "warehouse",
-      "database": "sales",
+      "blockType": "lake", "name": "Orders", "task": "query", "credential": "warehouse", "database": "sales",
       "sql": "SELECT id, total FROM orders WHERE customer = :customer AND status IN :open ORDER BY id LIMIT 100",
       "values": "{ \"customer\": data.doc.code, \"open\": [\"new\", \"paid\"] }"
     },
-    {
-      "blockType": "jsonata",
-      "name": "Summary",
-      "expression": "{ \"customer\": input.data.doc.code, \"open\": $sum(rows.total) }"
-    }
+    { "blockType": "jsonata", "name": "Summary", "expression": "{ \"customer\": input.data.doc.code, \"open\": $sum(rows.total) }" }
   ],
-  "publications": [
-    { "blockType": "mzinga", "collectionSlug": "customer-summaries" }
-  ]
+  "publications": [{ "blockType": "mzinga", "collectionSlug": "customer-summaries" }]
 }
 ```
 
@@ -1523,14 +1412,8 @@ The orders of a customer, whenever the customer changes:
   "items": "response.body.issues.{ \"id\": id, \"by\": $$.input.data.doc.name }",
   "onItemError": "continue",
   "steps": [
-    {
-      "blockType": "http",
-      "name": "Close",
-      "url": "https://tracker.example.com/issues",
-      "method": "PATCH",
-      "credential": "tracker",
-      "request": "{ \"path\": \"/\" & id, \"body\": { \"state\": \"closed\", \"comment\": \"Closed by \" & by } }"
-    }
+    { "blockType": "http", "name": "Close", "url": "https://tracker.example.com/issues", "method": "PATCH", "credential": "tracker",
+      "request": "{ \"path\": \"/\" & id, \"body\": { \"state\": \"closed\", \"comment\": \"Closed by \" & by } }" }
   ]
 }
 ```
@@ -1548,28 +1431,17 @@ The orders of a customer, whenever the customer changes:
 `pages` of a GET or POST step says where the next page is. `response.body` is then one list with the items of all pages.
 
 ```json
-{
-  "blockType": "http",
-  "name": "All users",
-  "url": "https://tenant.example.com/api/users?limit=100",
-  "method": "GET",
-  "credential": "mzinga",
-  "pages": {
-    "type": "page",
-    "parameter": "page",
-    "items": "docs",
-    "more": "hasNextPage"
-  }
-}
+{ "blockType": "http", "name": "All users", "url": "https://tenant.example.com/api/users?limit=100", "method": "GET", "credential": "mzinga",
+  "pages": { "type": "page", "parameter": "page", "items": "docs", "more": "hasNextPage" } }
 ```
 
-| `type`    | The next page is                                                                 | Example                                                                                                                                                                                      |
-| --------- | -------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `link`    | in the `Link` header                                                             | GitHub, GitLab: no other setting                                                                                                                                                             |
-| `address` | an address in the field `next`                                                   | Microsoft Graph: `"next": "@odata.nextLink", "items": "value"`                                                                                                                               |
-| `cursor`  | a value in the field `next` or the header `nextHeader`, sent back as `parameter` | Jira: `"next": "nextPageToken", "parameter": "nextPageToken", "items": "issues"`. Azure DevOps: `"nextHeader": "x-ms-continuationtoken", "parameter": "continuationToken", "items": "value"` |
-| `page`    | the next number in `parameter`                                                   | Mzinga: see above                                                                                                                                                                            |
-| `offset`  | the number of items to skip, in `parameter`                                      | `"parameter": "startAt", "items": "values"`                                                                                                                                                  |
+| `type` | The next page is | Example |
+|---|---|---|
+| `link` | in the `Link` header | GitHub, GitLab: no other setting |
+| `address` | an address in the field `next` | Microsoft Graph: `"next": "@odata.nextLink", "items": "value"` |
+| `cursor` | a value in the field `next` or the header `nextHeader`, sent back as `parameter` | Jira: `"next": "nextPageToken", "parameter": "nextPageToken", "items": "issues"`. Azure DevOps: `"nextHeader": "x-ms-continuationtoken", "parameter": "continuationToken", "items": "value"` |
+| `page` | the next number in `parameter` | Mzinga: see above |
+| `offset` | the number of items to skip, in `parameter` | `"parameter": "startAt", "items": "values"` |
 
 - **The end** is an empty page, or no next address or cursor. `more` names a field that is true while there are more pages, `last` one that is true on the last page.
 - **`items`** is the field with the list. Without it, the answer itself is the list.
@@ -1626,13 +1498,13 @@ A step with `blockType: "ai"` sends a text to an AI model. `task` says what for:
 
 The credential has the type `ai`: the provider, its key and the `models` that pipelines may use. A step takes the first model, or names another in `model`.
 
-| `provider`                                 | `address`                                                                                        |
-| ------------------------------------------ | ------------------------------------------------------------------------------------------------ |
-| `openai`, `gemini`, `anthropic`, `mistral` | none                                                                                             |
-| `azure-openai`                             | the endpoint of the resource; `models` are the names of the deployments                          |
-| `ollama`                                   | e.g. `http://ollama.example.com:11434`; no key                                                   |
-| Amazon Bedrock, Google Vertex AI           | a credential of type `aws` or `google` with `models` and a `region`, instead of one of type `ai` |
-| `compatible`                               | any server with an OpenAI-compatible API, such as vLLM, up to `/v1`; the key is optional         |
+| `provider`                                 | `address`                                                                                |
+| ------------------------------------------ | ---------------------------------------------------------------------------------------- |
+| `openai`, `gemini`, `anthropic`, `mistral` | none                                                                                     |
+| `azure-openai`                             | the endpoint of the resource; `models` are the names of the deployments                  |
+| `ollama`                                   | e.g. `http://ollama.example.com:11434`; no key                                           |
+| Amazon Bedrock, Google Vertex AI | a credential of type `aws` or `google` with `models` and a `region`, instead of one of type `ai` |
+| `compatible`                               | any server with an OpenAI-compatible API, such as vLLM, up to `/v1`; the key is optional |
 
 Only `admin` can set the address for `ollama` and `compatible`: it may be an internal server, and Kestra's block on internal addresses doesn't cover AI calls. `HOOKS_ALLOWED_URL_PATTERNS` counts for all providers.
 
@@ -1643,35 +1515,23 @@ A step with `blockType: "translate"` writes a document in other languages, with 
 ```json
 {
   "name": "Stories into Italian",
-  "trigger": {
-    "type": "event",
-    "collectionSlug": "stories",
-    "operations": ["create", "update"],
-    "languages": ["en"]
-  },
+  "trigger": { "type": "event", "collectionSlug": "stories", "operations": ["create", "update"], "languages": ["en"] },
   "steps": [
-    {
-      "blockType": "translate",
-      "name": "Italian",
-      "collectionSlug": "stories",
-      "from": "en",
-      "to": ["it"],
-      "credential": "deepl"
-    }
+    { "blockType": "translate", "name": "Italian", "collectionSlug": "stories", "from": "en", "to": ["it"], "credential": "deepl" }
   ]
 }
 ```
 
-| Setting                 | Choices                                                                                                                                               |
-| ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `from`, `to`            | The language to read, and one to ten to write. Choose `from` in the trigger's `languages` too, so that only changes of these texts start the pipeline |
-| `credential`            | Type `deepl`, or one for [AI steps](#ai-steps). The texts are sent there                                                                              |
-| `document`              | JSONata for the ID. Empty: `data.doc.id`, the document of the event                                                                                   |
-| `fields`                | Names, e.g. `["title", "body"]`. Empty: every text, long text and rich text that has languages, also in blocks and lists                              |
-| `saveAs`                | `draft` (default), `publish` or `keep`, as in [Writing to Mzinga](#writing-to-mzinga)                                                                 |
-| `replaceCorrections`    | `false` (default): a text that a person wrote or corrected stays, also when the original changes                                                      |
-| `formality`, `glossary` | Only DeepL: `more` or `less`, where the language has it; the ID of a glossary                                                                         |
-| `model`, `instructions` | Only AI: one of the credential's models; what else it should know, e.g. names that stay as they are                                                   |
+| Setting | Choices |
+| --- | --- |
+| `from`, `to` | The language to read, and one to ten to write. Choose `from` in the trigger's `languages` too, so that only changes of these texts start the pipeline |
+| `credential` | Type `deepl`, or one for [AI steps](#ai-steps). The texts are sent there |
+| `document` | JSONata for the ID. Empty: `data.doc.id`, the document of the event |
+| `fields` | Names, e.g. `["title", "body"]`. Empty: every text, long text and rich text that has languages, also in blocks and lists |
+| `saveAs` | `draft` (default), `publish` or `keep`, as in [Writing to Mzinga](#writing-to-mzinga) |
+| `replaceCorrections` | `false` (default): a text that a person wrote or corrected stays, also when the original changes |
+| `formality`, `glossary` | Only DeepL: `more` or `less`, where the language has it; the ID of a glossary |
+| `model`, `instructions` | Only AI: one of the credential's models; what else it should know, e.g. names that stay as they are |
 
 - **Only what changed is translated.** Mzinga remembers which text it translated, and what it wrote. This saves cost and keeps the wording stable.
 - **Corrections** count for each text field; in a story, each column is one.
@@ -1689,12 +1549,12 @@ In the backoffice, the pipeline form offers only the credentials that fit each p
 
 `activation` in each pipeline says whether Kestra has it as it is defined now:
 
-| `activation.status` | Meaning                                                                                 |
-| ------------------- | --------------------------------------------------------------------------------------- |
-| `active`            | It runs                                                                                 |
-| `disabled`          | It is off, in Kestra too                                                                |
-| `pending`           | Not in Kestra yet, or Kestra doesn't answer; `message` says which                       |
-| `error`             | It can't run until you correct what `message` says. The other pipelines aren't affected |
+| `activation.status` | Meaning |
+|---|---|
+| `active` | It runs |
+| `disabled` | It is off, in Kestra too |
+| `pending` | Not in Kestra yet, or Kestra doesn't answer; `message` says which |
+| `error` | It can't run until you correct what `message` says. The other pipelines aren't affected |
 
 - **Events are kept.** Mzinga records the event in the same transaction as the change ([outbox](#guaranteed-delivery-outbox)) and starts the run after it. While Kestra is down, or the pipeline has an error, its events wait. Disabling or deleting the pipeline drops the ones that wait.
 - **At least once:** a run can happen twice, for example when Kestra stops at the wrong moment. Mzinga collections get each event once; HTTP targets get an `Idempotency-Key` header, the same for both. API calls in steps get one too, except `GET` and `DELETE`, with a different key for each item of a list.
@@ -1725,14 +1585,14 @@ The pipeline form lists its runs under **Runs**, newest first, for everyone who 
 
 The same through the API, also with an API key:
 
-| Request                                       | What                                                                                                                                                                                                                                            |
-| --------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /api/pipelines/:id/runs`                 | The runs. `page`, `limit` (10, at most 100), `state`: `waiting`, `running`, `succeeded`, `warning`, `failed` or `stopped`                                                                                                                       |
-| `GET /api/pipelines/:id/runs/:run`            | One run with its steps and messages                                                                                                                                                                                                             |
-| `GET /api/pipelines/:id/runs/:run/data/:step` | What started it (`start`) or the result of a step (`step1`, `step2`…), up to 1 MB                                                                                                                                                               |
-| `POST /api/pipelines/:id/runs`                | Starts a run. Body: `{ "data": … }`, the event or message; nothing for a schedule. An event has the form `{ "data": { "operation": "create", "doc": { … } } }`, as in `data/start` of an earlier run; without the record it is refused with 400 |
-| `POST /api/pipelines/:id/runs/:run/repeat`    | Runs it again; the answer has the `id` of the new run                                                                                                                                                                                           |
-| `POST /api/pipelines/:id/runs/:run/stop`      | Stops it                                                                                                                                                                                                                                        |
+| Request | What |
+|---|---|
+| `GET /api/pipelines/:id/runs` | The runs. `page`, `limit` (10, at most 100), `state`: `waiting`, `running`, `succeeded`, `warning`, `failed` or `stopped` |
+| `GET /api/pipelines/:id/runs/:run` | One run with its steps and messages |
+| `GET /api/pipelines/:id/runs/:run/data/:step` | What started it (`start`) or the result of a step (`step1`, `step2`…), up to 1 MB |
+| `POST /api/pipelines/:id/runs` | Starts a run. Body: `{ "data": … }`, the event or message; nothing for a schedule. An event has the form `{ "data": { "operation": "create", "doc": { … } } }`, as in `data/start` of an earlier run; without the record it is refused with 400 |
+| `POST /api/pipelines/:id/runs/:run/repeat` | Runs it again; the answer has the `id` of the new run |
+| `POST /api/pipelines/:id/runs/:run/stop` | Stops it |
 
 #### Kestra's own pages
 
@@ -1747,13 +1607,13 @@ The same through the API, also with an API key:
 
 #### Settings
 
-| Variable                                                                | Default | What                                                                         |
-| ----------------------------------------------------------------------- | ------- | ---------------------------------------------------------------------------- |
-| `MZINGA_KESTRA_URL`, `MZINGA_KESTRA_USERNAME`, `MZINGA_KESTRA_PASSWORD` |         | Kestra's API                                                                 |
-| `MZINGA_KESTRA_API_KEY`                                                 |         | Key of the API client; Kestra has the same one                               |
-| `MZINGA_KESTRA_CALLBACK_URL`                                            |         | Address of the api for Kestra, inside the cluster                            |
-| `MZINGA_KESTRA_WORKER_THREADS`                                          |         | Kestra's worker threads. Without it, there is no limit for queues and topics |
-| `MZINGA_KESTRA_RETENTION_DAYS`                                          | `30`    | Days that runs are kept                                                      |
+| Variable | Default | What |
+|---|---|---|
+| `MZINGA_KESTRA_URL`, `MZINGA_KESTRA_USERNAME`, `MZINGA_KESTRA_PASSWORD` | | Kestra's API |
+| `MZINGA_KESTRA_API_KEY` | | Key of the API client; Kestra has the same one |
+| `MZINGA_KESTRA_CALLBACK_URL` | | Address of the api for Kestra, inside the cluster |
+| `MZINGA_KESTRA_WORKER_THREADS` | | Kestra's worker threads. Without it, there is no limit for queues and topics |
+| `MZINGA_KESTRA_RETENTION_DAYS` | `30` | Days that runs are kept |
 
 The chart sets all of them.
 
@@ -1765,24 +1625,24 @@ The chart sets all of them.
 
 The **Pipeline credentials** collection (`/api/pipeline-credentials`) holds what pipelines sign in with. It comes with the same setting as pipelines, and with the same access: `admin` and `pipelines-admin` work with all of them, a custom role with **Can define pipelines** with the ones its users own.
 
-| `type`                  | Signs in with                                                                                                                         |
-| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| `basic`                 | User name and password                                                                                                                |
-| `bearer`                | A fixed bearer token                                                                                                                  |
-| `api-key`               | A key in a header or query parameter of your choice                                                                                   |
-| `headers`               | Several secret headers                                                                                                                |
-| `oauth2`                | OAuth 2.0 client credentials: every run asks `tokenUrl` for a token                                                                   |
-| `login`                 | A login request: every run sends `loginFields` to `loginUrl` and uses the token from the answer                                       |
-| `amqp`, `kafka`, `smtp` | The connection to a broker or mail server                                                                                             |
-| `ai`                    | The key of an [AI provider](#ai-steps)                                                                                                |
-| `aws`                   | An access key, for S3, Athena and Bedrock                                                                                             |
-| `google`                | The key file of a service account, for Cloud Storage, BigQuery and Vertex AI                                                          |
-| `azure-storage`         | The key of a storage account, or a SAS token                                                                                          |
-| `alibaba`               | An access key, for OSS and MaxCompute                                                                                                 |
-| `deepl`                 | The key of a DeepL account; `deeplPlan` is `free` or `pro`                                                                            |
-| `databricks`            | An access token, for the SQL warehouse at `host` and `httpPath`                                                                       |
-| `fabric`                | An app registration in Microsoft Entra ID (`tenantId`, `clientId`, client secret), for the warehouse `warehouseId` at `sqlEndpointId` |
-| `trino`                 | A user name, and a password if the server asks for one                                                                                |
+| `type` | Signs in with |
+|---|---|
+| `basic` | User name and password |
+| `bearer` | A fixed bearer token |
+| `api-key` | A key in a header or query parameter of your choice |
+| `headers` | Several secret headers |
+| `oauth2` | OAuth 2.0 client credentials: every run asks `tokenUrl` for a token |
+| `login` | A login request: every run sends `loginFields` to `loginUrl` and uses the token from the answer |
+| `amqp`, `kafka`, `smtp` | The connection to a broker or mail server |
+| `ai` | The key of an [AI provider](#ai-steps) |
+| `aws` | An access key, for S3, Athena and Bedrock |
+| `google` | The key file of a service account, for Cloud Storage, BigQuery and Vertex AI |
+| `azure-storage` | The key of a storage account, or a SAS token |
+| `alibaba` | An access key, for OSS and MaxCompute |
+| `deepl` | The key of a DeepL account; `deeplPlan` is `free` or `pro` |
+| `databricks` | An access token, for the SQL warehouse at `host` and `httpPath` |
+| `fabric` | An app registration in Microsoft Entra ID (`tenantId`, `clientId`, client secret), for the warehouse `warehouseId` at `sqlEndpointId` |
+| `trino` | A user name, and a password if the server asks for one |
 
 For an API that gives a new token for a user name and password:
 
@@ -1924,22 +1784,10 @@ GitLab posts, for an issue (shortened):
   "object_kind": "issue",
   "event_type": "issue",
   "user": { "id": 1, "name": "Ada Example", "username": "ada" },
-  "project": {
-    "id": 42,
-    "name": "Portal",
-    "path_with_namespace": "example-group/portal"
-  },
-  "object_attributes": {
-    "id": 301,
-    "iid": 23,
-    "title": "Login page times out",
-    "state": "opened",
-    "action": "update"
-  },
+  "project": { "id": 42, "name": "Portal", "path_with_namespace": "example-group/portal" },
+  "object_attributes": { "id": 301, "iid": 23, "title": "Login page times out", "state": "opened", "action": "update" },
   "labels": [{ "id": 7, "title": "bug" }],
-  "changes": {
-    "labels": { "previous": [], "current": [{ "id": 7, "title": "bug" }] }
-  },
+  "changes": { "labels": { "previous": [], "current": [{ "id": 7, "title": "bug" }] } },
   "repository": { "name": "Portal" }
 }
 ```
@@ -1966,24 +1814,15 @@ Azure DevOps posts (shortened):
   "id": "27646e0e-b520-4d2b-9411-bba7524947cd",
   "eventType": "workitem.updated",
   "publisherId": "tfs",
-  "message": {
-    "text": "Bug #5 (Some great new idea!) updated by Jamal Hartnett."
-  },
+  "message": { "text": "Bug #5 (Some great new idea!) updated by Jamal Hartnett." },
   "resource": {
     "workItemId": 5,
     "rev": 2,
     "fields": { "System.State": { "oldValue": "New", "newValue": "Approved" } },
-    "revision": {
-      "fields": {
-        "System.Title": "Some great new idea!",
-        "System.WorkItemType": "Bug"
-      }
-    }
+    "revision": { "fields": { "System.Title": "Some great new idea!", "System.WorkItemType": "Bug" } }
   },
   "resourceVersion": "1.0",
-  "resourceContainers": {
-    "project": { "id": "be9b3917-87e6-42a4-a549-2bc06a7a878f" }
-  },
+  "resourceContainers": { "project": { "id": "be9b3917-87e6-42a4-a549-2bc06a7a878f" } },
   "createdDate": "2026-12-20T09:00:00.000Z"
 }
 ```
@@ -2045,21 +1884,7 @@ The Automation rule:
 The first call creates the document, the next ones update it:
 
 ```json
-{
-  "created": 0,
-  "updated": 1,
-  "deleted": 0,
-  "notFound": 0,
-  "failed": 0,
-  "results": [
-    {
-      "index": 0,
-      "externalId": "PORTAL-123",
-      "status": "updated",
-      "id": "6b279ac9f57c5f2791e2aa12"
-    }
-  ]
-}
+{"created":0,"updated":1,"deleted":0,"notFound":0,"failed":0,"results":[{"index":0,"externalId":"PORTAL-123","status":"updated","id":"6b279ac9f57c5f2791e2aa12"}]}
 ```
 
 References: [GitLab webhooks](https://docs.gitlab.com/user/project/integrations/webhooks/), [Azure DevOps Web Hooks](https://learn.microsoft.com/en-us/azure/devops/service-hooks/services/webhooks?view=azure-devops), [Jira Automation actions](https://support.atlassian.com/cloud-automation/docs/jira-automation-actions/) and [JSON smart value functions](https://support.atlassian.com/cloud-automation/docs/jira-smart-values-json-functions/).
@@ -2089,46 +1914,46 @@ The buckets and containers can stay private. Files are only reachable through th
 
 None of these keys may start with `MZINGA_PUBLIC_` or `PAYLOAD_PUBLIC_`, so they are never sent to the admin UI. Put credentials in a Kubernetes Secret or your secret manager, not in a ConfigMap.
 
-| Key                                      | Description                                                                                                          | Default                |
-| ---------------------------------------- | -------------------------------------------------------------------------------------------------------------------- | ---------------------- |
-| `STORAGE_PROVIDER`                       | `local`, `s3`, `azure` or `gcs`.                                                                                     | `local`                |
-| `STORAGE_COLLECTIONS`                    | Comma-separated upload collection slugs to move to cloud storage.                                                    | all upload collections |
-| `STORAGE_PREFIX`                         | Root folder in the bucket or container. Each collection gets its own subfolder (`<prefix>/<collection>/<filename>`). | value of `TENANT`      |
-| `STORAGE_SIGNED_URLS_ENABLED`            | Enable the `signed-url` endpoint (`true` or `false`).                                                                | `true`                 |
-| `STORAGE_SIGNED_URL_EXPIRES_SECONDS`     | Default lifetime of a signed URL.                                                                                    | `900`                  |
-| `STORAGE_SIGNED_URL_MAX_EXPIRES_SECONDS` | Largest lifetime a caller may request (at most 604800).                                                              | `3600`                 |
+| Key | Description | Default |
+| --- | --- | --- |
+| `STORAGE_PROVIDER` | `local`, `s3`, `azure` or `gcs`. | `local` |
+| `STORAGE_COLLECTIONS` | Comma-separated upload collection slugs to move to cloud storage. | all upload collections |
+| `STORAGE_PREFIX` | Root folder in the bucket or container. Each collection gets its own subfolder (`<prefix>/<collection>/<filename>`). | value of `TENANT` |
+| `STORAGE_SIGNED_URLS_ENABLED` | Enable the `signed-url` endpoint (`true` or `false`). | `true` |
+| `STORAGE_SIGNED_URL_EXPIRES_SECONDS` | Default lifetime of a signed URL. | `900` |
+| `STORAGE_SIGNED_URL_MAX_EXPIRES_SECONDS` | Largest lifetime a caller may request (at most 604800). | `3600` |
 
 **Amazon S3 and S3-compatible services** (`STORAGE_PROVIDER=s3`)
 
-| Key                                        | Description                                                                                                 | Required |
-| ------------------------------------------ | ----------------------------------------------------------------------------------------------------------- | -------- |
-| `S3_BUCKET`                                | Bucket name.                                                                                                | Yes      |
-| `S3_REGION`                                | Region. `AWS_REGION` is used if this is not set.                                                            | Yes      |
-| `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` | Static credentials. Leave both empty to use the default AWS credential chain (IAM role, IRSA, environment). | No       |
-| `S3_ENDPOINT`                              | Custom endpoint for S3-compatible services.                                                                 | No       |
-| `S3_FORCE_PATH_STYLE`                      | `true` for services that need path-style URLs.                                                              | No       |
+| Key | Description | Required |
+| --- | --- | --- |
+| `S3_BUCKET` | Bucket name. | Yes |
+| `S3_REGION` | Region. `AWS_REGION` is used if this is not set. | Yes |
+| `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` | Static credentials. Leave both empty to use the default AWS credential chain (IAM role, IRSA, environment). | No |
+| `S3_ENDPOINT` | Custom endpoint for S3-compatible services. | No |
+| `S3_FORCE_PATH_STYLE` | `true` for services that need path-style URLs. | No |
 
 **Azure Blob Storage** (`STORAGE_PROVIDER=azure`)
 
-| Key                                                       | Description                                                                                                                                                                                                                                                                                                          | Required |
-| --------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- |
-| `AZURE_STORAGE_CONTAINER_NAME`                            | Container name.                                                                                                                                                                                                                                                                                                      | Yes      |
-| `AZURE_STORAGE_CONNECTION_STRING`                         | Connection string with `AccountKey`.                                                                                                                                                                                                                                                                                 | Yes\*    |
-| `AZURE_STORAGE_ACCOUNT_NAME`, `AZURE_STORAGE_ACCOUNT_KEY` | Alternative to the connection string.                                                                                                                                                                                                                                                                                | Yes\*    |
-| `AZURE_STORAGE_USE_DEFAULT_CREDENTIAL`                    | `true` to sign in without a key, with `DefaultAzureCredential` (AKS workload identity, managed identity, or a service principal in `AZURE_CLIENT_ID`/`AZURE_TENANT_ID`/`AZURE_CLIENT_SECRET`). Needs `AZURE_STORAGE_ACCOUNT_NAME` or `AZURE_STORAGE_ACCOUNT_URL`; can't be combined with a key or connection string. | Yes\*    |
-| `AZURE_STORAGE_ACCOUNT_URL`                               | Blob endpoint, if it isn't `https://<account>.blob.core.windows.net` (for example a private endpoint).                                                                                                                                                                                                               | No       |
-| `AZURE_STORAGE_ALLOW_CONTAINER_CREATE`                    | `true` to create the container at startup. It is created private.                                                                                                                                                                                                                                                    | No       |
+| Key | Description | Required |
+| --- | --- | --- |
+| `AZURE_STORAGE_CONTAINER_NAME` | Container name. | Yes |
+| `AZURE_STORAGE_CONNECTION_STRING` | Connection string with `AccountKey`. | Yes\* |
+| `AZURE_STORAGE_ACCOUNT_NAME`, `AZURE_STORAGE_ACCOUNT_KEY` | Alternative to the connection string. | Yes\* |
+| `AZURE_STORAGE_USE_DEFAULT_CREDENTIAL` | `true` to sign in without a key, with `DefaultAzureCredential` (AKS workload identity, managed identity, or a service principal in `AZURE_CLIENT_ID`/`AZURE_TENANT_ID`/`AZURE_CLIENT_SECRET`). Needs `AZURE_STORAGE_ACCOUNT_NAME` or `AZURE_STORAGE_ACCOUNT_URL`; can't be combined with a key or connection string. | Yes\* |
+| `AZURE_STORAGE_ACCOUNT_URL` | Blob endpoint, if it isn't `https://<account>.blob.core.windows.net` (for example a private endpoint). | No |
+| `AZURE_STORAGE_ALLOW_CONTAINER_CREATE` | `true` to create the container at startup. It is created private. | No |
 
 \*Use one of the three ways to sign in.
 
 **Google Cloud Storage** (`STORAGE_PROVIDER=gcs`)
 
-| Key               | Description                                                                                                                                                                             | Required |
-| ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- |
-| `GCS_BUCKET`      | Bucket name.                                                                                                                                                                            | Yes      |
-| `GCS_PROJECT_ID`  | Project ID.                                                                                                                                                                             | No       |
-| `GCS_CREDENTIALS` | Service account key as JSON. Alternatively, use `GCS_KEY_FILENAME` (path to the key file). Leave both empty to use Application Default Credentials (for example GKE Workload Identity). | No       |
-| `GCS_ENDPOINT`    | Custom API endpoint, for example an emulator or a Private Service Connect endpoint. Signed URLs use it too.                                                                             | No       |
+| Key | Description | Required |
+| --- | --- | --- |
+| `GCS_BUCKET` | Bucket name. | Yes |
+| `GCS_PROJECT_ID` | Project ID. | No |
+| `GCS_CREDENTIALS` | Service account key as JSON. Alternatively, use `GCS_KEY_FILENAME` (path to the key file). Leave both empty to use Application Default Credentials (for example GKE Workload Identity). | No |
+| `GCS_ENDPOINT` | Custom API endpoint, for example an emulator or a Private Service Connect endpoint. Signed URLs use it too. | No |
 
 The Mzinga API needs read, write and delete permissions on the bucket or container. To sign URLs without a key, it also needs these:
 
