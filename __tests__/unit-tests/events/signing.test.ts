@@ -106,6 +106,17 @@ describe("signing secrets (ES3)", () => {
     expect(() => Encrypt("x", [])).toThrow("MZINGA_SECRETS_KEY");
   });
 
+  it("goes on reading what was stored before MZINGA_SECRETS_KEY was set", () => {
+    const before = Encrypt("whsec_abc", SecretKeys({ PAYLOAD_SECRET: "p" }));
+    const env = { PAYLOAD_SECRET: "p", MZINGA_SECRETS_KEY: KEY_A };
+    expect(Decrypt(before, SecretKeys(env))).toBe("whsec_abc");
+    // New ones only with the configured key.
+    expect(Encrypt("x", SecretKeys(env)).keyId).toBe("k1");
+    expect(() =>
+      Decrypt(before, SecretKeys({ ...env, PAYLOAD_SECRET: "other" })),
+    ).toThrow();
+  });
+
   it("generates whsec_ secrets of 32 random bytes", () => {
     const secret = GenerateSigningSecret();
     expect(secret).toMatch(/^whsec_/);
