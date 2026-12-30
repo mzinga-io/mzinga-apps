@@ -5,6 +5,8 @@ import { ValidationError } from "mzinga/errors";
 import {
   DEFAULT_PASSWORD_RULES,
   MAX_MIN_PASSWORD_LENGTH,
+  MAX_PASSWORD_AGE_DAYS,
+  MAX_PASSWORD_HISTORY,
   MIN_PASSWORD_LENGTH,
   PASSWORD_PARTS,
   PASSWORD_RULES_PATH,
@@ -14,13 +16,16 @@ import {
 } from "./PasswordModel";
 
 /**
- * `PASSWORD_MIN_LENGTH` and `PASSWORD_REQUIRE` (a list, or `none`). A value
- * that can't be read never makes the rules weaker than the default.
+ * `PASSWORD_MIN_LENGTH`, `PASSWORD_REQUIRE` (a list, or `none`),
+ * `PASSWORD_HISTORY` and `PASSWORD_MAX_AGE_DAYS`. A value that can't be read never makes the rules weaker
+ * than the default.
  */
 export const RulesFrom = (
   env: Record<string, string | undefined> = process.env,
 ): PasswordRules => {
   const length = String(env.PASSWORD_MIN_LENGTH ?? "").trim();
+  const history = String(env.PASSWORD_HISTORY ?? "").trim();
+  const maxAge = String(env.PASSWORD_MAX_AGE_DAYS ?? "").trim();
   const words = String(env.PASSWORD_REQUIRE ?? "")
     .toLowerCase()
     .split(",")
@@ -42,8 +47,23 @@ export const RulesFrom = (
       : isKnown
         ? PASSWORD_PARTS.filter((part) => words.includes(part))
         : DEFAULT_PASSWORD_RULES.require,
+    history: /^\d+$/.test(history)
+      ? Math.min(Number(history), MAX_PASSWORD_HISTORY)
+      : DEFAULT_PASSWORD_RULES.history,
+    maxAgeDays: /^\d+$/.test(maxAge)
+      ? Math.min(Number(maxAge), MAX_PASSWORD_AGE_DAYS)
+      : DEFAULT_PASSWORD_RULES.maxAgeDays,
   };
 };
+
+/**
+ * As core answers for a field, so that a page shows it there. The reason is in
+ * the message too: the form of a user closes the box of the password.
+ */
+export const PasswordError = (message: string): ValidationError =>
+  Object.assign(new ValidationError([{ field: "password", message }]), {
+    message: `Password: ${message}`,
+  });
 
 /** For an account whose password nobody is told. Keeps every possible rule. */
 export const RandomPassword = (): string =>
@@ -63,7 +83,7 @@ export const RefuseWeakPassword = ({ data, operation, req }: any) => {
   if (isSet && req?.payloadAPI !== "local") {
     const message = PasswordProblem(password, RulesFrom());
     if (message) {
-      throw new ValidationError([{ field: "password", message }]);
+      throw PasswordError(message);
     }
   }
   return data;
