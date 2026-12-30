@@ -292,6 +292,26 @@ An administrator can give a user an **Account expires** date (`accountExpiresAt`
 - Only administrators can change the date, and not the one of their own account, so the last administrator can't be locked out by mistake.
 - [API clients](#api-clients-application-credentials) that the person made go on working: they have their own expiry date.
 
+### Passwords
+
+For people who log in with a password of Mzinga. External providers have their own rules.
+
+| Variable | Default | What a new password needs |
+|---|---|---|
+| `PASSWORD_MIN_LENGTH` | `12` | Characters, from 8 to 64 |
+| `PASSWORD_REQUIRE` | `uppercase,lowercase,number` | Any of `uppercase`, `lowercase`, `number` and `symbol`, separated by commas, or `none` |
+
+In the Helm chart: `passwordRules`. Set the same for every Mzinga process.
+
+- The rules count wherever a password is set: on the form, with the API, with the link of the email, and for the first user. The answer is `400` and says what is missing. **Scripts that create users** need passwords that keep them.
+- **Passwords from before go on working,** also shorter ones.
+- A value that can't be read counts as the default, never as no rule. A length below 8 counts as 8.
+- `GET /api/users/password-rules` tells them to a login form of your own, without a login.
+
+**Must change the password at the next login** (`mustChangePassword`) on a user is for a password that an administrator chooses for somebody else. It works for one login, which asks for a new one, so the administrator doesn't know the password that stays. A new one from the email link, or on the own account, clears the setting, too. Open sessions and API keys go on; only administrators can change the setting.
+
+**Your own login form.** `POST /api/users/login` then answers `401` with `errors[0].data.newPassword`, which has the `rules`. Send the login again with `newPassword` next to `email` and `password`, and keep it when the [second step](#second-step-at-login) asks for a code after that. Nothing is saved before the whole login is right. In GraphQL there is no way to send it: use the login page or REST.
+
 ### Second step at login
 
 People with a password in Mzinga can protect their account with a code: from an authenticator app (Google Authenticator, Microsoft Authenticator or any other that knows [RFC 6238](https://www.rfc-editor.org/rfc/rfc6238)), or by email. Logins with an external provider aren't touched: the provider has its own second step.
@@ -1624,6 +1644,8 @@ The chart sets all of them.
 ### Pipeline credentials
 
 **Jira, Azure DevOps, GitHub, GitLab, Microsoft Teams and Slack, step by step:** **Connect a system** above the list of credentials (`/admin/connect-system`) shows every click, also in the other system, and has one box for each thing to bring back. **Test and save** signs in to the system from Mzinga before anything is saved, and says in plain words what to correct. The type, servers and headers follow from the answers. The test for sending to Teams writes a short message to the channel; the others only read. It needs a way out from the backoffice to `*.atlassian.net`, `dev.azure.com`, `api.github.com`, `gitlab.com`, `slack.com`, `login.microsoftonline.com`, `graph.microsoft.com` or `*.api.powerplatform.com`, and follows `HOOKS_ALLOWED_URL_PATTERNS`; without it, **Save it anyway** skips the test. A **Work tool** step can leave its address empty: the credential has it.
+
+**Another system and manual setup** on the same page opens the form with all settings. **System** (`system`) offers the same systems, also Jira, Azure DevOps, GitHub and GitLab on your own server: it sets the type and says what to enter. **Address of the system** (`systemAddress`, for example `https://gitlab.example.com`) is where a **Work tool** step without its own address goes; **Servers** can then stay empty. The guides have a link to this form too. Kestra refuses private addresses by default: for a server that is only in your own network, allow its addresses in Kestra (`kestra.http.deniedAddresses`) and in the network policies.
 
 The **Pipeline credentials** collection (`/api/pipeline-credentials`) holds what pipelines sign in with. It comes with the same setting as pipelines, and with the same access: `admin` and `pipelines-admin` work with all of them, a custom role with **Can define pipelines** with the ones its users own.
 

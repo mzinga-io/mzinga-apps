@@ -85,7 +85,7 @@ export const TOOL_GUIDES: ToolGuide[] = [
       "**`401`:** the email address isn't the one of the account that made the token, or the token has expired.",
       "**An empty list or `404`:** the account doesn't have access to the project.",
       "**A token with scopes,** or one of a service account, needs another address: `https://api.atlassian.com/ex/jira/<cloud ID>`, with `api.atlassian.com` under **Servers**. Your cloud ID is at `https://example.atlassian.net/_edge/tenant_info`.",
-      "**Jira on your own server** (Data Center): use the step **API call** with a personal access token as **Bearer token**.",
+      "**Jira on your own server** (Data Center): choose **Jira, on your own server** under **System**, with a personal access token. To search for issues, use the step **API call**: the search of the work tool is only for Jira in the cloud.",
     ],
   },
   {
@@ -126,7 +126,7 @@ export const TOOL_GUIDES: ToolGuide[] = [
       "**`404`, although the repository exists:** the token doesn't have this repository, the resource owner is wrong, or the organization hasn't approved it yet.",
       "**`403` when writing:** the permission is only **Read-only**.",
       "**`github.com` under Servers** is wrong: the API is at `api.github.com`.",
-      "**GitHub Enterprise Server:** the address of the step is `https://github.example.com/api/v3`, and **Servers** has `github.example.com`.",
+      "**GitHub Enterprise Server:** the address is `https://github.example.com/api/v3`, in the step or in the credential under **Address of the system**, and **Servers** has `github.example.com`.",
     ],
   },
   {
@@ -154,7 +154,7 @@ export const TOOL_GUIDES: ToolGuide[] = [
       token: "The token, which usually begins with `glpat-`",
     },
     address:
-      "Leave it empty for gitlab.com. Your own server: `https://gitlab.example.com`",
+      "Leave it empty for gitlab.com. Your own server: `https://gitlab.example.com`, here or in the credential under **Address of the system**",
     check: {
       system: "gitlab",
       operation: "listIssues",
@@ -786,7 +786,7 @@ export const PIPELINE_CREDENTIALS_HELP: HelpContent = {
       id: "steps",
       title: "Create a credential, step by step",
       intro:
-        "For **Jira, Azure DevOps, GitHub, GitLab, Microsoft Teams and Slack** you don't need this page: click **Connect a system step by step** above the list of credentials. It shows every click, tests the sign-in and fills in the form for you. For other systems:",
+        "For **Jira, Azure DevOps, GitHub, GitLab, Microsoft Teams and Slack** you don't need this page: click **Connect a system step by step** above the list of credentials. It shows every click, tests the sign-in and fills in the form for you. On your own server, or with settings of your own, choose it under **System** in the form. For other systems:",
       steps: [
         "**Find your system** in the list of contents above and create the key or token as it says there. For another system, start with **Which type do I need?**",
         "**Click Create New,** enter a **name** such as `jira`, and choose the **type**. Neither can be changed later.",

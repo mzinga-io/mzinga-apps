@@ -17,6 +17,9 @@ export const AUDIT_ACTION_CONTEXT = "mzingaAuditAction";
 /** Local API context key: extra details for the entry of this write. */
 export const AUDIT_DETAILS_CONTEXT = "mzingaAuditDetails";
 
+/** Local API context flag: the account itself changes its password at login. */
+export const AUDIT_OWN_PASSWORD_CONTEXT = "mzingaAuditOwnPassword";
+
 export const DEFAULT_RETENTION_DAYS = 365;
 
 export type AuditOutcome = "success" | "failure";

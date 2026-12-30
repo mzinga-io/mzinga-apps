@@ -1,11 +1,13 @@
 import type { Response } from "express";
 import type { Payload } from "mzinga";
 import type { Endpoint } from "mzinga/config";
-import { APIError } from "mzinga/errors";
+import { APIError, ValidationError } from "mzinga/errors";
 import type { PayloadRequest } from "mzinga/types";
 import { AuditActions } from "../audit/AuthEvents";
 import { RecordAudit } from "../audit/AuditLog";
 import { Slugs } from "../collections/Slugs";
+import { PasswordProblem } from "../passwords/PasswordModel";
+import { RulesFrom } from "../passwords/PasswordRules";
 import { STEP_CONTEXT, type SessionStep } from "../sessions/SessionModel";
 import {
   NotePrivileged,
@@ -28,6 +30,10 @@ import { TotpAddress } from "./Totp";
 /** Set by the check of a password: the login stops before it gives a token. */
 const CHECK_CONTEXT = "mzingaPasswordCheck";
 class PasswordIsRight extends Error {}
+
+/** Somebody who is logged in types the password again: it isn't a login. */
+export const IsPasswordCheck = ({ context, req }: any): boolean =>
+  Boolean(context?.[CHECK_CONTEXT] || req?.context?.[CHECK_CONTEXT]);
 
 const available = (): SecondStepMethod[] => [
   "app",
@@ -101,7 +107,7 @@ const rememberStep = (req: any, step: SessionStep) => {
 
 /** Core calls it when the password is right and before it makes a token. */
 export const AskSecondStep = async ({ req, user, context }: any) => {
-  if (context?.[CHECK_CONTEXT] || req.context?.[CHECK_CONTEXT]) {
+  if (IsPasswordCheck({ context, req })) {
     throw new PasswordIsRight();
   }
   const payload: Payload = req.payload;
@@ -220,6 +226,12 @@ const resetPassword = async (req: any, res: Response, next: any) => {
     fail(res, 400, "The token is missing.");
     return;
   }
+  const problem = PasswordProblem(req.body.password, RulesFrom());
+  if (problem) {
+    // As core answers for a field, so that the page shows it there.
+    next(new ValidationError([{ field: "password", message: problem }]));
+    return;
+  }
   if (!(await protectedAccountOf(req.payload, req.body?.token))) {
     next();
     return;
@@ -241,10 +253,15 @@ export const SecondStepMutations = (_graphQL: unknown, payload: any) => {
             args: any,
             context: any,
             info: any,
-          ) =>
-            (await protectedAccountOf(payload, args?.token))
+          ) => {
+            const problem = PasswordProblem(args?.password, RulesFrom());
+            if (problem) {
+              throw new APIError(problem, 400, null, true);
+            }
+            return (await protectedAccountOf(payload, args?.token))
               ? { token: null, user: await resetWithoutLogin(payload, args) }
-              : core.resolve(source, args, context, info),
+              : core.resolve(source, args, context, info);
+          },
         },
       }
     : {};

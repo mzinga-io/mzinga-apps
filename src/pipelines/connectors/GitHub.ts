@@ -23,7 +23,7 @@ export const GitHub: Connector = {
   label: "GitHub",
   defaultUrl: "https://api.github.com",
   urlHelp:
-    "Only for GitHub Enterprise Server, e.g. https://github.example.com/api/v3. Empty: github.com",
+    "Only for GitHub Enterprise Server, e.g. https://github.example.com/api/v3. Empty: the address of the credential, or github.com",
   signIn: "Type bearer: a fine-grained personal access token.",
   headers: {
     accept: "application/vnd.github+json",

@@ -41,7 +41,7 @@ export const USERS_HELP: HelpContent = {
       title: "Add a person",
       points: [
         "**With single sign-on,** there is nothing to do: the first login creates the user, with the role `public`, unless your login provider sends other roles. Then give them the roles they need here.",
-        "**With a password:** click **Create New**, enter email, password and name, choose the roles and save. Tell the person their password in a safe way, and ask them to change it.",
+        "**With a password:** click **Create New**, enter email, password and name, choose the roles and save. Turn on **Must change the password at the next login**: the password that you tell them then works for one login only, and you don't know the one they choose.",
         "**The backoffice opens only** for users with a role that has **Can open the backoffice**, such as `admin` or `editor`. With `public` alone, the login is refused.",
       ],
     },
@@ -53,6 +53,18 @@ export const USERS_HELP: HelpContent = {
         "**Only administrators** can change roles. Everybody else can change their own name, photo and password, but not their roles.",
         "**A change works with the next request.** Nobody has to log in again.",
         "Give as few people as possible the role `admin`: it can do everything, and access rules don't limit it.",
+      ],
+    },
+    {
+      id: "passwords",
+      title: "Passwords",
+      intro:
+        "For people who log in with a password of Mzinga. With an external provider, its rules count.",
+      points: [
+        "**What a password needs** is shown on the form of the user and where a new one is chosen. Without other settings: 12 characters, with an uppercase letter, a lowercase letter and a number. Whoever installed Mzinga can change it.",
+        "**Passwords from before** go on working, also shorter ones. The rules count when somebody sets a new one.",
+        "**Must change the password at the next login:** turn it on when you choose a password for somebody. After the login with it, the page asks for a new one, and then Mzinga clears the setting. A code of the second step is still needed.",
+        "**It doesn't end open sessions.** Do you think that somebody else knows the password? Set a new one and end the sessions, too.",
       ],
     },
     {
@@ -130,7 +142,7 @@ export const USERS_HELP: HelpContent = {
           ],
           [
             "Forgotten password",
-            "**Forgot Password** on the login page sends an email, if Mzinga can send emails. Or an administrator sets a new one with **Change Password**",
+            "**Forgot Password** on the login page sends an email, if Mzinga can send emails. Or an administrator sets a new one with **Change Password** and turns on **Must change the password at the next login**",
           ],
           [
             "Logged out after two hours",

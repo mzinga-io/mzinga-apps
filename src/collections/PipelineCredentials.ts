@@ -56,6 +56,11 @@ import {
   SetupGuideOf,
   ValidateGuideAnswers,
 } from "../pipelines/setup/SetupGuides";
+import {
+  MANUAL_SYSTEMS,
+  ManualSystemOf,
+} from "../pipelines/setup/ManualSystems";
+import CredentialSystemField from "../components/fields/CredentialSystemField";
 import ConnectSystemLink, {
   ConnectSystemField,
 } from "../components/ConnectSystemLink";
@@ -106,6 +111,23 @@ const store = async (changes: Record<string, string | null>) => {
   }
 };
 
+/** With only the address of the system, its server is the one to send to. */
+const FillHosts = (
+  data: Record<string, any>,
+  type: CredentialType,
+  existing?: CredentialDoc,
+) => {
+  const address = data.systemAddress ?? existing?.systemAddress;
+  if (
+    UsesField(type, "hosts") &&
+    !(data.hosts === undefined ? existing?.hosts : data.hosts)?.length &&
+    address &&
+    signInUrl(address) === true
+  ) {
+    data.hosts = [new URL(address).hostname];
+  }
+};
+
 /**
  * Takes the secret values out before anything else sees the document: they
  * are never stored in the database (K7).
@@ -127,6 +149,7 @@ export const TakeCredentialSecrets: CollectionBeforeValidateHook = ({
       )
     : [];
   const type = (existing?.type ?? data.type) as CredentialType;
+  FillHosts(data, type, existing);
   const taken = TakeSecrets(data, existing);
   const problems = [
     ...fixed.map((field) => ({
@@ -527,6 +550,18 @@ const PipelineCredentials: CollectionConfig = {
       },
     },
     {
+      name: "system",
+      type: "text",
+      validate: ((value: unknown) =>
+        !value || ManualSystemOf(value)
+          ? true
+          : `Use one of: ${MANUAL_SYSTEMS.map(({ id }) => id).join(", ")}.`) as any,
+      admin: {
+        components: { Field: CredentialSystemField },
+        condition: (data) => !data?.guide,
+      },
+    },
+    {
       name: "type",
       type: "select",
       required: true,
@@ -765,6 +800,26 @@ const PipelineCredentials: CollectionConfig = {
       (value, data) =>
         value || data?.datasets?.length ? ValidateQueryResults(value) : true,
     ),
+    {
+      name: "systemAddress",
+      label: "Address of the system",
+      type: "text",
+      validate: ((value: unknown, { siblingData }: any) =>
+        !value || !UsesField(siblingData?.type, "hosts")
+          ? true
+          : signInUrl(value) !== true
+            ? signInUrl(value)
+            : // Without servers, the one of this address is taken.
+              !siblingData?.hosts?.length ||
+                IsHostAllowed(String(value), siblingData.hosts)
+              ? true
+              : "It must be on one of the servers of this credential.") as any,
+      admin: {
+        description:
+          "Optional, for example https://gitlab.example.com. A step of the type Work tool uses it when its own address is empty.",
+        condition: typeUses("hosts"),
+      },
+    },
     plain(
       {
         name: "hosts",
@@ -772,10 +827,13 @@ const PipelineCredentials: CollectionConfig = {
         hasMany: true,
         admin: {
           description:
-            "The only servers this credential is sent to: api.example.com, or *.example.com for every name below it.",
+            "The only servers this credential is sent to: api.example.com, or *.example.com for every name below it. Empty: the server of the address above.",
         },
       },
-      allowedServers(ValidateHosts),
+      (value, data) =>
+        !value?.length && data?.systemAddress
+          ? true
+          : allowedServers(ValidateHosts)(value),
     ),
     plain(
       {
@@ -986,25 +1044,6 @@ const PipelineCredentials: CollectionConfig = {
         ? true
         : "Use an email address.",
     ),
-    {
-      name: "systemAddress",
-      label: "Address of the system",
-      type: "text",
-      validate: ((value: unknown, { siblingData }: any) =>
-        !value
-          ? true
-          : signInUrl(value) !== true
-            ? signInUrl(value)
-            : IsHostAllowed(String(value), siblingData?.hosts)
-              ? true
-              : "It must be on one of the servers of this credential.") as any,
-      admin: {
-        readOnly: true,
-        description:
-          "Set by the guided setup. A step of the type Work tool uses it when its own address is empty.",
-        condition: (data) => Boolean(data?.systemAddress),
-      },
-    },
     {
       name: "guideAnswers",
       type: "json",
