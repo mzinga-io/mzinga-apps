@@ -21,8 +21,10 @@ Mzinga is built on [Mzinga Core](https://github.com/mzinga-io/mzinga-core), the 
 - **Access control:** roles and capabilities stored in the database, per-entity access settings (closed by default), access rules that restrict access without a release, and a permissions matrix.
 - **Single sign-on:** OIDC login (Zitadel, Keycloak or another provider) for the admin panel, plus bearer tokens and service accounts for applications.
 - **API clients:** application credentials with their own roles, separate from user accounts.
+- **Protected accounts:** a [second step at login](#second-step-at-login) for Mzinga's own users, [accounts that expire](#accounts-that-expire), and a page that shows and ends open [sessions](#sessions). Optional [privileged identity management](#privileged-identity-management): administrators confirm each change with a code, and all of them get an email.
+- **AI assistants:** Claude, ChatGPT and others work in Mzinga through the [Model Context Protocol](#mcp-server-for-ai-assistants), with a person's own account and never with more rights. Off by default.
 - **Event-driven integration:** event subscriptions (no restart) to RabbitMQ and HTTP webhooks, CloudEvents envelope v2, guaranteed delivery through a transactional outbox.
-- **Pipelines:** move and transform data between Mzinga and other systems without code, with [Kestra](https://kestra.io): events, schedules, RabbitMQ or Kafka start a run; steps transform data and files, call APIs, loop over lists, translate documents, ask AI models, and work with other systems: [work tools](#work-tools) such as Jira and GitHub, CRM and service desks such as Salesforce and ServiceNow, [cloud storage](#cloud-storage) and [data lakes](#data-lakes). Off by default. See [Pipelines](#pipelines).
+- **Pipelines:** move and transform data between Mzinga and other systems without code, with [Kestra](https://kestra.io): events, schedules, RabbitMQ or Kafka start a run; steps transform data and files, call APIs, loop over lists, translate documents, ask AI models, and work with other systems: [work tools](#work-tools) such as Jira and GitHub, CRM and service desks such as Salesforce and ServiceNow, [cloud storage](#cloud-storage) and [data lakes](#data-lakes). Work tools are [connected step by step](#pipeline-credentials). Off by default. See [Pipelines](#pipelines).
 - **Languages:** contents in several languages, [each published on its own](#publishing-each-language-on-its-own), with optional [automatic translation](#translations).
 - **API description and SDK:** every instance describes its API in [OpenAPI](#api-description-openapi), custom entities included; a typed [TypeScript SDK](#typescript-sdk).
 - **Help pages:** the admin panel [explains](#help-pages) custom entities, access rules, pipelines and the rest of the administration, with samples.
@@ -47,7 +49,7 @@ Mzinga is built on [Mzinga Core](https://github.com/mzinga-io/mzinga-core), the 
 | **Runtime**       | Node.js 22.12 or later                                                      |
 | **Data**          | MongoDB (replica set); Redis (optional cache); RabbitMQ (messaging); Kestra with PostgreSQL (optional, pipelines) |
 | **Processes**     | One image per role: API, backoffice, real-time (`MZINGA_MODE`)              |
-| **Security**      | Roles and capabilities, access rules, OIDC SSO, API clients, audit log      |
+| **Security**      | Roles and capabilities, access rules, second step at login, sessions, OIDC SSO, API clients, audit log |
 | **Deployment**    | Container images on `ghcr.io/mzinga-io`, Helm chart `mzinga`                |
 
 # SETUP
@@ -105,6 +107,8 @@ The 0.x names (`PAYLOAD_SECRET`, `PAYLOAD_PUBLIC_*` and the other `PAYLOAD_*` va
 **0.x to 1.0.0 is a transparent upgrade.** Apps 1.0.0 is apps **0.31.1**, the last 0.x release, promoted to 1.0.0 without code changes (only the version number differs), so that core, apps and the Helm chart share the major version. Likewise, the `mzinga` chart 1.0.0 is chart **0.13.6** (application version 0.31.1) renumbered. From any 0.x release, upgrading to 1.0.0 is the same as upgrading to 0.31.1: no configuration or data changes.
 
 **1.x (or 0.x) to 2.x** is a major upgrade: read [Upgrading from 0.x](#upgrading-from-0x) below (it covers 1.x too, since 1.0.0 is 0.31.1) and the [migration guide on docs.mzinga.io](https://docs.mzinga.io).
+
+**Within 2.x** the configuration stays the same. Before you go [to 2.5](https://docs.mzinga.io/upgrading/upgrading-to-2.5) or [to 2.6](https://docs.mzinga.io/upgrading/upgrading-to-2.6), read what works differently.
 
 ---
 
@@ -297,7 +301,7 @@ People with a password in Mzinga can protect their account with a code: from an 
 - **An administrator** can turn it off for a person who lost everything, on the form of the user.
 - Codes by email need a mail service (`SENDGRID_API_KEY`). Without it only the app is offered.
 - After five wrong codes the account waits for 15 minutes. Changing the second step needs the password and a code. A new password through the email link doesn't log in, so the mailbox alone isn't enough.
-- The secret of the app is encrypted with `MZINGA_SECRETS_KEY` (see [Event subscriptions](#event-subscriptions); without it, with a key made from `MZINGA_SECRET`). Of all codes only hashes are stored, in the MongoDB collection `mzinga_second_step`, which no API shows. **After a new `MZINGA_SECRET`** recovery codes don't work any more, and without `MZINGA_SECRETS_KEY` the apps don't either: set that key before you ask people to use an app.
+- The secret of the app is encrypted with `MZINGA_SECRETS_KEY` (see [Event subscriptions](#event-subscriptions); without it, with a key made from `MZINGA_SECRET`). Of all codes only hashes are stored, in the MongoDB collection `mzinga_second_step`, which no API shows. **After a new `MZINGA_SECRET`** recovery codes don't work any more, and without `MZINGA_SECRETS_KEY` the apps don't either: set that key before you ask people to use an app. Don't add it later, when apps or signed [event subscriptions](#event-subscriptions) are in use without it: what was stored before can't be read then.
 - [API clients](#api-clients-application-credentials) have no second step.
 
 **Your own login form.** `POST /api/users/login` answers `401` when more than the password is needed, with `errors[0].data.secondStep`:
@@ -1145,7 +1149,7 @@ Statuses: `pending`, `delivered`, `dead` (gave up after `OUTBOX_MAX_ATTEMPTS`), 
 - Enabling signing creates a secret; the management API returns it once (`secret` in the response). Secrets are stored encrypted and never shown again.
 - `POST /event-subscriptions/:id/rotate-secret` with `{ "graceSeconds": 86400 }` (default 24 h, at most 7 days) returns a new secret; the previous one also signs during the grace period, so `webhook-signature` then carries two signatures. The backoffice has the same action (**Generate new secret**).
 - `POST /event-subscriptions/:id/test` sends a `mzinga.test` event to that subscription only, through the outbox; follow its `eventId` in the delivery log. Not available for v1 RabbitMQ subscriptions, whose exchange every v1 consumer reads.
-- `MZINGA_SECRETS_KEY` encrypts the secrets: a base64 32-byte key (`openssl rand -base64 32`), or `<id>:<key>,<id>:<key>` to rotate it (the first encrypts, all decrypt). Without it, a key derived from `MZINGA_SECRET` is used; set it explicitly in production.
+- `MZINGA_SECRETS_KEY` encrypts the secrets: a base64 32-byte key (`openssl rand -base64 32`), or `<id>:<key>,<id>:<key>` to rotate it (the first encrypts, all decrypt). Without it, a key derived from `MZINGA_SECRET` is used; set it explicitly in production, before the first secret is stored: secrets from before can't be read afterwards.
 - `HOOKS_SIGNING_SECRET` signs the v2 HTTP deliveries of `HOOKSURL_*` env subscriptions (one secret for all of them).
 
 ### Supported Hook Types
