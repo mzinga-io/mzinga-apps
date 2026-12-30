@@ -5,7 +5,9 @@ import { useAuth, useConfig } from "mzinga/components/utilities";
 import React, { useEffect, useMemo, useState } from "react";
 import { createUseStyles } from "react-jss";
 import { Link, Navigate, useLocation, useNavigate } from "react-router";
+import RichText from "../RichText";
 import { PIPELINE_CREDENTIALS_SLUG } from "../../pipelines/CredentialModel";
+import { ManualSystemOf } from "../../pipelines/setup/ManualSystems";
 import {
   CONNECT_PATH,
   ReadAnswersOf,
@@ -127,23 +129,6 @@ const useStyles = createUseStyles({
   },
 });
 
-/** Text with `code` and **bold**. */
-const Rich: React.FC<{ text: string }> = ({ text }) => (
-  <>
-    {text
-      .split(/(`[^`]+`|\*\*[^*]+\*\*)/)
-      .map((part, index) =>
-        part.startsWith("**") ? (
-          <strong key={index}>{part.slice(2, -2)}</strong>
-        ) : part.startsWith("`") ? (
-          <code key={index}>{part.slice(1, -1)}</code>
-        ) : (
-          part
-        ),
-      )}
-  </>
-);
-
 type Problems = Record<string, string>;
 type Outcome =
   | { state: "idle" | "working" }
@@ -197,14 +182,14 @@ const BoxView: React.FC<{
       <div id={`${id}-about`}>
         {problem ? (
           <p className={classes.bad} role="alert">
-            <Rich text={problem} />
+            <RichText text={problem} />
           </p>
         ) : isGood ? (
           <p className={classes.good}>✓ Looks right</p>
         ) : null}
         {box.help && (
           <p className={classes.help}>
-            <Rich text={box.help} />
+            <RichText text={box.help} />
           </p>
         )}
       </div>
@@ -229,6 +214,7 @@ const GuideView: React.FC<{
     [guide, values],
   );
   const isWorking = outcome.state === "working";
+  const credentials = `${routes.admin}/collections/${PIPELINE_CREDENTIALS_SLUG}`;
 
   const show = (found: Problems) => {
     setProblems(found);
@@ -307,7 +293,7 @@ const GuideView: React.FC<{
         <div className={`${classes.result} ${classes.good}`} role="status">
           <h2>✓ Done</h2>
           <p>
-            <Rich text={outcome.message} />
+            <RichText text={outcome.message} />
           </p>
           <p>
             In a pipeline, it has the name <code>{outcome.name}</code>. It can
@@ -339,6 +325,16 @@ const GuideView: React.FC<{
       }}
     >
       <p>{guide.purpose}</p>
+      {!id && (
+        <p>
+          {ManualSystemOf(guide.manualSystem)?.isOwnServer
+            ? "On your own server, or do you know the settings already?"
+            : "Do you know the settings already?"}{" "}
+          <Link to={`${credentials}/create?system=${guide.manualSystem}`}>
+            Set it up manually
+          </Link>
+        </p>
+      )}
       {text && (
         <details className={classes.admin}>
           <summary>
@@ -372,7 +368,7 @@ const GuideView: React.FC<{
             </span>
             <div className={classes.step}>
               <p>
-                <Rich text={step.text} />
+                <RichText text={step.text} />
               </p>
               {step.link && (
                 <a
@@ -407,7 +403,7 @@ const GuideView: React.FC<{
         <div className={`${classes.result} ${classes.bad}`} role="alert">
           <h2>Not connected yet</h2>
           <p>
-            <Rich text={outcome.message} />
+            <RichText text={outcome.message} />
           </p>
           <p>Nothing was saved. Correct it and try again.</p>
         </div>
@@ -425,6 +421,7 @@ const GuideView: React.FC<{
             Save it anyway
           </Button>
         )}
+        <Link to={credentials}>Leave without connecting</Link>
       </div>
       <p className={classes.help}>
         {guide.test} The token or key is kept where nobody can read it, not even
@@ -464,9 +461,9 @@ const ChooseView: React.FC<{ classes: Record<string, string> }> = ({
           <Link
             to={`${routes.admin}/collections/${PIPELINE_CREDENTIALS_SLUG}/create`}
           >
-            <strong>Another system</strong>
-            Opens the form with all the settings. The help page there has
-            instructions for more systems.
+            <strong>Another system and manual setup</strong>
+            Opens the form with all the settings, for any system. Also for Jira,
+            GitLab, GitHub or Azure DevOps on your own server.
           </Link>
         </li>
       </ul>
@@ -497,16 +494,21 @@ const ConnectPage: React.FC = () => {
       ?.permission,
   );
   const guide = found?.guide || chosen;
+  const guideLabel = guide?.label;
 
   useEffect(() => {
     setStepNav([
       {
         label: "Pipeline credentials",
-        url: `/collections/${PIPELINE_CREDENTIALS_SLUG}`,
+        url: `${routes.admin}/collections/${PIPELINE_CREDENTIALS_SLUG}`,
       },
-      { label: "Connect a system" },
+      {
+        label: "Connect a system",
+        url: `${routes.admin}${CONNECT_PATH}`,
+      },
+      ...(guideLabel ? [{ label: guideLabel }] : []),
     ]);
-  }, [setStepNav]);
+  }, [guideLabel, routes.admin, setStepNav]);
 
   useEffect(() => {
     setFound(null);
