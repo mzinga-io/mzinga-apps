@@ -5,11 +5,11 @@ import {
   fromJsonSchema,
   type McpServer,
 } from "@modelcontextprotocol/server";
-import { randomBytes } from "crypto";
 import type { PayloadRequest } from "mzinga/types";
 import { LocalWrite } from "../management/entitiesEndpoints";
 import { LanguagesEndpoint } from "../publishing/LanguagesEndpoint";
 import type { PublishMode } from "../publishing/PublishByLanguage";
+import { RandomPassword } from "../passwords/PasswordRules";
 import { PublishedCollectionOf } from "../publishing/PublishingCollections";
 import {
   Ask,
@@ -256,9 +256,7 @@ export const PrepareRecord: Prepare = async (
     apply: async () => {
       const record = await write(req, slug, recordId, {
         ...given,
-        ...(needsPassword
-          ? { password: randomBytes(32).toString("base64url") }
-          : {}),
+        ...(needsPassword ? { password: RandomPassword() } : {}),
       });
       return { record: View(config, record) };
     },

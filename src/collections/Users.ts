@@ -10,6 +10,18 @@ import { Slugs } from "./Slugs";
 import { HelpField, HelpInList } from "../components/HelpLink";
 import { RefuseExpiredLogin, KeepOwnExpiry } from "../accounts/AccountExpiry";
 import { ACCOUNT_EXPIRY_FIELD } from "../accounts/AccountExpiryModel";
+import {
+  AskNewPassword,
+  ForgetMustChange,
+  ForgetMustChangeAfterReset,
+  SaveNewPassword,
+} from "../passwords/NewPassword";
+import { MUST_CHANGE_PASSWORD_FIELD } from "../passwords/PasswordModel";
+import {
+  PasswordRulesEndpoint,
+  RefuseWeakPassword,
+} from "../passwords/PasswordRules";
+import PasswordRulesField from "../components/fields/PasswordRulesField";
 import SecondStepField from "../components/fields/SecondStepField";
 import { SendPrivilegedCode } from "../privileged/PrivilegedAccess";
 import { PRIVILEGED_CODE_PATH } from "../privileged/PrivilegedModel";
@@ -106,16 +118,26 @@ const Users: CollectionConfig = {
           handler: SendPrivilegedCode,
         },
         ...SessionEndpoints,
-        ...(secondStep ? SecondStepEndpoints : []),
+        ...(secondStep ? [PasswordRulesEndpoint, ...SecondStepEndpoints] : []),
       ]
     : [],
   hooks: isServer
     ? {
         // The expiry first: nobody sets up a second step for a closed account.
+        // The new password is checked before the code is asked for, which works
+        // only once, and saved after it.
         beforeLogin: [
           RefuseExpiredLogin,
-          ...(secondStep ? [AskSecondStep] : []),
+          ...(secondStep
+            ? [AskNewPassword, AskSecondStep, SaveNewPassword]
+            : []),
         ],
+        ...(secondStep
+          ? {
+              beforeValidate: [RefuseWeakPassword],
+              afterAuthEvent: [ForgetMustChangeAfterReset],
+            }
+          : {}),
         afterLogin: [OpenSession],
         afterRefresh: [RenewSession],
         afterLogout: [EndSessionAtLogout],
@@ -129,6 +151,26 @@ const Users: CollectionConfig = {
     HelpField("users"),
     ...(HasOwnPasswords
       ? [
+          {
+            name: "passwordRules",
+            type: "ui",
+            admin: { components: { Field: PasswordRulesField } },
+          } as Field,
+          {
+            name: MUST_CHANGE_PASSWORD_FIELD,
+            label: "Must change the password at the next login",
+            type: "checkbox",
+            defaultValue: false,
+            access: {
+              create: access.GetIsAdminFieldLevelAccess,
+              update: access.GetIsAdminFieldLevelAccess,
+            },
+            hooks: isServer ? { beforeChange: [ForgetMustChange] } : {},
+            admin: {
+              description:
+                "For a password that you choose for somebody else: it works for one login, which asks for a new one. Mzinga then clears this by itself. It doesn't end open sessions.",
+            },
+          } as Field,
           {
             name: "secondStep",
             type: "ui",
@@ -268,6 +310,7 @@ export interface User {
   loginAttempts?: number;
   lockUntil?: string;
   accountExpiresAt?: string;
+  mustChangePassword?: boolean;
   createdAt: string;
   updatedAt: string;
 }

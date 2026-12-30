@@ -424,6 +424,11 @@ const ask = async (
   app.use((_req, res) => {
     res.status(299).json({ from: "core" });
   });
+  // As core answers errors.
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  app.use((error: any, _req: any, res: any, _next: any) => {
+    res.status(error.status || 500).json({ errors: error.data });
+  });
   const server = app.listen(0, "127.0.0.1");
   await new Promise((resolve) => server.once("listening", resolve));
   try {
@@ -601,13 +606,34 @@ describe("an administrator", () => {
 });
 
 describe("a new password by email", () => {
-  const body = { token: "good", password: "new" };
+  const body = { token: "good", password: "Correct4Horses" };
 
   it("is core's work without a second step", async () => {
     expect((await ask("POST", "/reset-password", body)).body.from).toBe("core");
     expect(
-      (await ask("POST", "/reset-password", { token: "bad" })).body.from,
+      (await ask("POST", "/reset-password", { ...body, token: "bad" })).body
+        .from,
     ).toBe("core");
+  });
+
+  it("needs to keep the rules, with and without a second step", async () => {
+    const weak = { ...body, password: "short" };
+    const core = { args: {}, resolve: jest.fn() };
+    payload.Mutation = { fields: { resetPasswordUser: core } };
+    const { resetPasswordUser } = SecondStepMutations(null, payload) as any;
+    const refused = async () => {
+      const answer = await ask("POST", "/reset-password", weak);
+      expect(answer.body.from).not.toBe("core");
+      expect(answer.status).toBeGreaterThanOrEqual(400);
+      await expect(resetPasswordUser.resolve(null, weak)).rejects.toThrow(
+        "12+ characters",
+      );
+    };
+    await refused();
+    await withApp();
+    await refused();
+    expect(core.resolve).not.toHaveBeenCalled();
+    expect(resets).toHaveLength(0);
   });
 
   it("takes only a token that is text", async () => {
