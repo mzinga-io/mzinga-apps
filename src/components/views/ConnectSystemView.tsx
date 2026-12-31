@@ -7,6 +7,7 @@ import { createUseStyles } from "react-jss";
 import { Link, Navigate, useLocation, useNavigate } from "react-router";
 import RichText from "../RichText";
 import { PIPELINE_CREDENTIALS_SLUG } from "../../pipelines/CredentialModel";
+import { ValidateCredentialName } from "../../pipelines/PipelineModel";
 import { ManualSystemOf } from "../../pipelines/setup/ManualSystems";
 import {
   CONNECT_PATH,
@@ -197,14 +198,31 @@ const BoxView: React.FC<{
   );
 };
 
+/** Only for a new one: pipelines refer to the name, so it never changes. */
+const nameBox = ({ credentialName }: SetupGuide): SetupBox => ({
+  name: "name",
+  label: "What do you want to call this connection?",
+  help: `Pipelines use this name, and it can't be changed later. With more than one account or project, give each its own, such as \`${credentialName}-sales\` and \`${credentialName}-support\`. If you leave it empty, it is called \`${credentialName}\`, with a number behind it when that name is taken.`,
+  example: credentialName,
+  optional: true,
+  read: (value) =>
+    ValidateCredentialName(value, true) === true
+      ? { value }
+      : {
+          problem: `Use only lower-case letters, digits and dashes, at most 63, such as \`${credentialName}-sales\`.`,
+        },
+});
+
 const GuideView: React.FC<{
   guide: SetupGuide;
   id?: string;
+  savedName?: string;
   saved?: Answers;
   classes: Record<string, string>;
-}> = ({ guide, id, saved, classes }) => {
+}> = ({ guide, id, savedName, saved, classes }) => {
   const { routes, serverURL } = useConfig();
   const [values, setValues] = useState<Answers>(saved || {});
+  const [name, setName] = useState("");
   const [problems, setProblems] = useState<Problems>({});
   const [outcome, setOutcome] = useState<Outcome>({ state: "idle" });
   const [copied, setCopied] = useState(false);
@@ -218,9 +236,11 @@ const GuideView: React.FC<{
 
   const show = (found: Problems) => {
     setProblems(found);
-    const first = guide.boxes.find(({ name }) => found[name]);
+    const first = ["name", ...guide.boxes.map((box) => box.name)].find(
+      (box) => found[box],
+    );
     if (first) {
-      document.getElementById(`connect-${first.name}`)?.focus();
+      document.getElementById(`connect-${first}`)?.focus();
     }
   };
   const leave = (box: SetupBox) => {
@@ -234,13 +254,21 @@ const GuideView: React.FC<{
       setValues((before) => ({ ...before, [box.name]: read.value }));
     }
   };
+  const naming = nameBox(guide);
+  const nameProblems = (): Problems => {
+    const text = name.trim();
+    const read = !id && text ? naming.read(text) : undefined;
+    return read && "problem" in read ? { name: read.problem } : {};
+  };
   const send = async (withoutTest = false) => {
     const read = ReadAnswersOf(guide, values, { complete: true });
-    if (read.problems.length) {
+    const found = {
+      ...nameProblems(),
+      ...Object.fromEntries(read.problems.map((p) => [p.box, p.message])),
+    };
+    if (Object.keys(found).length) {
       setOutcome({ state: "idle" });
-      return show(
-        Object.fromEntries(read.problems.map((p) => [p.box, p.message])),
-      );
+      return show(found);
     }
     setProblems({});
     setOutcome({ state: "working" });
@@ -253,7 +281,7 @@ const GuideView: React.FC<{
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             guide: guide.id,
-            ...(id ? { id } : {}),
+            ...(id ? { id } : { name: name.trim() }),
             answers: values,
             withoutTest,
           }),
@@ -359,6 +387,28 @@ const GuideView: React.FC<{
             {copied ? "Copied" : "Copy the text"}
           </Button>
         </details>
+      )}
+      {id ? (
+        savedName && (
+          <p>
+            In a pipeline, it has the name <code>{savedName}</code>.
+          </p>
+        )
+      ) : (
+        <BoxView
+          box={naming}
+          classes={classes}
+          onChange={setName}
+          onLeave={() => {
+            setName((before) => before.trim());
+            setProblems((before) => ({
+              ...before,
+              name: nameProblems().name ?? "",
+            }));
+          }}
+          problem={problems.name}
+          value={name}
+        />
       )}
       <ol className={classes.steps}>
         {guide.steps(answers).map((step, index) => (
@@ -471,7 +521,12 @@ const ChooseView: React.FC<{ classes: Record<string, string> }> = ({
   );
 };
 
-type Found = { guide: SetupGuide; id: string; answers: Answers };
+type Found = {
+  guide: SetupGuide;
+  id: string;
+  name: string;
+  answers: Answers;
+};
 
 /** `/connect-system`, then nothing, `/new/<guide>` or `/<credential>`. */
 const ConnectPage: React.FC = () => {
@@ -526,7 +581,12 @@ const ConnectPage: React.FC = () => {
         if (!isCurrent) return;
         const its = SetupGuideOf(doc?.guide);
         if (its) {
-          setFound({ guide: its, id, answers: doc.guideAnswers || {} });
+          setFound({
+            guide: its,
+            id,
+            name: doc.name,
+            answers: doc.guideAnswers || {},
+          });
         } else if (doc) {
           navigate(
             `${routes.admin}/collections/${PIPELINE_CREDENTIALS_SLUG}/${id}`,
@@ -566,6 +626,7 @@ const ConnectPage: React.FC = () => {
               id={found?.id}
               key={found?.id || guide.id}
               saved={found?.answers}
+              savedName={found?.name}
             />
           ) : (
             <ChooseView classes={classes} />

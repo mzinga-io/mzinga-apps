@@ -331,13 +331,13 @@ export const TOOL_GUIDES: ToolGuide[] = [
   },
   {
     id: "teams-read",
-    title: "Microsoft Teams: read, and everything in Microsoft Graph",
+    title: "Microsoft Graph: email, Teams, SharePoint and more",
     systems: ["teamsRead"],
     intro:
-      "You use an application of Microsoft Entra. The same credential opens the rest of Microsoft Graph with the step **API call**, for example SharePoint or calendars.",
+      "Microsoft Graph is the one API for Microsoft 365: email in Exchange Online, Teams, SharePoint, calendars, users. You use an application of Microsoft Entra ID, and its permissions decide what the credential can do. One credential can do several of these things. The next part says which permission is for what, and how to send an email.",
     get: [
       ...ENTRA_APP,
-      "Go to **API permissions** > **Add a permission** > **Microsoft Graph** > **Application permissions**, not **Delegated permissions**. For Teams, add `ChannelMessage.Read.All` and `Channel.ReadBasic.All`.",
+      "Go to **API permissions** > **Add a permission** > **Microsoft Graph** > **Application permissions**, not **Delegated permissions**. Add only what your pipelines need: the table in the next part has the permissions. For the test below, which reads from Teams, add `ChannelMessage.Read.All` and `Channel.ReadBasic.All`.",
       "An administrator clicks **Grant admin consent**. Without this, nothing works.",
     ],
     credential: {
@@ -365,7 +365,7 @@ export const TOOL_GUIDES: ToolGuide[] = [
     mistakes: [
       "**`403`:** a permission is missing, is a delegated one, or the administrator hasn't granted consent.",
       "**`AADSTS7000215`:** you entered the **Secret ID** instead of the **Value**.",
-      "**Sending** to a channel isn't possible this way: use the workflow above.",
+      "**Sending to a channel of Teams** isn't possible this way: use the workflow above. Sending email is.",
     ],
   },
   {
@@ -743,6 +743,61 @@ const toolParts = (): HelpPart[] =>
     points: [...checkStep(guide), ...guide.mistakes],
   }));
 
+/** Follows the guide for Microsoft Graph. */
+const GRAPH_USES: HelpPart = {
+  id: "graph-uses",
+  title: "What Microsoft Graph can do, by permission",
+  intro:
+    "Add these under **API permissions** of the application, as **application permissions**, and let an administrator click **Grant admin consent**. You can add more at any time: the credential in Mzinga stays the same, and the next runs can use them, sometimes after a few minutes.",
+  table: {
+    head: ["To do this", "Permission", "In a pipeline"],
+    rows: [
+      [
+        "Send email from a mailbox in Exchange Online",
+        "`Mail.Send`",
+        "**API call**, POST to `/users/<mailbox>/sendMail`",
+      ],
+      [
+        "Read email",
+        "`Mail.Read`",
+        "**API call**, GET `/users/<mailbox>/messages`",
+      ],
+      [
+        "Read channels and messages of Teams",
+        "`Channel.ReadBasic.All`, `ChannelMessage.Read.All`",
+        "**Work tool**, System **Microsoft Teams: read**",
+      ],
+      [
+        "Read and write calendars",
+        "`Calendars.ReadWrite`, or `Calendars.Read` to only read",
+        "**API call** to `/users/<mailbox>/events`",
+      ],
+      [
+        "Files and lists of chosen SharePoint sites",
+        "`Sites.Selected`. An administrator then gives the application access to each site",
+        "**API call** to `/sites/<site ID>/…`",
+      ],
+      [
+        "Look up users",
+        "`User.Read.All`",
+        "**API call**, GET `/users/<address>`",
+      ],
+    ],
+  },
+  points: [
+    "**Anything else in Microsoft Graph** works the same way. The page of each request in Microsoft's documentation has a table **Permissions**: take the line **Application**.",
+    "**Email opens every mailbox.** With `Mail.Send` or `Mail.Read` in Microsoft Entra ID, the application can use all mailboxes of the company. To allow only some, an administrator of Exchange uses **role based access control for applications** in Exchange Online, and **removes** the same permission in Microsoft Entra ID: otherwise it still counts for all.",
+    "**To send an email,** add a step **API call** with the **URL** `https://graph.microsoft.com/v1.0/users/noreply@example.com/sendMail`, where the address is the mailbox that sends, the **Method** POST, your **Credential**, and the example below under **Variable parts**. Microsoft answers with the status `202` and no text: it has taken the email, which doesn't mean yet that it arrived.",
+    "**One application for all, or one for each purpose?** With separate applications and credentials, such as `graph-mail` and `graph-sharepoint`, each pipeline can do only what it needs, and you can renew or stop one without the others.",
+  ],
+  examples: [
+    {
+      title: "Variable parts: an email with the data of the event",
+      code: '{\n  "body": {\n    "message": {\n      "subject": "New: " & data.doc.title,\n      "body": { "contentType": "Text", "content": data.doc.summary },\n      "toRecipients": [{ "emailAddress": { "address": "team@example.com" } }]\n    }\n  }\n}',
+    },
+  ],
+};
+
 export const PIPELINE_CREDENTIALS_HELP: HelpContent = {
   id: "pipeline-credentials",
   intro:
@@ -786,7 +841,7 @@ export const PIPELINE_CREDENTIALS_HELP: HelpContent = {
       id: "steps",
       title: "Create a credential, step by step",
       intro:
-        "For **Jira, Azure DevOps, GitHub, GitLab, Microsoft Teams and Slack** you don't need this page: click **Connect a system step by step** above the list of credentials. It shows every click, tests the sign-in and fills in the form for you. On your own server, or with settings of your own, choose it under **System** in the form. For other systems:",
+        "For **Jira, Azure DevOps, GitHub, GitLab, Slack, Microsoft Teams and Microsoft Graph** (email, SharePoint and more) you don't need this page: click **Connect a system step by step** above the list of credentials. It shows every click, tests the sign-in and fills in the form for you. On your own server, or with settings of your own, choose it under **System** in the form. For other systems:",
       steps: [
         "**Find your system** in the list of contents above and create the key or token as it says there. For another system, start with **Which type do I need?**",
         "**Click Create New,** enter a **name** such as `jira`, and choose the **type**. Neither can be changed later.",
@@ -794,6 +849,9 @@ export const PIPELINE_CREDENTIALS_HELP: HelpContent = {
         "**Enter the secret and save.** It can't be read back, only replaced. Kestra restarts, which takes about a minute. When someone else has the secret, choose **Add the secret later**: they open the credential and enter it. Until then, no pipeline that uses it can be enabled.",
         "**Choose the credential** in a step, publication or trigger of a pipeline.",
         "**Test it** with a step that only reads, and look at the result under **Runs**.",
+      ],
+      points: [
+        "**Several accounts in the same system?** Make one credential for each, with a name that says which it is, such as `jira-sales` and `jira-support`. **Connect a system step by step** asks for the name too. Each step of a pipeline chooses the one it uses.",
       ],
     },
     {
@@ -924,7 +982,9 @@ export const PIPELINE_CREDENTIALS_HELP: HelpContent = {
         ]),
       },
     },
-    ...toolParts(),
+    ...toolParts().flatMap((part) =>
+      part.id === "teams-read" ? [part, GRAPH_USES] : [part],
+    ),
     {
       id: "ai",
       title: "DeepL and AI providers",

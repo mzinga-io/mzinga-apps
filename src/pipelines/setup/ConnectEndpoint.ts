@@ -4,6 +4,7 @@ import type { PayloadRequest } from "mzinga/types";
 import { Fail } from "../../management/ManagementApi";
 import { MZingaLogger } from "../../utils/MZingaLogger";
 import { PIPELINE_CREDENTIALS_SLUG } from "../CredentialModel";
+import { ValidateCredentialName } from "../PipelineModel";
 import { ReadAnswersOf, SetupGuideOf, WithoutSecrets } from "./SetupGuides";
 import type { SetupGuide } from "./SetupGuides";
 import { TestSetup } from "./SetupTest";
@@ -37,6 +38,32 @@ const freeName = async (
   throw new Error("No free name");
 };
 
+/** What is wrong with a name that somebody chose, before anything is tested. */
+const nameProblem = async (
+  req: PayloadRequest,
+  name: string,
+): Promise<{ status: number; message: string } | null> => {
+  const valid = ValidateCredentialName(name, true);
+  if (valid !== true) {
+    return { status: 400, message: valid };
+  }
+  const { docs } = await req.payload.find({
+    collection: PIPELINE_CREDENTIALS_SLUG,
+    where: { name: { equals: name } },
+    limit: 1,
+    pagination: false,
+    depth: 0,
+    overrideAccess: true,
+    req,
+  } as any);
+  return docs.length
+    ? {
+        status: 409,
+        message: `There is already a credential with the name \`${name}\`. Choose another name.`,
+      }
+    : null;
+};
+
 const problems = (
   res: Response,
   status: number,
@@ -46,8 +73,9 @@ const problems = (
 };
 
 /**
- * Body: { guide, id?, answers, withoutTest? }. Tests the answers, then saves
- * them as a credential like any other. The answer never has a secret.
+ * Body: { guide, id?, name?, answers, withoutTest? }. Tests the answers, then
+ * saves them as a credential like any other. Without a name, a new one gets
+ * the name of the guide. The answer never has a secret.
  */
 const connect = async (req: PayloadRequest, res: Response): Promise<void> => {
   res.set("Cache-Control", "no-store");
@@ -110,6 +138,14 @@ const connect = async (req: PayloadRequest, res: Response): Promise<void> => {
     );
   }
   const { answers } = read;
+  // The name of a credential never changes, so only a new one takes it.
+  const name = doc ? "" : String(body.name ?? "").trim();
+  const wrongName = name ? await nameProblem(req, name) : null;
+  if (wrongName) {
+    return problems(res, wrongName.status, [
+      { code: "invalid", message: wrongName.message, path: "name" },
+    ]);
+  }
   const tested = body.withoutTest !== true;
   let message = "Saved without a test.";
   if (tested) {
@@ -137,7 +173,11 @@ const connect = async (req: PayloadRequest, res: Response): Promise<void> => {
         } as any)
       : req.payload.create({
           collection: PIPELINE_CREDENTIALS_SLUG,
-          data: { ...data, name: await freeName(req, guide), type: guide.type },
+          data: {
+            ...data,
+            name: name || (await freeName(req, guide)),
+            type: guide.type,
+          },
           ...local,
         } as any));
     res.json({ id: saved.id, name: saved.name, tested, message });
@@ -154,6 +194,7 @@ const connect = async (req: PayloadRequest, res: Response): Promise<void> => {
           ? fields.map((field: any) => ({
               code: "invalid",
               message: String(field.message),
+              ...(field.field === "name" ? { path: "name" } : {}),
             }))
           : [{ code: "invalid", message: String(text) }],
       );

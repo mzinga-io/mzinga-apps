@@ -402,6 +402,33 @@ describe("Test of the sign-in", () => {
     }
   });
 
+  it("connects Microsoft Graph without a team, and names the permissions", async () => {
+    const { team, ...answers } = ANSWERS["teams-read"];
+    expect(team).toBeTruthy();
+    expect(
+      ReadAnswersOf(SetupGuideOf("teams-read")!, answers, { complete: true })
+        .problems,
+    ).toEqual([]);
+    const tokenWith = (claims: unknown) =>
+      `e30.${Buffer.from(JSON.stringify(claims)).toString("base64url")}.${SECRET}`;
+    for (const [token, text] of [
+      [
+        tokenWith({ roles: ["Mail.Send", "User.Read.All"] }),
+        /Mail\.Send, User\.Read\.All/,
+      ],
+      [tokenWith({}), /no permission in Microsoft Graph yet/],
+      [SECRET, /^Microsoft accepts the application\.$/],
+    ] as const) {
+      calls = [];
+      answerWith(() => answer(200, { access_token: token }));
+      const result: any = await TestSetup("teams-read", answers);
+      expect(result.ok).toBe(true);
+      expect(result.message).toMatch(text);
+      expect(result.message).not.toContain(SECRET);
+      expect(calls).toHaveLength(1);
+    }
+  });
+
   it("explains the codes of Microsoft and missing permissions", async () => {
     for (const [code, box] of [
       ["7000215", "secret"],
@@ -549,7 +576,11 @@ describe("Connect", () => {
           config: { access: { create: () => more.mayCreate !== false } },
         },
       },
-      find: async () => ({ docs: [{ name: "jira" }] }),
+      find: async ({ where }: any) => ({
+        docs: [{ name: "jira" }].filter(
+          ({ name }) => (where.name.equals ?? name) === name,
+        ),
+      }),
       findByID: async () => more.doc ?? null,
       create: async (args: any) => write(args),
       update: async (args: any) => write(args),
@@ -582,6 +613,26 @@ describe("Connect", () => {
     });
     expect(result.tested).toEqual([true]);
     expect(result.context).toEqual({});
+  });
+
+  it("takes a name of your own, for a second account", async () => {
+    answerWith(works);
+    const own = await send({ ...body, name: " jira-sales " });
+    expect(own.writes[0].data.name).toBe("jira-sales");
+    calls = [];
+    // Refused before the test, which may write something in the other system.
+    for (const [name, code] of [
+      ["jira", 409],
+      ["Jira Sales", 400],
+    ] as const) {
+      const wrong = await send({ ...body, name });
+      expect([wrong.code, wrong.writes, calls]).toEqual([code, [], []]);
+      expect(wrong.body.errors[0].path).toBe("name");
+    }
+    // It never changes later.
+    const doc = { id: "c1", name: "crm", guide: "jira" };
+    const renewed = await send({ ...body, id: "c1", name: "x" }, { doc });
+    expect(renewed.writes[0].data).not.toHaveProperty("name");
   });
 
   it("saves nothing when the system refuses, unless the person wants it", async () => {
