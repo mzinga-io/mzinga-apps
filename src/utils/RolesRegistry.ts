@@ -207,7 +207,8 @@ class Registry {
 
   /**
    * Creates the built-in roles when they're missing and restores their fixed
-   * values. Idempotent.
+   * values, with the texts in every language: nobody can edit them to add one.
+   * Idempotent.
    */
   async Seed(payload: any): Promise<void> {
     if (!payload?.collections?.[ROLES_SLUG]) {
@@ -263,6 +264,42 @@ class Registry {
           overrideAccess: true,
           context,
         });
+      }
+    }
+    await this.seedTexts(payload, context);
+  }
+
+  /** The same texts in each language that has none, or an older text. */
+  private async seedTexts(payload: any, context: object): Promise<void> {
+    const { localization } = payload.config ?? {};
+    if (!localization) {
+      return;
+    }
+    const { docs } = await payload.find({
+      collection: ROLES_SLUG,
+      where: { id: { in: Object.keys(BUILT_IN_ROLES) } },
+      locale: "all",
+      depth: 0,
+      overrideAccess: true,
+      pagination: false,
+    });
+    for (const doc of docs) {
+      const { label, description } = BUILT_IN_ROLES[doc.id];
+      for (const locale of localization.localeCodes) {
+        if (
+          doc.label?.[locale] !== label ||
+          doc.description?.[locale] !== description
+        ) {
+          await payload.update({
+            collection: ROLES_SLUG,
+            id: doc.id,
+            data: { label, description },
+            locale,
+            depth: 0,
+            overrideAccess: true,
+            context,
+          });
+        }
       }
     }
   }
