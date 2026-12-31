@@ -44,6 +44,8 @@ export type SetupGuide = {
   credentialName: string;
   boxes: SetupBox[];
   steps: (answers: Answers) => SetupStep[];
+  /** From the documentation only: nobody followed it with a real account. */
+  isUntried?: true;
   /** What the test does, before somebody clicks. */
   test: string;
   /** For the administrator of the other system, when one may be needed. */
@@ -353,6 +355,8 @@ export const EntraTokenUrl = (tenant: string): string =>
   `https://login.microsoftonline.com/${tenant}/oauth2/v2.0/token`;
 export const AZURE_DEVOPS_SCOPE =
   "499b84ac-1321-427f-aa17-267ca6975798/.default";
+export const DynamicsScope = (environment: string): string =>
+  `${environment}/.default`;
 export const GRAPH_SCOPE = "https://graph.microsoft.com/.default";
 
 const adminText = (page: string, wanted: string[]): string =>
@@ -532,43 +536,52 @@ const readTeam = (value: string): Read => {
       };
 };
 
-const TEAMS_PERMISSIONS =
-  "`Channel.ReadBasic.All` and `ChannelMessage.Read.All`";
-const TEAMS_READ: SetupGuide = {
+/**
+ * One application for everything in Microsoft Graph: its permissions decide
+ * what it can do. The id is from when it was only for Teams; credentials have it.
+ */
+const GRAPH: SetupGuide = {
   id: "teams-read",
-  label: "Microsoft Teams: read messages",
+  label: "Microsoft Graph: email, Teams, SharePoint and more",
   purpose:
-    "Read the messages of channels. You need an administrator of Microsoft 365.",
+    "Send and read email of Exchange Online, read the messages of Teams, and work with SharePoint, calendars and users. The permissions of the application decide what it can do. You need an administrator of Microsoft 365.",
   systems: ["teamsRead"],
   type: "oauth2",
   manualSystem: "teams-read",
-  credentialName: "teams-read",
+  credentialName: "microsoft-graph",
   boxes: [
     {
       name: "team",
-      label: "The link of the team to read",
-      help: "In Teams, click the three dots next to the name of the team, then **Get link to team**.",
+      label: "Only for Teams: the link of a team, to test with",
+      help: "Leave it empty when you don't read messages of Teams. In Teams, click the three dots next to the name of the team, then **Get link to team**.",
       example: "https://teams.microsoft.com/l/team/…",
+      optional: true,
       read: readTeam,
     },
     ...ENTRA_BOXES,
   ],
   steps: () => [
-    { text: "Choose a team to begin with.", boxes: ["team"] },
     ...ENTRA_STEPS,
     {
-      text: `On the left, open **API permissions** > **Add a permission** > **Microsoft Graph** > **Application permissions**. Don't take **Delegated permissions**. Search for ${TEAMS_PERMISSIONS}, tick both and click **Add permissions**.`,
+      text: "On the left, open **API permissions** > **Add a permission** > **Microsoft Graph** > **Application permissions**. Don't take **Delegated permissions**.",
     },
     {
-      text: "An administrator clicks **Grant admin consent** on the same page. Both lines then have a green tick. Without this, nothing works.",
+      text: "Tick only what your pipelines need, then click **Add permissions**. To send email: `Mail.Send`. To read email: `Mail.Read`. To read messages of Teams: `Channel.ReadBasic.All` and `ChannelMessage.Read.All`. For calendars: `Calendars.ReadWrite`. For SharePoint: `Sites.Selected`. The help of **Pipeline credentials** has more of them. You can add others later: the credential stays the same.",
     },
+    {
+      text: "An administrator clicks **Grant admin consent** on the same page. Every line then has a green tick. Without this, nothing works.",
+    },
+    {
+      text: "With `Mail.Send` or `Mail.Read`, the application can use **every mailbox** of your company. An administrator of Exchange can limit it to some: see the help.",
+    },
+    { text: "Do your pipelines read messages of Teams?", boxes: ["team"] },
   ],
   adminText: (_answers, page) =>
     adminText(page, [
-      "Under API permissions, add these application permissions of Microsoft Graph (not delegated ones): Channel.ReadBasic.All and ChannelMessage.Read.All. With them, the application can read the messages of all teams.",
+      "Under API permissions, add the application permissions of Microsoft Graph (not delegated ones) for what we need, and delete the others from this list: Mail.Send to send email, Mail.Read to read it, Channel.ReadBasic.All and ChannelMessage.Read.All to read messages of Teams, Calendars.ReadWrite for calendars, Sites.Selected for SharePoint. Those for email open every mailbox: to limit them to some, use role based access control for applications in Exchange Online instead.",
       "On the same page, click Grant admin consent.",
     ]),
-  test: "Reads the names of the channels and one message. It changes nothing.",
+  test: "Signs in to Microsoft. With a team, it also reads the names of its channels and one message. It sends and changes nothing.",
   credential: (answers) =>
     known({
       ...entraCredential(answers, "graph.microsoft.com", GRAPH_SCOPE),
@@ -901,6 +914,499 @@ const SLACK: SetupGuide = {
     }),
 };
 
+/** For the administrator of a system without Microsoft Entra. */
+const letter = (page: string, system: string, steps: string[]): string =>
+  [
+    "Hello,",
+    "",
+    `we would like to connect our Mzinga pipelines to ${system}. For this we need the following:`,
+    "",
+    ...steps.map((text, index) => `${index + 1}. ${text}`),
+    "",
+    `Please enter the result yourself on this page, if you have access to Mzinga: ${page}`,
+    "If not, give me the secret, key or password with a password manager, not in an email or a chat.",
+    "",
+    "Thank you!",
+  ].join("\n");
+
+// ---- HubSpot
+
+const HUBSPOT_USES: Record<string, [string, string[]]> = {
+  contacts: ["Contacts and companies", ["contacts", "companies"]],
+  deals: [
+    "Deals, with their contacts and companies",
+    ["contacts", "companies", "deals"],
+  ],
+  tickets: [
+    "Tickets, with their contacts and companies",
+    ["contacts", "companies", "tickets"],
+  ],
+  all: ["All of these", ["contacts", "companies", "deals", "tickets"]],
+};
+/** Types of records in the API of HubSpot. */
+export const HubSpotTypes = (use?: string): string[] =>
+  (HUBSPOT_USES[use ?? ""] ?? HUBSPOT_USES.all)[1];
+/** Tickets have one scope for both. */
+export const HubSpotScopes = (type: string, isWriting: boolean): string[] =>
+  type === "tickets"
+    ? ["tickets"]
+    : [
+        `crm.objects.${type}.read`,
+        ...(isWriting ? [`crm.objects.${type}.write`] : []),
+      ];
+const hubSpotScopeList = ({ use, access }: Answers): string =>
+  HubSpotTypes(use)
+    .flatMap((type) => HubSpotScopes(type, access !== "read"))
+    .map((scope) => `\`${scope}\``)
+    .join(", ");
+
+const HUBSPOT: SetupGuide = {
+  id: "hubspot",
+  label: "HubSpot",
+  purpose:
+    "Read, create and change contacts, companies, deals and tickets. You need the rights of a super admin, or access to the developer tools.",
+  systems: ["hubspot"],
+  type: "bearer",
+  manualSystem: "hubspot",
+  credentialName: "hubspot",
+  isUntried: true,
+  boxes: [
+    choiceBox(
+      "use",
+      "What will the pipelines work with?",
+      Object.fromEntries(
+        Object.entries(HUBSPOT_USES).map(([use, [label]]) => [use, label]),
+      ),
+    ),
+    choiceBox("access", "What may the pipelines do?", {
+      write: "Read, create and change",
+      read: "Only read",
+    }),
+    {
+      name: "token",
+      label: "The service key",
+      secret: true,
+      read: secretText("key", (value) =>
+        /[*•…]/.test(value)
+          ? "This key is partly hidden. Click **Show** in HubSpot first, then **Copy**."
+          : GUID.test(value)
+            ? "This is an old API key, which HubSpot doesn't take any more. Make a service key as described above."
+            : null,
+      ),
+    },
+  ],
+  steps: (answers) => [
+    { text: "Tell us about your HubSpot.", boxes: ["use", "access"] },
+    {
+      text: "Open HubSpot and log in. With several accounts, check at the top right that it is the right one. Open **Development**, then on the left **Keys** > **Service keys**. If you don't see it, you need an administrator: there is a text for them at the top of this page.",
+      link: { label: "Open HubSpot", url: "https://app.hubspot.com/" },
+    },
+    {
+      text: "Click **Create service key** at the top right. Enter a name, such as `Mzinga`.",
+    },
+    {
+      text: `Click **Add new scope**. Search for each of these, tick it, and click **Update** at the end: ${hubSpotScopeList(answers)}. You can add others later: the key stays the same.`,
+    },
+    {
+      text: "Click **Create** at the top right and confirm.",
+    },
+    {
+      text: "Click the name of the key in the list, then **Show** and **Copy**. Come back here and paste it. If somebody rotates the key in HubSpot later, do this step again with the new one.",
+      boxes: ["token"],
+    },
+  ],
+  adminText: (answers, page) =>
+    letter(page, "HubSpot", [
+      "In HubSpot, open Development > Keys > Service keys and click Create service key. Name: Mzinga.",
+      `Add these scopes: ${hubSpotScopeList(answers).replace(/`/g, "")}.`,
+      "Create it, click its name, then Show and Copy.",
+    ]),
+  test: "Reads one record of each kind from HubSpot. It changes nothing.",
+  credential: ({ token }) =>
+    known({
+      hosts: ["api.hubapi.com"],
+      systemAddress: "https://api.hubapi.com",
+      token,
+    }),
+};
+
+// ---- Salesforce
+
+const readSalesforce = (value: string): Read => {
+  const host = (
+    urlOf(/^[a-z0-9-]+$/i.test(value) ? `${value}.my.salesforce.com` : value)
+      ?.hostname ?? ""
+  )
+    // What people see in the browser; the API is on My Domain.
+    .replace(/\.lightning\.force\.com$/, ".my.salesforce.com")
+    .replace(/\.my\.salesforce-setup\.com$/, ".my.salesforce.com");
+  return /^[a-z0-9-]+(\.[a-z0-9-]+)?\.my\.salesforce\.com$/.test(host)
+    ? { value: `https://${host}` }
+    : {
+        problem: /^(login|test)\.salesforce\.com$/.test(host)
+          ? "This is the page to log in, the same for everybody. Log in first, then copy the address from the top."
+          : "This isn't an address of Salesforce: it ends in `.my.salesforce.com` or `.lightning.force.com`. Open Salesforce in your browser and copy the address from the top.",
+      };
+};
+
+const SALESFORCE: SetupGuide = {
+  id: "salesforce",
+  label: "Salesforce",
+  purpose:
+    "Read, create and change records of any object, such as accounts and contacts. You need an administrator of Salesforce.",
+  systems: ["salesforce"],
+  type: "oauth2",
+  manualSystem: "salesforce",
+  credentialName: "salesforce",
+  isUntried: true,
+  boxes: [
+    {
+      name: "site",
+      label: "What address do you open Salesforce at?",
+      help: "Log in, then copy it from the top of your browser. What is too much is left out by itself.",
+      example: "https://example.my.salesforce.com",
+      read: readSalesforce,
+    },
+    {
+      name: "client",
+      label: "The consumer key",
+      read: (value) =>
+        /^[\w.=+/-]{20,}$/.test(value)
+          ? { value }
+          : {
+              problem:
+                "This isn't the consumer key: it is long, with letters and digits, without a space. Copy all of it.",
+            },
+    },
+    {
+      name: "secret",
+      label: "The consumer secret",
+      secret: true,
+      read: secretText("consumer secret"),
+    },
+  ],
+  steps: ({ site }) => [
+    { text: "Tell us about your Salesforce.", boxes: ["site"] },
+    {
+      text: "Open Salesforce and log in as an administrator. Click the gear at the top right, then **Setup**. If you can't, there is a text for your administrator at the top of this page.",
+      link: {
+        label: "Open Salesforce",
+        url: site ?? "https://login.salesforce.com/",
+      },
+    },
+    {
+      text: "Decide which user the pipelines work as. They can see and change what this user can, and its name will be on everything that they write. Best is a user made for this. It needs the permission **API Enabled**.",
+    },
+    {
+      text: "In the box **Quick Find** on the left, search for `External Client App Manager` and open it. Click **New External Client App**. Enter a name, such as `Mzinga`, and your email address.",
+    },
+    {
+      text: "Open **API (Enable OAuth Settings)** and tick **Enable OAuth**. Salesforce wants a **Callback URL**, but it isn't used: enter `https://localhost`. Under the scopes, choose **Manage user data via APIs (api)** and move it to the right.",
+    },
+    {
+      text: "Further down, tick **Enable Client Credentials Flow** and confirm. Click **Create**.",
+    },
+    {
+      text: "On the page of the app, open **Policies** and click **Edit**. Under **OAuth Flows**, tick **Enable Client Credentials Flow** here too, and enter the user from before under **Run As**. Click **Save**. Without this, nothing works.",
+    },
+    {
+      text: "Open **Settings** > **OAuth Settings** and click **Consumer Key and Secret**. Salesforce may send a code to your mailbox first. Copy both:",
+      boxes: ["client", "secret"],
+    },
+    {
+      text: "A new app can take ten minutes until it works. If the test refuses it, wait and try again.",
+    },
+  ],
+  adminText: (_answers, page) =>
+    letter(page, "Salesforce", [
+      "Choose the user that the pipelines work as, best one made for this, with the permission API Enabled and access to the objects we need.",
+      "In Setup, open External Client App Manager > New External Client App. Name: Mzinga. Enable OAuth, with the callback URL https://localhost (not used) and the scope Manage user data via APIs (api).",
+      "Tick Enable Client Credentials Flow and create the app.",
+      "In the policies of the app, enable the client credentials flow too and enter the user under Run As.",
+      "Copy the consumer key and the consumer secret from Settings > OAuth Settings.",
+    ]),
+  test: "Signs in to Salesforce and reads the ID of one user. It changes nothing.",
+  credential: ({ site, client, secret }) =>
+    known({
+      hosts: site && [new URL(site).hostname],
+      systemAddress: site,
+      tokenUrl: site && `${site}/services/oauth2/token`,
+      clientId: client,
+      clientSecret: secret,
+      clientAuthentication: "body",
+    }),
+};
+
+// ---- Dynamics 365
+
+const readEnvironment = (value: string): Read => {
+  const host = (urlOf(value)?.hostname ?? "").replace(".api.crm", ".crm");
+  return /^[a-z0-9-]+\.crm\d*\.dynamics\.com$/.test(host)
+    ? { value: `https://${host}` }
+    : {
+        problem:
+          "This isn't the address of an environment: it looks like `https://example.crm4.dynamics.com`. Open your app of Dynamics in your browser and copy the address from the top. For the clouds of governments and of China, click **Set it up manually** at the top of this page.",
+      };
+};
+
+const DYNAMICS: SetupGuide = {
+  id: "dynamics",
+  label: "Dynamics 365",
+  purpose:
+    "Read, create and change rows of any table in Dataverse, such as accounts and contacts. Not for Business Central, or Finance and Operations. You need an administrator.",
+  systems: ["dynamics"],
+  type: "oauth2",
+  manualSystem: "dynamics",
+  credentialName: "dynamics",
+  isUntried: true,
+  boxes: [
+    {
+      name: "environment",
+      label: "What address do you open Dynamics 365 at?",
+      help: "Copy it from the top of your browser. What is too much is left out by itself.",
+      example: "https://example.crm4.dynamics.com",
+      read: readEnvironment,
+    },
+    {
+      name: "table",
+      label: "One table that the pipelines use, to test with",
+      help: "Its name for the API, a plural in small letters: `accounts`, `contacts` or `opportunities`. When you leave it empty, the test only signs in.",
+      example: "accounts",
+      optional: true,
+      read: (value) =>
+        /^[a-z][a-z0-9_]{0,127}$/.test(value)
+          ? { value }
+          : {
+              problem:
+                "Use the name for the API: a plural in small letters, without spaces, such as `accounts`.",
+            },
+    },
+    ...ENTRA_BOXES,
+  ],
+  steps: ({ environment }) => [
+    {
+      text: "Tell us about your Dynamics 365.",
+      boxes: ["environment", "table"],
+    },
+    ...ENTRA_STEPS,
+    {
+      text: `Now the application needs a user in Dynamics. An administrator opens the Power Platform admin center, then **Manage** > **Environments**, and clicks the environment${environment ? ` with the address \`${new URL(environment).hostname}\`` : ""}. There, click **Settings** > **Users + permissions** > **Application users**.`,
+      link: {
+        label: "Open the Power Platform admin center",
+        url: "https://admin.powerplatform.microsoft.com/",
+      },
+    },
+    {
+      text: "Click **New app user** > **Add an app**, choose the application by its name and click **Add**. Choose the **Business unit**; mostly there is only one.",
+    },
+    {
+      text: "Click the pencil next to **Security roles** and choose a role that may read and change what the pipelines need, and no more. Click **Save**, then **Create**. Without a role, nothing works.",
+    },
+  ],
+  adminText: ({ environment }, page) =>
+    adminText(page, [
+      `In the Power Platform admin center, open Manage > Environments and our environment${environment ? ` (${environment})` : ""}, then Settings > Users + permissions > Application users > New app user. Add the application and choose the business unit.`,
+      "Give it a security role that may read and change the tables we need, and no more.",
+    ]),
+  test: "Signs in to Dynamics. With a table, it also reads one row. It changes nothing.",
+  credential: (answers) => {
+    const { environment } = answers;
+    return known({
+      ...entraCredential(answers, "", ""),
+      hosts: environment && [new URL(environment).hostname],
+      scope: environment && DynamicsScope(environment),
+      systemAddress: environment,
+    });
+  },
+};
+
+// ---- ServiceNow
+
+const readInstance = (value: string): Read => {
+  const host =
+    urlOf(/^[a-z0-9-]+$/i.test(value) ? `${value}.service-now.com` : value)
+      ?.hostname ?? "";
+  return /^[a-z0-9-]+\.service-now\.com$/.test(host) &&
+    !/^(www|support|signon|developer|docs)\./.test(host)
+    ? { value: `https://${host}` }
+    : {
+        problem:
+          "This isn't an address of ServiceNow: it ends in `.service-now.com`. Open your ServiceNow in your browser and copy the address from the top. If your company has an address of its own for it, click **Set it up manually** at the top of this page.",
+      };
+};
+
+const SERVICENOW_BOXES: SetupBox[] = [
+  {
+    name: "instance",
+    label: "What address do you open ServiceNow at?",
+    help: "Copy it from the top of your browser. Everything after `.service-now.com` is left out by itself.",
+    example: "https://example.service-now.com",
+    read: readInstance,
+  },
+  {
+    name: "table",
+    label: "One table that the pipelines use, to test with",
+    help: "Its name for the API, such as `incident`, `change_request` or `cmdb_ci`. When you leave it empty, we take `incident`.",
+    example: "incident",
+    optional: true,
+    read: (value) =>
+      /^[a-z][a-z0-9_]{0,79}$/.test(value)
+        ? { value }
+        : {
+            problem:
+              "Use the name for the API: small letters without spaces, such as `incident`.",
+          },
+  },
+];
+
+const SERVICENOW_USER_STEPS = (instance?: string): SetupStep[] => [
+  {
+    text: "Tell us about your ServiceNow.",
+    boxes: ["instance", "table"],
+  },
+  {
+    text: "The pipelines need a user of their own. Its name will be on everything that they write. An administrator opens **User Administration** > **Users** and clicks **New**. If you can't, there is a text for them at the top of this page.",
+    link: {
+      label: "Open the users of ServiceNow",
+      url: instance
+        ? `${instance}/sys_user_list.do`
+        : "https://www.servicenow.com/",
+    },
+  },
+  {
+    text: "Enter a **User ID**, such as `mzinga.integration`, a **First name** and a **Last name**. Tick **Web service access only**, so that nobody can log in with it in a browser. Click **Submit**.",
+  },
+  {
+    text: "Open the user again. Under **Roles**, click **Edit** and add what the pipelines need, and no more: for incidents, `itil`.",
+  },
+];
+const SERVICENOW_USER_TEXT = [
+  "Under User Administration > Users, create a user: User ID mzinga.integration, with a first and a last name, and Web service access only.",
+  "Give it the roles that the pipelines need, and no more: for incidents, itil.",
+];
+
+const SERVICENOW: SetupGuide = {
+  id: "servicenow",
+  label: "ServiceNow",
+  purpose:
+    "Incidents, changes and records of any other table. With a user and its password. You need an administrator of ServiceNow.",
+  systems: ["serviceNow"],
+  type: "basic",
+  manualSystem: "servicenow-user",
+  credentialName: "servicenow",
+  isUntried: true,
+  boxes: [
+    ...SERVICENOW_BOXES,
+    {
+      name: "account",
+      label: "The User ID",
+      example: "mzinga.integration",
+      read: (value) =>
+        /^[^\s:]{1,100}$/.test(value)
+          ? { value }
+          : { problem: "Enter the **User ID**, without a space or a colon." },
+    },
+    {
+      name: "password",
+      label: "The password",
+      secret: true,
+      // The rules for a password are those of ServiceNow.
+      read: (value) =>
+        /\p{Cc}/u.test(value)
+          ? { problem: "There is a line break in it. Copy only the password." }
+          : { value },
+    },
+  ],
+  steps: ({ instance }) => [
+    ...SERVICENOW_USER_STEPS(instance),
+    {
+      text: "Click **Set Password** at the top, then **Generate**, copy the password and click **Save Password**. If **Password needs reset** is ticked on the page of the user, take the tick away and click **Update**: a pipeline can't choose a new password.",
+    },
+    {
+      text: "Come back here and enter both:",
+      boxes: ["account", "password"],
+    },
+  ],
+  adminText: (_answers, page) =>
+    letter(page, "ServiceNow", [
+      ...SERVICENOW_USER_TEXT,
+      "Set a password. Password needs reset must not be ticked.",
+    ]),
+  test: "Reads one record from the table. It changes nothing.",
+  credential: ({ instance, account, password }) =>
+    known({
+      hosts: instance && [new URL(instance).hostname],
+      systemAddress: instance,
+      username: account,
+      password,
+    }),
+};
+
+const SERVICENOW_APP: SetupGuide = {
+  id: "servicenow-app",
+  label: "ServiceNow, with an application",
+  purpose:
+    "The same, with OAuth instead of a password. For companies that don't allow passwords for this. From the release Washington DC on. You need an administrator of ServiceNow.",
+  systems: ["serviceNow"],
+  type: "oauth2",
+  manualSystem: "servicenow",
+  credentialName: "servicenow-app",
+  isUntried: true,
+  boxes: [
+    ...SERVICENOW_BOXES,
+    {
+      name: "client",
+      label: "The Client ID",
+      read: (value) =>
+        /^[\w.-]{8,}$/.test(value)
+          ? { value }
+          : {
+              problem:
+                "This isn't the Client ID: it has only letters and digits. Copy all of it.",
+            },
+    },
+    {
+      name: "secret",
+      label: "The Client Secret",
+      secret: true,
+      read: secretText("secret"),
+    },
+  ],
+  steps: ({ instance }) => [
+    ...SERVICENOW_USER_STEPS(instance),
+    {
+      text: "ServiceNow must allow this way to sign in. Enter `sys_properties.list` in the search of the menu and press Enter. Look for `glide.oauth.inbound.client.credential.grant_type.enabled`. If it isn't there, click **New** and make it with this name, the type **true | false** and the value `true`.",
+    },
+    {
+      text: "Open **System OAuth** > **Application Registry**, click **New** and choose **Create an OAuth API endpoint for external clients**. In newer releases, open **Machine Identity Console** > **Inbound Integrations** instead, click **New Integration** and choose **OAuth - Client credentials grant**.",
+    },
+    {
+      text: "Enter a name, such as `Mzinga`. As **Default Grant type**, choose **Client Credentials**, and as **OAuth Application User** the user from before. If you don't see this field, add it to the form with **Configure** > **Form Layout**. Leave **Client Secret** empty: ServiceNow makes one. Save.",
+    },
+    {
+      text: "Open the entry again. Copy both; the lock shows the secret:",
+      boxes: ["client", "secret"],
+    },
+  ],
+  adminText: (_answers, page) =>
+    letter(page, "ServiceNow", [
+      ...SERVICENOW_USER_TEXT,
+      "Set the system property glide.oauth.inbound.client.credential.grant_type.enabled to true. Create it if it isn't there.",
+      "In System OAuth > Application Registry, create an OAuth API endpoint for external clients, or in newer releases an inbound integration in the Machine Identity Console. Name: Mzinga, grant type: Client Credentials, OAuth Application User: the user from before.",
+      "Copy its Client ID and Client Secret.",
+    ]),
+  test: "Signs in to ServiceNow and reads one record from the table. It changes nothing.",
+  credential: ({ instance, client, secret }) =>
+    known({
+      hosts: instance && [new URL(instance).hostname],
+      systemAddress: instance,
+      tokenUrl: instance && `${instance}/oauth_token.do`,
+      clientId: client,
+      clientSecret: secret,
+      clientAuthentication: "body",
+    }),
+};
+
 export const SETUP_GUIDES: SetupGuide[] = [
   JIRA,
   AZURE_DEVOPS,
@@ -908,8 +1414,13 @@ export const SETUP_GUIDES: SetupGuide[] = [
   GITHUB,
   GITLAB,
   TEAMS_SEND,
-  TEAMS_READ,
+  GRAPH,
   SLACK,
+  HUBSPOT,
+  SALESFORCE,
+  DYNAMICS,
+  SERVICENOW,
+  SERVICENOW_APP,
 ];
 
 export const SetupGuideOf = (id: unknown): SetupGuide | undefined =>

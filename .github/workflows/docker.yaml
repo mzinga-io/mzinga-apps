@@ -123,6 +123,20 @@ jobs:
             -t $ACR_NAME.azurecr.io/${{ needs.set-version.outputs.api_image }}:${{ needs.set-version.outputs.version }} .
           docker push $ACR_NAME.azurecr.io/${{ needs.set-version.outputs.api_image }}:${{ needs.set-version.outputs.version }}
 
+      # Stops here, before the public registry, on a critical finding that has a
+      # fix. The log is public: it says that there is one, not which. Code
+      # scanning has the details for branch builds.
+      - name: Check API image
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ${{ env.ACR_NAME }}.azurecr.io/${{ needs.set-version.outputs.api_image }}:${{ needs.set-version.outputs.version }}
+          scanners: vuln
+          severity: CRITICAL
+          ignore-unfixed: true
+          format: json
+          output: trivy-api-critical.json
+          exit-code: "1"
+
       # Builds of apps 2.0 and later: branch builds, and pull requests (the e2e
       # job deploys them from here), except into release/2.0, which has no e2e
       # job. 0.x builds stay on ACR only.
@@ -136,16 +150,14 @@ jobs:
           echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
           docker tag "$SOURCE" "$TARGET:$VERSION"
           docker push "$TARGET:$VERSION"
-          # `latest` only for stable versions (no pre-release suffix).
-          if [[ "$VERSION" != *-* ]]; then
-            docker tag "$SOURCE" "$TARGET:latest"
-            docker push "$TARGET:latest"
-          fi
+          # For the publish job, which puts amd64 and arm64 under one tag.
+          docker tag "$SOURCE" "$TARGET:$VERSION-amd64"
+          docker push "$TARGET:$VERSION-amd64"
 
       # Release images only: results go to code scanning (maintainers only),
-      # the log shows no findings. Report-only: never fails the build.
+      # the log shows no findings. Report-only: also when the check above failed.
       - name: Scan API image
-        if: ${{ github.event_name != 'pull_request' }}
+        if: ${{ !cancelled() && github.event_name != 'pull_request' }}
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         continue-on-error: true
         with:
@@ -158,7 +170,7 @@ jobs:
           exit-code: "0"
 
       - name: Upload API scan to code scanning
-        if: ${{ github.event_name != 'pull_request' && hashFiles('trivy-api.sarif') != '' }}
+        if: ${{ !cancelled() && github.event_name != 'pull_request' && hashFiles('trivy-api.sarif') != '' }}
         uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         continue-on-error: true
         with:
@@ -194,6 +206,20 @@ jobs:
             -t $ACR_NAME.azurecr.io/${{ needs.set-version.outputs.bo_image }}:${{ needs.set-version.outputs.version }} .
           docker push $ACR_NAME.azurecr.io/${{ needs.set-version.outputs.bo_image }}:${{ needs.set-version.outputs.version }}
 
+      # Stops here, before the public registry, on a critical finding that has a
+      # fix. The log is public: it says that there is one, not which. Code
+      # scanning has the details for branch builds.
+      - name: Check Backoffice image
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ${{ env.ACR_NAME }}.azurecr.io/${{ needs.set-version.outputs.bo_image }}:${{ needs.set-version.outputs.version }}
+          scanners: vuln
+          severity: CRITICAL
+          ignore-unfixed: true
+          format: json
+          output: trivy-backoffice-critical.json
+          exit-code: "1"
+
       # Builds of apps 2.0 and later: branch builds, and pull requests (the e2e
       # job deploys them from here), except into release/2.0, which has no e2e
       # job. 0.x builds stay on ACR only.
@@ -207,16 +233,14 @@ jobs:
           echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
           docker tag "$SOURCE" "$TARGET:$VERSION"
           docker push "$TARGET:$VERSION"
-          # `latest` only for stable versions (no pre-release suffix).
-          if [[ "$VERSION" != *-* ]]; then
-            docker tag "$SOURCE" "$TARGET:latest"
-            docker push "$TARGET:latest"
-          fi
+          # For the publish job, which puts amd64 and arm64 under one tag.
+          docker tag "$SOURCE" "$TARGET:$VERSION-amd64"
+          docker push "$TARGET:$VERSION-amd64"
 
       # Release images only: results go to code scanning (maintainers only),
-      # the log shows no findings. Report-only: never fails the build.
+      # the log shows no findings. Report-only: also when the check above failed.
       - name: Scan Backoffice image
-        if: ${{ github.event_name != 'pull_request' }}
+        if: ${{ !cancelled() && github.event_name != 'pull_request' }}
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         continue-on-error: true
         with:
@@ -229,12 +253,67 @@ jobs:
           exit-code: "0"
 
       - name: Upload Backoffice scan to code scanning
-        if: ${{ github.event_name != 'pull_request' && hashFiles('trivy-backoffice.sarif') != '' }}
+        if: ${{ !cancelled() && github.event_name != 'pull_request' && hashFiles('trivy-backoffice.sarif') != '' }}
         uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         continue-on-error: true
         with:
           sarif_file: trivy-backoffice.sarif
           category: trivy-backoffice
+
+  build-arm64:
+    # Both images for arm64, on a runner of GitHub: ours are all amd64, and
+    # emulation is slow. Pushed with a tag of their own, for the integration
+    # tests and the publish job.
+    name: build-arm64 (${{ matrix.image }})
+    needs: set-version
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: api
+            title: Mzinga API
+          - image: backoffice
+            title: Mzinga Backoffice
+    env:
+      VERSION: ${{ needs.set-version.outputs.version }}
+      TARGET: ghcr.io/mzinga-io/mzinga-${{ matrix.image }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '26'
+
+      - run: npm version --no-git-tag-version --new-version "$VERSION"
+
+      - name: Build the image
+        run: |
+          docker build -f ${{ matrix.image }}.Dockerfile \
+            --label org.opencontainers.image.source=https://github.com/mzinga-io/mzinga-apps \
+            --label org.opencontainers.image.description="${{ matrix.title }}" \
+            --label org.opencontainers.image.licenses=MIT \
+            -t "$TARGET:$VERSION-arm64" .
+
+      # The same check as for amd64: stops before the public registry.
+      - name: Check the image
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ${{ env.TARGET }}:${{ env.VERSION }}-arm64
+          scanners: vuln
+          severity: CRITICAL
+          ignore-unfixed: true
+          format: json
+          output: trivy-arm64-critical.json
+          exit-code: "1"
+
+      - name: Push the image to the GitHub container registry
+        run: |
+          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          docker push "$TARGET:$VERSION-arm64"
 
   e2e:
     # Deploy, test and decide share one job so they can hold the e2e
@@ -405,16 +484,27 @@ jobs:
     # Every build: the API image this run built, with its own MongoDB and
     # RabbitMQ, all inside the job. Nothing is deployed. The only job that runs
     # the api and realtime modes, so the only one that runs the real-time tests.
-    name: Integration (API image in CI)
-    needs: [build-api, build-backoffice, set-version]
-    runs-on: [self-hosted]
+    name: ${{ matrix.name }}
+    needs: [build-api, build-backoffice, build-arm64, set-version]
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            name: Integration (API image in CI)
+            runner: [self-hosted]
+          - arch: arm64
+            name: Integration (arm64)
+            runner: ubuntu-24.04-arm
     # Fixed container names and ports on shared runners: one run at a time.
     concurrency:
-      group: ${{ github.workflow }}-integration
+      group: ${{ github.workflow }}-integration-${{ matrix.arch }}
       queue: max
     env:
-      API_IMAGE_REF: ${{ needs.set-version.outputs.api_image }}:${{ needs.set-version.outputs.version }}
-      BO_IMAGE_REF: ${{ needs.set-version.outputs.bo_image }}:${{ needs.set-version.outputs.version }}
+      VERSION: ${{ needs.set-version.outputs.version }}
+      API_IMAGE: ${{ needs.set-version.outputs.api_image }}
+      BO_IMAGE: ${{ needs.set-version.outputs.bo_image }}
       # Uncommon host ports: the runners are shared with other jobs. Below 32768: Linux gives
       # the ports above to outgoing connections, so they can be taken at any time.
       API_HOST_PORT: "23000"
@@ -429,7 +519,19 @@ jobs:
         with:
           node-version: '26'
 
+      - name: Choose the images
+        run: |
+          if [[ "${{ matrix.arch }}" == "amd64" ]]; then
+            echo "API_IMAGE_REF=$ACR_NAME.azurecr.io/$API_IMAGE:$VERSION" >> "$GITHUB_ENV"
+            echo "BO_IMAGE_REF=$ACR_NAME.azurecr.io/$BO_IMAGE:$VERSION" >> "$GITHUB_ENV"
+          else
+            echo "API_IMAGE_REF=$GHCR_PREFIX/mzinga-api:$VERSION-arm64" >> "$GITHUB_ENV"
+            echo "BO_IMAGE_REF=$GHCR_PREFIX/mzinga-backoffice:$VERSION-arm64" >> "$GITHUB_ENV"
+          fi
+
+      # The arm64 images are public: no login.
       - name: Docker login
+        if: ${{ matrix.arch == 'amd64' }}
         run: echo "${{ secrets.ACR_PASSWORD }}" | docker login $ACR_NAME.azurecr.io -u ${{ secrets.ACR_USERNAME }} --password-stdin
 
       - name: Start MongoDB and RabbitMQ
@@ -458,7 +560,7 @@ jobs:
             -e PAYLOAD_DISABLE_ADMIN=true \
             -e RABBITMQ_URL="amqp://mzinga-ci:mzinga-ci@rabbitmq:5672" \
             "${hooks[@]}" \
-            "$ACR_NAME.azurecr.io/$API_IMAGE_REF"
+            "$API_IMAGE_REF"
           # For the next step: the other two processes start once this one has set up the database.
           printf '%s\n' "${common[@]}" > "$RUNNER_TEMP/mzinga-ci-common-args"
 
@@ -481,14 +583,14 @@ jobs:
           rm -f "$RUNNER_TEMP/mzinga-ci-common-args"
           docker run -d --name mzinga-ci-api-mode -p "$API_MODE_HOST_PORT:$API_MODE_HOST_PORT" "${common[@]}" \
             -e PORT="$API_MODE_HOST_PORT" -e MZINGA_MODE=api -e OUTBOX_RELAY_ENABLED=false -e SCHEDULER_ENABLED=false \
-            "$ACR_NAME.azurecr.io/$API_IMAGE_REF"
+            "$API_IMAGE_REF"
           docker run -d --name mzinga-ci-realtime -p "$REALTIME_HOST_PORT:$REALTIME_HOST_PORT" "${common[@]}" \
             -e PORT="$REALTIME_HOST_PORT" -e MZINGA_MODE=realtime \
-            "$ACR_NAME.azurecr.io/$API_IMAGE_REF"
+            "$API_IMAGE_REF"
           docker run -d --name mzinga-ci-backoffice -p "$BO_HOST_PORT:$BO_HOST_PORT" "${common[@]}" \
             -e PORT="$BO_HOST_PORT" -e PAYLOAD_PUBLIC_SERVER_URL="http://127.0.0.1:$BO_HOST_PORT" \
-            -e OUTBOX_RELAY_ENABLED=false -e SCHEDULER_ENABLED=false \
-            "$ACR_NAME.azurecr.io/$BO_IMAGE_REF"
+            -e OUTBOX_RELAY_ENABLED=false -e SCHEDULER_ENABLED=false -e KESTRA_ENABLED=true \
+            "$BO_IMAGE_REF"
           for port in "$API_MODE_HOST_PORT" "$REALTIME_HOST_PORT" "$BO_HOST_PORT"; do
             for _ in $(seq 1 90); do
               curl -fsS "http://127.0.0.1:$port/probes/ready" >/dev/null 2>&1 && continue 2
@@ -514,7 +616,7 @@ jobs:
         if: ${{ !cancelled() && steps.tests.outcome != 'skipped' }}
         uses: actions/upload-artifact@v7
         with:
-          name: junit-results-integration
+          name: junit-results-integration-${{ matrix.arch }}
           path: junit.xml
 
       - name: Install the test browser
@@ -530,7 +632,7 @@ jobs:
         if: ${{ !cancelled() && steps.browser.outcome != 'skipped' }}
         uses: actions/upload-artifact@v7
         with:
-          name: browser-test-results
+          name: browser-test-results-${{ matrix.arch }}
           # Screenshots of the failed tests: the data lives only for this job.
           path: |
             junit-browser.xml
@@ -551,11 +653,37 @@ jobs:
           docker rm -f mzinga-ci-api mzinga-ci-api-mode mzinga-ci-realtime mzinga-ci-backoffice mzinga-ci-mongo mzinga-ci-rabbitmq >/dev/null 2>&1 || true
           docker network rm mzinga-ci >/dev/null 2>&1 || true
 
+  publish:
+    # After the tests: the version tag, which had amd64 only until here, gets
+    # both. Whoever pulls it receives the image for their processor.
+    name: Publish for amd64 and arm64
+    needs: [build-api, build-backoffice, build-arm64, e2e, integration, set-version]
+    runs-on: [self-hosted]
+    permissions:
+      packages: write
+    env:
+      VERSION: ${{ needs.set-version.outputs.version }}
+    steps:
+      - name: Put both under one tag
+        run: |
+          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          for image in "$GHCR_PREFIX/mzinga-api" "$GHCR_PREFIX/mzinga-backoffice"; do
+            tags=(-t "$image:$VERSION")
+            # `latest` only for stable versions (no pre-release suffix).
+            if [[ "$VERSION" != *-* ]]; then
+              tags+=(-t "$image:latest")
+            fi
+            docker buildx imagetools create "${tags[@]}" "$image:$VERSION-amd64" "$image:$VERSION-arm64"
+            platforms=$(docker buildx imagetools inspect --raw "$image:$VERSION" | jq -r '[.manifests[].platform | select(.os == "linux") | .architecture] | sort | join(",")')
+            echo "$image:$VERSION: $platforms"
+            [[ "$platforms" == "amd64,arm64" ]]
+          done
+
   tag:
     name: Push Git Tag
-    needs: [e2e, integration, set-version]
+    needs: [publish, set-version]
     runs-on: [self-hosted]
-    if: ${{ needs.e2e.result == 'success' && needs.integration.result == 'success' && github.event_name != 'pull_request' }}
+    if: ${{ needs.publish.result == 'success' && github.event_name != 'pull_request' }}
     permissions:
       contents: write
     steps:

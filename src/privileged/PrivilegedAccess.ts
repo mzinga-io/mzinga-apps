@@ -1,3 +1,4 @@
+import { ForOthers } from "../removedFields/RemovedFields";
 import { AsyncLocalStorage } from "async_hooks";
 import type { NextFunction, Response } from "express";
 import type { Payload } from "mzinga";
@@ -204,14 +205,14 @@ const DERIVED = ["apiKeyIndex", "keyIndex", "previousKeyIndex"];
 
 const noteChange =
   (slug: string, ignore: string[]) =>
-  async ({ doc, operation, previousDoc, req }: any) => {
+  async ({ collection, doc, operation, previousDoc, req }: any) => {
     if (!IsPrivilegedOn() || !IsAdmin(req?.user)) {
       return doc;
     }
     const isNew = operation === "create";
     const fields = isNew
       ? []
-      : Diff(previousDoc, doc)
+      : Diff(ForOthers(previousDoc, { collection, req }), doc)
           .map(({ field }) => field)
           .filter((field) => ![...ignore, ...DERIVED].includes(field));
     if (!isNew && slug === Slugs.Users && current.getStore()?.hasPassword) {

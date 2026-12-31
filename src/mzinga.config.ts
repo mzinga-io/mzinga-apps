@@ -1,5 +1,5 @@
 import { loader } from "@monaco-editor/react";
-import { webpackBundler } from "@mzinga/bundler-webpack";
+import { AdminBundler } from "./admin/AdminBundler";
 import { mongooseAdapter } from "@mzinga/db-mongodb";
 import { slateEditor } from "@mzinga/richtext-slate";
 import { buildConfig, Config } from "mzinga/config";
@@ -53,6 +53,8 @@ import { AttachAuditHooks } from "./audit/AuditHooks";
 import { AdminConfigState } from "./customizations/AdminConfigState";
 import { PublishByLanguage } from "./publishing/PublishingCollections";
 import { WithPublishByLanguage } from "./publishing/PublishingDatabase";
+import { LeaveOutRemovedFields } from "./removedFields/RemovedFields";
+import { WithoutRemovedFieldsInQueries } from "./removedFields/RemovedFieldsInQueries";
 import { LoadCustomCollections } from "./customizations/ServerCustomCollections";
 import {
   CUSTOM_COLLECTIONS_PATH,
@@ -97,19 +99,22 @@ if (POSTGRES_URI && !MONGODB_URI) {
   );
 }
 const dbConfig = {
-  db: WithPublishByLanguage(
-    mongooseAdapter({
-      url: MONGODB_URI,
-      ...(isReadPreferenceSecondary()
-        ? {
-            connectOptions: {
-              autoIndex:
-                EnvUtils.GetAsBoolean(Env.MONGOOSE_ENABLE_AUTO_INDEX) || false,
-              autoCreate: false,
-            },
-          }
-        : {}),
-    }),
+  db: WithoutRemovedFieldsInQueries(
+    WithPublishByLanguage(
+      mongooseAdapter({
+        url: MONGODB_URI,
+        ...(isReadPreferenceSecondary()
+          ? {
+              connectOptions: {
+                autoIndex:
+                  EnvUtils.GetAsBoolean(Env.MONGOOSE_ENABLE_AUTO_INDEX) ||
+                  false,
+                autoCreate: false,
+              },
+            }
+          : {}),
+      }),
+    ),
   ),
 };
 
@@ -160,7 +165,8 @@ const config = {
       !ServeModes.ServesAdmin(serveMode) ||
       EnvUtils.GetAsBoolean(process.env.PAYLOAD_DISABLE_ADMIN) ||
       false,
-    bundler: webpackBundler(),
+    // The browser's bundle has an empty module in its place.
+    bundler: typeof window === "undefined" ? AdminBundler() : undefined,
     user: Slugs.Users,
     indexHTML: path.resolve(__dirname, "./index.html"),
     // Backoffice palette (red, blue, black, grey, yellow); loaded after the admin styles.
@@ -248,6 +254,8 @@ const config = {
             // MongoDB 7 driver need Node built-ins webpack can't bundle.
             mongoose: false,
             mongodb: false,
+            // Builds and serves the admin UI: server only.
+            [path.resolve(__dirname, "admin/AdminBundler")]: false,
             // Reads custom entities from MongoDB: server only. The browser
             // asks GET /api/admin/custom-collections.
             [path.resolve(__dirname, "customizations/ServerCustomCollections")]:
@@ -403,6 +411,8 @@ const buildConfigAsync = async () => {
     .filter(Boolean) as SanitizedCollectionConfig[];
   // After buildConfig, so plugin collections and custom entities are included.
   utils.AttachWebHooks(builtConfig.collections);
+  // Before every other hook that sees a record that was read.
+  LeaveOutRemovedFields(builtConfig.collections);
   utils.HideFromPipelinesAdmins(builtConfig.collections);
   // Only collections with custom.externalIdField get POST /api/<slug>/upsert.
   utils.AttachIngestionEndpoints(builtConfig.collections);
@@ -420,6 +430,7 @@ const buildConfigAsync = async () => {
       ])[0],
     attach: (collection) => {
       utils.AttachWebHooks([collection]);
+      LeaveOutRemovedFields([collection]);
       utils.HideFromPipelinesAdmins([collection]);
       AttachAuditHooks([collection]);
     },

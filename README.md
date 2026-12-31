@@ -125,6 +125,28 @@ Tags are the release versions (for example `2.0.0`); `latest` points to the newe
 
 These are the official images from Mzinga 2.0 (apps 2.0) onward. Earlier versions (0.x and 1.0.0) were published only to `newesissrl.azurecr.io/mzinga/payload/gh/api` and `newesissrl.azurecr.io/mzinga/payload/gh/backoffice`. Every build is still pushed there too, for compatibility, until that registry is retired. To run Mzinga on Kubernetes, use the Helm chart in [mzinga-io/helm-charts](https://github.com/mzinga-io/helm-charts).
 
+**What is inside (from 2.7).** Alpine Linux, the `node` program, the built server and the packages it needs. There is no `npm`, `npx`, `bash` or `curl`: for a look inside, use `sh` and `wget`. Run the maintenance scripts with `node`, as shown with each of them, for example `node dist/scripts/runStartupMigrations.js`.
+
+**Processors (from 2.7).** Every version is published for `linux/amd64` and `linux/arm64` under the same tag: Docker and Kubernetes pull the right one, also on Apple Silicon and on Arm servers. Older versions are for `linux/amd64` only. The tags that end in `-amd64` and `-arm64` hold one of the two each.
+
+### Container user
+
+From 2.7 the images run as user and group `1000` (`node`), not as root. The server writes only to:
+
+| Path | What |
+|---|---|
+| `/app/<TENANT>` | Uploads, when they are stored on disk |
+| `/app/dist/env-config.js`, `/app/build/index.html` | The settings for the browser, at each start |
+
+**When you update from 2.6 with uploads on disk,** user 1000 must be able to write to the volume. If it can't, Mzinga starts, existing files still open, and the log has a warning that names the folder. Uploads fail until you do one of these:
+
+- **Kubernetes, block volumes:** set `fsGroup: 1000` in the pod's `securityContext`. Kubernetes then changes the group of the files.
+- **Kubernetes, file shares:** mount them for user 1000 (`uid=1000,gid=1000` in the mount options of Azure Files, an access point for EFS).
+- **Docker:** change the owner once: `docker run --rm -v <volume>:/data alpine chown -R 1000:1000 /data`.
+- **For now:** run the container as root as before, with `runAsUser: 0` or `docker run --user 0`.
+
+Nothing changes with [cloud storage](#cloud-storage).
+
 ## Running with Docker Compose
 
 You can run the stack using Docker Compose in two modes.
@@ -580,6 +602,38 @@ Publishing, changing or deleting a custom entity definition (**Admin > Custom En
 - **Cache plugin:** entities added this way aren't cached by the Redis cache plugin (they're always read from the database).
 - `CUSTOM_ENTITIES_LIVE_REGISTRATION=false` turns this off: every definition is read at startup, as in 0.x, and changes need a restart.
 
+### Checks when a custom entity is saved
+
+A definition is checked as a whole before it is saved, in the backoffice, through the APIs, by an [assistant](#mcp-server-for-ai-assistants) and when definition files are imported. The rules are the ones that apply when it is loaded, also for fields inside groups, arrays, blocks and tabs: a `type` that doesn't exist, a missing or repeated name, options without a `value`, a relationship to a collection that doesn't exist, a setting that doesn't exist, a function that can't be read. The answer is `400` with every mistake, and the backoffice lists them above the editor:
+
+```
+Field "address.city": the type "txt" doesn't exist. Did you mean "text"?
+```
+
+- **Definitions saved before Mzinga 2.7** weren't checked field by field. They keep working as they did; one with a mistake has to be corrected when it is saved again. It can still be unpublished or deleted.
+- **List them before the upgrade** with the 2.7 image and the settings of the instance. The check changes nothing and exits with `1` when it finds mistakes:
+
+  ```bash
+  MZINGA_CONFIG_PATH=dist/mzinga.config.js node dist/scripts/checkCustomEntities.js   # npm run entities:check from the sources
+  ```
+- **A relationship needs its collection:** create that one first. For two entities that point to each other, add one of the two relationships at the end.
+
+### Removed and hidden fields
+
+From Mzinga 2.7, a value in the database without a field isn't in the answers any more: the field of a custom entity was removed or renamed, or an extension lists it in `hiddenFields`. This goes for REST, GraphQL, MCP, exports, real-time messages, events (`doc`, `originalDoc` and `previousDoc`) and versions, also for fields inside groups, arrays, blocks and tabs. Up to 2.6 these values were still returned.
+
+- **Asking doesn't help either:** a filter on such a field is refused with `400`, and `sort` by it is ignored.
+- **Nothing is deleted.** The values come back when the field with that name does. Inside a group, an array or a block they last until the record is saved again, as before: Mzinga writes these as a whole.
+- **Hooks in definitions** (`safeHooksBeforeChange`) still get the whole record as it was in `originalDoc`, for example to move a value to its new name.
+- **List them before the upgrade** with the 2.7 image and the settings of the instance, and check that no site or integration reads one of them. The list changes nothing and exits with `1` when there are any:
+
+  ```bash
+  MZINGA_CONFIG_PATH=dist/mzinga.config.js node dist/scripts/listRemovedFields.js   # npm run entities:removed-fields from the sources
+  ```
+
+  The log also names them (`[ENTITIES]`), at startup from the newest records and then when a record with one is read.
+- **To keep the old answers for a while,** set `CUSTOM_ENTITIES_RETURN_REMOVED_FIELDS=true` on every deployment of the instance.
+
 ### Managing custom entities with the API
 
 The management API creates, changes and deletes definitions, for scripts, pipelines and the operator. Admins only (users or API clients with the `admin` role), on the backoffice deployment:
@@ -598,6 +652,7 @@ curl -X PUT "$MZINGA_URL/api/management/v1/entities/books?dryRun=true" \
   -d '{"name":"Books","definition":{"fields":[{"name":"title","type":"text"}]}}'
 ```
 
+- **Mistakes come back all at once:** `400` with one entry in `errors` for each, with the `message` and the `path` in the request, for example `definition.fields.1.fields.0.type`. The dry run answers the same.
 - **Try first:** `dryRun=true` runs every check and answers with what would change, without saving: each change to a field or setting, how many documents hold a value it would drop, and whether a restart is needed.
 - **Destructive changes need a confirmation.** Removing a field, changing its type, removing options that documents may use, or deleting an entity that has documents is refused with `409` (`destructive_change`) and the plan. Add `allowDestructive=true` to confirm. The backoffice and `/api/customEntities` don't ask for it.
 - **Wait for it:** a write answers with the `revision`. Poll `/status` until `converged` is `true` before creating documents. `applyStatus: "pendingRestart"` means that it needs a restart: add `restart=true` to the write, or call `POST /api/management/v1/instances/restart`.
@@ -1654,7 +1709,9 @@ The chart sets all of them.
 
 ### Pipeline credentials
 
-**Jira, Azure DevOps, GitHub, GitLab, Microsoft Teams and Slack, step by step:** **Connect a system** above the list of credentials (`/admin/connect-system`) shows every click, also in the other system, and has one box for each thing to bring back. **Test and save** signs in to the system from Mzinga before anything is saved, and says in plain words what to correct. The type, servers and headers follow from the answers. The test for sending to Teams writes a short message to the channel; the others only read. It needs a way out from the backoffice to `*.atlassian.net`, `dev.azure.com`, `api.github.com`, `gitlab.com`, `slack.com`, `login.microsoftonline.com`, `graph.microsoft.com` or `*.api.powerplatform.com`, and follows `HOOKS_ALLOWED_URL_PATTERNS`; without it, **Save it anyway** skips the test. A **Work tool** step can leave its address empty: the credential has it.
+**Jira, Azure DevOps, GitHub, GitLab, Slack, Microsoft Teams, Microsoft Graph and, from Mzinga 2.7, HubSpot, Salesforce, Dynamics 365 and ServiceNow, step by step:** **Connect a system** above the list of credentials (`/admin/connect-system`) shows every click, also in the other system, and has one box for each thing to bring back. You choose the name of the credential, so you can connect several accounts of the same system, such as `jira-sales` and `jira-support`; without a name, it gets the one of the system, with a number when it is taken. **Test and save** signs in to the system from Mzinga before anything is saved, and says in plain words what to correct. The type, servers and headers follow from the answers. The test for sending to Teams writes a short message to the channel; the others only read. It needs a way out from the backoffice to `*.atlassian.net`, `dev.azure.com`, `api.github.com`, `gitlab.com`, `slack.com`, `login.microsoftonline.com`, `graph.microsoft.com`, `*.api.powerplatform.com`, `api.hubapi.com`, `*.my.salesforce.com`, `*.dynamics.com` or `*.service-now.com`, and follows `HOOKS_ALLOWED_URL_PATTERNS`; without it, **Save it anyway** skips the test. The guides for HubSpot, Salesforce, Dynamics 365 and ServiceNow were made from the documentation of the providers and tested with stand-ins, not yet with real accounts. A **Work tool** step can leave its address empty: the credential has it.
+
+**Microsoft Graph** is one sign-in for email in Exchange Online, Teams, SharePoint, calendars and users. The application permissions of the app registration in Microsoft Entra ID decide what it can do, for example `Mail.Send` to send email with an **API call** step. The help page **Pipeline credentials** has the permissions, an example for email, and how to limit the application to some mailboxes.
 
 **Another system and manual setup** on the same page opens the form with all settings. **System** (`system`) offers the same systems, also Jira, Azure DevOps, GitHub and GitLab on your own server: it sets the type and says what to enter. **Address of the system** (`systemAddress`, for example `https://gitlab.example.com`) is where a **Work tool** step without its own address goes; **Servers** can then stay empty. The guides have a link to this form too. Kestra refuses private addresses by default: for a server that is only in your own network, allow its addresses in Kestra (`kestra.http.deniedAddresses`) and in the network policies.
 

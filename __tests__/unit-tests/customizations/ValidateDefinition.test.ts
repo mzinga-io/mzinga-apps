@@ -1,15 +1,5 @@
-jest.mock("mzinga/dist/collections/config/schema", () => ({
-  __esModule: true,
-  default: { validateAsync: async () => ({}) },
-}));
-jest.mock("../../../src/utils/ConfigUtils", () => ({
-  ConfigUtils: class {
-    GetUnknownRoles = () => [];
-    TransformCollection = (_: unknown, c: unknown) => c;
-  },
-}));
 jest.mock("../../../src/utils/RolesRegistry", () => ({
-  RolesRegistry: { Refresh: async () => undefined },
+  RolesRegistry: { Refresh: async () => undefined, IsKnown: () => true },
 }));
 import { beforeEach, describe, expect, it, jest } from "@jest/globals";
 import {

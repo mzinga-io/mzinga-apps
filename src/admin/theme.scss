@@ -212,3 +212,8 @@ body {
     stroke-width: 5;
   }
 }
+
+// Boxes to enter several values: they have no list, so no arrow that promises one.
+.field-type.has-many:is(.text, .number) .rs__indicators > .icon--chevron {
+  display: none;
+}

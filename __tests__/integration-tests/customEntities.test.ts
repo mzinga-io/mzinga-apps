@@ -130,6 +130,76 @@ describe("custom entity definitions", () => {
     expect(after.json.docs.map((d: any) => d.slug)).not.toContain(slug);
   });
 
+  it("leaves removed fields out of answers, filters and sorting", async () => {
+    const id = ids[ids.length - 1];
+    const block = (fields: object[]) => ({
+      name: "body",
+      type: "blocks",
+      blocks: [{ slug: "quote", fields }],
+    });
+    const group = (fields: object[]) => ({
+      name: "place",
+      type: "group",
+      fields,
+    });
+    const [city, zip, words, by] = ["city", "zip", "words", "by"].map(
+      (name) => ({ name, type: "text" }),
+    );
+    const change = async (fields: object[]) =>
+      expect(
+        (await call("PATCH", `/customEntities/${id}`, definition(fields)))
+          .status,
+      ).toBe(200);
+    /** The definition is live a moment after it is saved. */
+    const read = async (path: string, done: (doc: any) => boolean) => {
+      for (let i = 0; i < 40; i++) {
+        const { json } = await call("GET", path);
+        if (json.id && done(json)) return json;
+        await new Promise((resolve) => setTimeout(resolve, 500));
+      }
+      throw new Error(`${path} didn't change`);
+    };
+
+    await change([title, isbn, group([city, zip]), block([words, by])]);
+    let created: any;
+    for (let i = 0; i < 40 && !created?.place?.zip; i++) {
+      if (created) await call("DELETE", `/${slug}/${created.id}`);
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      created = (
+        await call("POST", `/${slug}`, {
+          title: "Full",
+          isbn: "123",
+          place: { city: "Turin", zip: "10138" },
+          body: [{ blockType: "quote", words: "Hello", by: "Someone" }],
+        })
+      ).json.doc;
+    }
+    expect(created).toMatchObject({ isbn: "123", place: { zip: "10138" } });
+
+    await change([title, group([city]), block([words])]);
+    const path = `/${slug}/${created.id}`;
+    const after = await read(path, (doc) => !("isbn" in doc));
+    expect(after.place).toEqual({ city: "Turin" });
+    expect(after.body[0]).toMatchObject({ words: "Hello" });
+    expect(after.body[0]).not.toHaveProperty("by");
+
+    for (const field of ["isbn", "place.zip", "body.by"]) {
+      expect(
+        (await call("GET", `/${slug}?where[${field}][exists]=true`)).status,
+      ).toBe(400);
+    }
+    expect((await call("GET", `/${slug}?sort=isbn`)).status).toBe(200);
+
+    // A save doesn't touch the value: it is there again with the field.
+    const saved = await call("PATCH", path, { title: "Changed" });
+    expect(saved.status).toBe(200);
+    expect(saved.json.doc).not.toHaveProperty("isbn");
+    await change([title, isbn, group([city, zip]), block([words, by])]);
+    const back = await read(path, (doc) => "isbn" in doc);
+    expect(back).toMatchObject({ title: "Changed", isbn: "123" });
+    await call("DELETE", path);
+  }, 90_000);
+
   it("keeps deleted definitions to admins", async () => {
     expect(
       (await call("GET", "/management/v1/entities/deleted", undefined, null))
@@ -241,6 +311,19 @@ describe("custom entity definitions", () => {
       });
       expect(invalid.status).toBe(400);
       expect(invalid.json.errors[0].message).toContain("no-such-role");
+      const mistakes = await call("PUT", `${url}?dryRun=true`, {
+        definition: {
+          fields: [
+            { name: "a", type: "txt" },
+            { name: "b", type: "relationship", relationTo: "no-such" },
+          ],
+        },
+      });
+      expect(mistakes.status).toBe(400);
+      expect(mistakes.json.errors.map((e: any) => e.path)).toEqual([
+        "definition.fields.0.type",
+        "definition.fields.1.relationTo",
+      ]);
       const duplicate = await call("POST", "/management/v1/entities", {
         slug: entity,
         definition: { fields: [title] },

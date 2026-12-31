@@ -55,6 +55,30 @@ const ANSWERS: Record<string, Record<string, string>> = {
     token: `glpat-${SECRET}`,
   },
   slack: { channel: "C0123456789", use: "both", token: `xoxb-${SECRET}` },
+  hubspot: { use: "all", access: "write", token: `pat-eu1-${SECRET}` },
+  salesforce: {
+    site: "https://example.my.salesforce.com",
+    client: "3MVG9.example_KEY_0123456789",
+    secret: SECRET,
+  },
+  dynamics: {
+    environment: "https://example.crm4.dynamics.com",
+    table: "accounts",
+    client: ID,
+    tenant: ID,
+    secret: SECRET,
+  },
+  servicenow: {
+    instance: "https://example.service-now.com",
+    table: "incident",
+    account: "mzinga.integration",
+    password: SECRET,
+  },
+  "servicenow-app": {
+    instance: "https://example.service-now.com",
+    client: "0123456789abcdef",
+    secret: SECRET,
+  },
 };
 const answer = (
   status: number,
@@ -327,7 +351,7 @@ describe("Setup guides", () => {
 
 describe("Test of the sign-in", () => {
   const good = (url: string) =>
-    url.includes("/oauth2/")
+    /\/oauth2\/|oauth_token/.test(url)
       ? answer(200, { access_token: "T" })
       : url.includes("/myself")
         ? answer(200, { accountId: "1", displayName: "Mzinga <b>" })
@@ -346,7 +370,12 @@ describe("Test of the sign-in", () => {
                         ok: true,
                         channel: { name: "general", is_member: true },
                       })
-                    : answer(200, { value: [] });
+                    : answer(200, {
+                        value: [],
+                        results: [],
+                        result: [],
+                        UserId: "1",
+                      });
 
   it("works for every guide, only on the servers of the credential", async () => {
     answerWith(good);
@@ -399,6 +428,33 @@ describe("Test of the sign-in", () => {
       ]);
       expect(result.message).toMatch(text);
       expect(result.message).not.toContain("TOPSECRET");
+    }
+  });
+
+  it("connects Microsoft Graph without a team, and names the permissions", async () => {
+    const { team, ...answers } = ANSWERS["teams-read"];
+    expect(team).toBeTruthy();
+    expect(
+      ReadAnswersOf(SetupGuideOf("teams-read")!, answers, { complete: true })
+        .problems,
+    ).toEqual([]);
+    const tokenWith = (claims: unknown) =>
+      `e30.${Buffer.from(JSON.stringify(claims)).toString("base64url")}.${SECRET}`;
+    for (const [token, text] of [
+      [
+        tokenWith({ roles: ["Mail.Send", "User.Read.All"] }),
+        /Mail\.Send, User\.Read\.All/,
+      ],
+      [tokenWith({}), /no permission in Microsoft Graph yet/],
+      [SECRET, /^Microsoft accepts the application\.$/],
+    ] as const) {
+      calls = [];
+      answerWith(() => answer(200, { access_token: token }));
+      const result: any = await TestSetup("teams-read", answers);
+      expect(result.ok).toBe(true);
+      expect(result.message).toMatch(text);
+      expect(result.message).not.toContain(SECRET);
+      expect(calls).toHaveLength(1);
     }
   });
 
@@ -549,7 +605,11 @@ describe("Connect", () => {
           config: { access: { create: () => more.mayCreate !== false } },
         },
       },
-      find: async () => ({ docs: [{ name: "jira" }] }),
+      find: async ({ where }: any) => ({
+        docs: [{ name: "jira" }].filter(
+          ({ name }) => (where.name.equals ?? name) === name,
+        ),
+      }),
       findByID: async () => more.doc ?? null,
       create: async (args: any) => write(args),
       update: async (args: any) => write(args),
@@ -582,6 +642,39 @@ describe("Connect", () => {
     });
     expect(result.tested).toEqual([true]);
     expect(result.context).toEqual({});
+  });
+
+  it("takes a name of your own in every guide", async () => {
+    for (const { id, credentialName } of SETUP_GUIDES) {
+      const own = `${credentialName}-sales`;
+      const { code, writes } = await send({
+        guide: id,
+        name: own,
+        answers: ANSWERS[id],
+        withoutTest: true,
+      });
+      expect([id, code, writes[0]?.data.name]).toEqual([id, 200, own]);
+    }
+  });
+
+  it("takes a name of your own, for a second account", async () => {
+    answerWith(works);
+    const own = await send({ ...body, name: " jira-sales " });
+    expect(own.writes[0].data.name).toBe("jira-sales");
+    calls = [];
+    // Refused before the test, which may write something in the other system.
+    for (const [name, code] of [
+      ["jira", 409],
+      ["Jira Sales", 400],
+    ] as const) {
+      const wrong = await send({ ...body, name });
+      expect([wrong.code, wrong.writes, calls]).toEqual([code, [], []]);
+      expect(wrong.body.errors[0].path).toBe("name");
+    }
+    // It never changes later.
+    const doc = { id: "c1", name: "crm", guide: "jira" };
+    const renewed = await send({ ...body, id: "c1", name: "x" }, { doc });
+    expect(renewed.writes[0].data).not.toHaveProperty("name");
   });
 
   it("saves nothing when the system refuses, unless the person wants it", async () => {

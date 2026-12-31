@@ -1,7 +1,6 @@
 import { useField } from "mzinga/components/forms";
 import { useConfig } from "mzinga/components/utilities";
 import { CodeEditor } from "mzinga/dist/admin/components/elements/CodeEditor";
-import Error from "mzinga/dist/admin/components/forms/Error";
 import SelectInput from "mzinga/dist/admin/components/forms/field-types/Select/Input";
 import Label from "mzinga/dist/admin/components/forms/Label";
 import { json } from "mzinga/dist/fields/validations";
@@ -12,6 +11,13 @@ import {
   GetCustomEntityTemplate,
 } from "../../statics/custom-entities";
 const baseClass = "json-field";
+const mistakesStyle: React.CSSProperties = {
+  margin: "0.5rem 0",
+  padding: "0.75rem 1rem",
+  border: "1px solid var(--theme-error-500)",
+  background: "var(--theme-error-100)",
+  color: "var(--theme-elevation-1000)",
+};
 const CustomEntitiesJsonEditorCell = function ({ cellData }) {
   return cellData ? (
     <span>
@@ -61,9 +67,13 @@ const CustomEntitiesJsonEditorField = function (props) {
     },
     [validate, required, jsonError]
   );
-  const { value, showError, errorMessage, setValue } = useField<JSONDefinition>(
-    { path, validate: memoizedValidate }
-  );
+  const { value, showError, errorMessage, setValue, formProcessing } =
+    useField<JSONDefinition>({ path, validate: memoizedValidate });
+  // The form keeps what the server refused until the next save: hidden once
+  // the definition is edited, shown again when it is refused again.
+  const [isEdited, setIsEdited] = useState(false);
+  useEffect(() => setIsEdited(false), [formProcessing, errorMessage]);
+  const isRefused = showError && !isEdited;
   useEffect(() => {
     if (value) {
       setKind(value.kind);
@@ -102,6 +112,7 @@ const CustomEntitiesJsonEditorField = function (props) {
   const onSelectChange = useCallback(
     (option) => {
       const { value: val } = option;
+      setIsEdited(true);
       const template = GetCustomEntityTemplate(val);
       const editorValue = template
         ? toJSON(template.definition)
@@ -122,6 +133,7 @@ const CustomEntitiesJsonEditorField = function (props) {
   );
   const onEditorChange = useCallback(
     (editorValue) => {
+      setIsEdited(true);
       try {
         const jsonValue = JSON.parse(editorValue.trim() || "{}");
         setValue({
@@ -139,9 +151,14 @@ const CustomEntitiesJsonEditorField = function (props) {
     },
     [setValue, kind, extensionCollection]
   );
-  const classes = [baseClass, "field-type", showError && "error"]
+  const classes = [baseClass, "field-type", isRefused && "error"]
     .filter(Boolean)
     .join(" ");
+  // What the server refused (DefinitionError), one mistake on each line.
+  const mistakes =
+    isRefused && typeof errorMessage === "string" && errorMessage.trim()
+      ? Array.from(new Set(errorMessage.split("\n")))
+      : [];
   return (
     <>
       <SelectInput
@@ -197,8 +214,17 @@ const CustomEntitiesJsonEditorField = function (props) {
       {hasDefinition ||
       (kind && (kind !== "ExtensionEntity" || extensionCollection)) ? (
         <div className={classes}>
-          <Error showError={showError} message={errorMessage} />
           <Label htmlFor={`field-${path}`} label="JSON definition" />
+          {mistakes.length ? (
+            <div role="alert" style={mistakesStyle}>
+              <strong>Not saved. Correct this first:</strong>
+              <ul style={{ margin: 0, paddingLeft: "1.25rem" }}>
+                {mistakes.map((mistake) => (
+                  <li key={mistake}>{mistake}</li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
 
           <CodeEditor
             defaultLanguage="json"

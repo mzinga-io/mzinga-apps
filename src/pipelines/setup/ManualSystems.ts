@@ -129,10 +129,10 @@ export const MANUAL_SYSTEMS: ManualSystem[] = [
   },
   {
     id: "teams-read",
-    label: "Microsoft Teams, read messages",
+    label: "Microsoft Graph: email, Teams, SharePoint and more",
     systems: ["teamsRead"],
     type: "oauth2",
-    note: ENTRA,
+    note: `${ENTRA} What it can do, for example send email, follows from the **application permissions** of the app registration.`,
     example: "https://graph.microsoft.com/v1.0",
     values: {
       systemAddress: "https://graph.microsoft.com/v1.0",

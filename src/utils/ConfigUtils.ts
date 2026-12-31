@@ -58,6 +58,7 @@ import type {
   SafeAccess,
 } from "../types";
 import { AccessUtils, IsOnlyPipelinesAdmin } from "./AccessUtils";
+import { CollectionCatalog } from "./CollectionCatalog";
 import { EnvUtils } from "./EnvUtils";
 import { MZingaLogger } from "./MZingaLogger";
 import {
@@ -484,6 +485,12 @@ export class ConfigUtils {
     for (const collection of sortedCollections) {
       const { extends: _extends } = collection;
       let collectionConfig;
+      const extended = config.collections.find(
+        (c) => c.slug === _extends?.collection,
+      );
+      if (extended) {
+        CollectionCatalog.RememberFields(extended.slug, extended.fields);
+      }
       try {
         collectionConfig = this.TransformCollection(config, collection);
       } catch (error) {

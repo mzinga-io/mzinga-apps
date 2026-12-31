@@ -11,6 +11,7 @@ import {
   RecordAudit,
 } from "./AuditLog";
 import type { AuditChange } from "./AuditLog";
+import { ForOthers } from "../removedFields/RemovedFields";
 import { AreReadsAudited, CreateAfterRead } from "./AuditReads";
 import { AuditActions, CreateAfterAuthEvent } from "./AuthEvents";
 
@@ -215,7 +216,9 @@ export const CreateAfterChange =
   (slug: string, settings: AuditSettings = {}) =>
   async (args: any) => {
     const { doc, previousDoc, operation, req } = args;
-    const before = operation === "create" ? undefined : previousDoc;
+    // `doc` has no removed fields: without this, each save would "remove" them.
+    const before =
+      operation === "create" ? undefined : ForOthers(previousDoc, args);
     const changes = Changes(before, doc, settings);
     const named = fromContext(args, AUDIT_ACTION_CONTEXT);
     if (changes.length || named || (operation === "create" && !settings.only)) {

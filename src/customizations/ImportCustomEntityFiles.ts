@@ -2,6 +2,7 @@ import type { Payload } from "mzinga";
 import { MZingaLogger } from "../utils/MZingaLogger";
 import type { CustomEntities } from "./CustomEntities";
 import { CUSTOM_ENTITIES_SLUG } from "./CustomEntitiesStore";
+import { IMPORTED_SLUGS_CONTEXT } from "./CustomEntitiesConstants";
 
 export type FileImportResult = {
   imported: string[];
@@ -52,7 +53,12 @@ export const ImportCustomEntityFiles = async (
         },
         draft: false,
         overrideAccess: true,
-        context: { customEntityFileImport: file.source },
+        context: {
+          customEntityFileImport: file.source,
+          [IMPORTED_SLUGS_CONTEXT]: files
+            .filter(({ definition }) => !definition.extends)
+            .map(({ slug }) => slug),
+        },
       });
       result.imported.push(file.slug);
       done.add(file.slug);

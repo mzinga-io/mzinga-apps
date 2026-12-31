@@ -1,8 +1,11 @@
 import { CheckUrlPolicy } from "../../events/subscriptions/SubscriptionModel";
 import {
   AZURE_DEVOPS_SCOPE,
+  DynamicsScope,
   EntraTokenUrl,
   GRAPH_SCOPE,
+  HubSpotScopes,
+  HubSpotTypes,
   SlackScopes,
   SplitWorkflow,
 } from "./SetupGuides";
@@ -108,10 +111,20 @@ const ask = async (
 const basic = (user: string, password: string) =>
   `Basic ${Buffer.from(`${user}:${password}`).toString("base64")}`;
 
-const unexpected = (system: string, status: number): TestResult => ({
+const tooMany = (system: string): TestResult => ({
   ok: false,
-  message: `${system} gave an answer that we didn't expect (${status}). Try again in a few minutes.`,
+  message: `${system} gets too many requests at the moment. Your answers may be right: wait some minutes and try again.`,
 });
+
+const unexpected = (system: string, status: number): TestResult =>
+  status === 429
+    ? tooMany(system)
+    : {
+        ok: false,
+        message: `${system} gave an answer that we didn't expect (${status}). Try again in a few minutes.`,
+      };
+
+const isElsewhere = (status: number) => status >= 300 && status < 400;
 
 /** Names from the other system are shown, so only plain ones. */
 const plain = (value: unknown): string =>
@@ -163,6 +176,7 @@ const testJira = async ({
 const entraToken = async (
   { tenant, client, secret }: Answers,
   scope: string,
+  more: Record<string, [string, string]> = {},
 ): Promise<{ token: string } | TestResult> => {
   const { status, json } = await ask(EntraTokenUrl(tenant), {
     method: "POST",
@@ -194,6 +208,7 @@ const entraToken = async (
       "tenant",
       "Microsoft doesn't know this directory. Copy the **Directory (tenant) ID** again. Did you swap the two IDs?",
     ],
+    ...more,
   };
   if (code && known[code]) {
     const [box, message] = known[code];
@@ -355,10 +370,41 @@ const testTeamsSend = async ({ workflow }: Answers): Promise<TestResult> => {
   return unexpected("Teams", status);
 };
 
-const testTeamsRead = async (answers: Answers): Promise<TestResult> => {
+/** From the token, as far as it can be read: only to show them. */
+const permissionsIn = (token: string): string[] | null => {
+  try {
+    const { roles = [] } = JSON.parse(
+      Buffer.from(token.split(".")[1], "base64url").toString("utf8"),
+    );
+    return Array.isArray(roles)
+      ? roles.map(plain).filter(Boolean).slice(0, 15)
+      : null;
+  } catch {
+    return null;
+  }
+};
+
+const signedInToGraph = (token: string): TestResult => {
+  const permissions = permissionsIn(token);
+  const start = "Microsoft accepts the application.";
+  if (!permissions) {
+    return { ok: true, message: start };
+  }
+  return {
+    ok: true,
+    message: permissions.length
+      ? `${start} It has these permissions: **${permissions.join(", ")}**.`
+      : `${start} But it has no permission in Microsoft Graph yet. Add them under **API permissions** with the type **Application**, and let an administrator click **Grant admin consent**. Only when Exchange gives it the permission for some mailboxes, this is right.`,
+  };
+};
+
+const testGraph = async (answers: Answers): Promise<TestResult> => {
   const found = await entraToken(answers, GRAPH_SCOPE);
   if (!("token" in found)) {
     return found;
+  }
+  if (!answers.team) {
+    return signedInToGraph(found.token);
   }
   const authorization = `Bearer ${found.token}`;
   const base = `https://graph.microsoft.com/v1.0/teams/${answers.team}/channels`;
@@ -613,15 +659,302 @@ const testSlack = async ({
   };
 };
 
+const testHubSpot = async ({
+  use,
+  access,
+  token,
+}: Answers): Promise<TestResult> => {
+  const authorization = `Bearer ${token}`;
+  for (const type of HubSpotTypes(use)) {
+    const { status, json } = await ask(
+      `https://api.hubapi.com/crm/objects/2026-09/${type}?limit=1`,
+      { authorization },
+    );
+    if (status === 401) {
+      return {
+        ok: false,
+        box: "token",
+        message:
+          "HubSpot refused the key. Click its name in HubSpot, then **Show** and **Copy**, and paste all of it. If somebody has rotated or deleted it, take the new one.",
+      };
+    }
+    if (status === 403) {
+      const scopes = HubSpotScopes(type, access !== "read")
+        .map((scope) => `\`${scope}\``)
+        .join(" and ");
+      return {
+        ok: false,
+        box: "token",
+        message: `The key works, but may not read ${type}. Click its name in HubSpot, then **Edit**, add ${scopes} and save. Then try again with the same key. If the scope is there already, your HubSpot may not include ${type}.`,
+      };
+    }
+    if (status !== 200 || !Array.isArray(json?.results)) {
+      return unexpected("HubSpot", status);
+    }
+  }
+  return {
+    ok: true,
+    message: `Connected to HubSpot. The key can read ${HubSpotTypes(use).join(", ")}.${
+      access === "read"
+        ? ""
+        : " The test changes nothing, so it can't see if the key may write. If a pipeline can't write later, look at the scopes of the key."
+    }`,
+  };
+};
+
+const testSalesforce = async ({
+  site,
+  client,
+  secret,
+}: Answers): Promise<TestResult> => {
+  const signIn = await ask(`${site}/services/oauth2/token`, {
+    method: "POST",
+    form: {
+      grant_type: "client_credentials",
+      client_id: client,
+      client_secret: secret,
+    },
+  });
+  const token = signIn.json?.access_token;
+  if (signIn.status !== 200 || typeof token !== "string") {
+    const known: Record<string, [string | undefined, string]> = {
+      invalid_client_id: [
+        "client",
+        "Salesforce doesn't know this consumer key. Copy it again, all of it. A new app can take ten minutes until it works. Is the address the one of the Salesforce where you made the app?",
+      ],
+      invalid_client: [
+        "secret",
+        "Salesforce refused the consumer secret. Copy it again, all of it. A new app can take ten minutes until it works.",
+      ],
+      invalid_grant: [
+        undefined,
+        "Salesforce knows the app, but doesn't let it sign in. Open **Policies** of the app: **Enable Client Credentials Flow** must be ticked, and an active user must be there under **Run As**. A change can take ten minutes until it works.",
+      ],
+      unsupported_grant_type: [
+        "site",
+        "Salesforce doesn't allow this way to sign in here. Is **Enable Client Credentials Flow** ticked in the settings of the app? Is the address right?",
+      ],
+    };
+    const error = String(signIn.json?.error);
+    if (Object.prototype.hasOwnProperty.call(known, error)) {
+      const [box, message] = known[error];
+      return { ok: false, message, ...(box ? { box } : {}) };
+    }
+    if (signIn.status === 404 || isElsewhere(signIn.status)) {
+      return {
+        ok: false,
+        box: "site",
+        message:
+          "There is no Salesforce at this address. Log in, then copy the address from the top of your browser.",
+      };
+    }
+    return unexpected("Salesforce", signIn.status);
+  }
+  // What the pipelines use, and every user may read.
+  const { status, json } = await ask(
+    `${site}/services/data/v66.0/query?q=${encodeURIComponent("SELECT Id FROM User LIMIT 1")}`,
+    { authorization: `Bearer ${token}` },
+  );
+  if (status === 200 && json) {
+    return {
+      ok: true,
+      message:
+        "Connected to Salesforce. The pipelines can see and change what the user under **Run As** can.",
+    };
+  }
+  const code = Array.isArray(json) ? json[0]?.errorCode : undefined;
+  if (code === "REQUEST_LIMIT_EXCEEDED") {
+    return tooMany("Salesforce");
+  }
+  if (code === "API_DISABLED_FOR_ORG" || code === "API_CURRENTLY_DISABLED") {
+    return {
+      ok: false,
+      message:
+        "Salesforce accepts the app, but its user may not use the API. Give the user under **Run As** the permission **API Enabled**. A few editions of Salesforce don't have the API at all.",
+    };
+  }
+  if (status === 401 || status === 403) {
+    return {
+      ok: false,
+      message:
+        "Salesforce accepts the app, but doesn't let it use the API. In the settings of the app, the scope **Manage user data via APIs (api)** must be on the right side. The user under **Run As** needs the permission **API Enabled**.",
+    };
+  }
+  return unexpected("Salesforce", status);
+};
+
+const testDynamics = async (answers: Answers): Promise<TestResult> => {
+  const { environment, table } = answers;
+  const found = await entraToken(answers, DynamicsScope(environment), {
+    "500011": [
+      "environment",
+      "Microsoft doesn't know this environment in your directory. Copy the address again from the top of your browser. The application must be in the same company as the environment.",
+    ],
+  });
+  if (!("token" in found)) {
+    return found;
+  }
+  const authorization = `Bearer ${found.token}`;
+  const base = `${environment}/api/data/v9.2`;
+  const who = await ask(`${base}/WhoAmI`, { authorization });
+  if (who.status === 401 || who.status === 403) {
+    return {
+      ok: false,
+      message:
+        "Microsoft knows the application, but Dynamics doesn't let it in. In the Power Platform admin center, it must be one of the **Application users** of this environment, active and with a **security role**. If you have just added it, wait a few minutes.",
+    };
+  }
+  if (who.status === 404 || isElsewhere(who.status)) {
+    return {
+      ok: false,
+      box: "environment",
+      message:
+        "There is no Dynamics at this address. Open it in your browser and copy the address from the top.",
+    };
+  }
+  if (who.status !== 200 || !who.json?.UserId) {
+    return unexpected("Dynamics", who.status);
+  }
+  if (!table) {
+    return {
+      ok: true,
+      message:
+        "Connected to Dynamics 365. Without a table, the test can't see what the security role allows.",
+    };
+  }
+  const rows = await ask(`${base}/${table}?$top=1`, { authorization });
+  if (rows.status === 403) {
+    return {
+      ok: false,
+      message: `Connected, but the application may not read the table \`${table}\`. In the Power Platform admin center, give the application user a **security role** that may.`,
+    };
+  }
+  if (rows.status === 404) {
+    return {
+      ok: false,
+      box: "table",
+      message: `Connected, but there is no table \`${table}\`. The API uses the plural, such as \`accounts\`; for a table of your own, with its prefix, such as \`new_projects\`.`,
+    };
+  }
+  if (rows.status !== 200 || !Array.isArray(rows.json?.value)) {
+    return unexpected("Dynamics", rows.status);
+  }
+  return {
+    ok: true,
+    message: `Connected to Dynamics 365. It can read the table **${table}**.`,
+  };
+};
+
+const readServiceNow = async (
+  { instance, table = "incident" }: Answers,
+  authorization: string,
+  refused: TestResult,
+): Promise<TestResult> => {
+  const { status, json } = await ask(
+    `${instance}/api/now/table/${table}?sysparm_limit=1&sysparm_fields=sys_id`,
+    { authorization },
+  );
+  if (status === 401) {
+    return refused;
+  }
+  if (status === 403) {
+    return {
+      ok: false,
+      message: `ServiceNow knows the user, but it may not read the table \`${table}\`. Give it the role that it needs: for incidents, \`itil\`.`,
+    };
+  }
+  if (status === 400 || (status === 404 && json)) {
+    return {
+      ok: false,
+      box: "table",
+      message: `ServiceNow doesn't find the table \`${table}\`. Use its name, not its label: \`change_request\`, not Change.`,
+    };
+  }
+  if (status === 404 || isElsewhere(status)) {
+    return noInstance;
+  }
+  if (status === 200 && !json) {
+    return asleep;
+  }
+  if (status !== 200 || !Array.isArray(json?.result)) {
+    return unexpected("ServiceNow", status);
+  }
+  return {
+    ok: true,
+    message: json.result.length
+      ? `Connected to ServiceNow. It can read the table **${table}**.`
+      : `Connected to ServiceNow. But it sees no record in the table **${table}**: either it is empty, or the user needs another role, such as \`itil\` for incidents.`,
+  };
+};
+
+const noInstance: TestResult = {
+  ok: false,
+  box: "instance",
+  message:
+    "There is no ServiceNow at this address. Open it in your browser and copy the address from the top.",
+};
+/** Free developer instances answer with a page while they sleep. */
+const asleep: TestResult = {
+  ok: false,
+  box: "instance",
+  message:
+    "ServiceNow answered with a web page instead of data. Is it a developer instance that sleeps? Open it in your browser, wake it up and try again.",
+};
+
+const testServiceNow = (answers: Answers) =>
+  readServiceNow(answers, basic(answers.account, answers.password), {
+    ok: false,
+    box: "password",
+    message: `ServiceNow refused **${plain(answers.account)}** or the password. Enter both again. On the page of the user, **Active** must be ticked, and **Locked out** and **Password needs reset** must not.`,
+  });
+
+const testServiceNowApp = async (answers: Answers): Promise<TestResult> => {
+  const { status, json } = await ask(`${answers.instance}/oauth_token.do`, {
+    method: "POST",
+    form: {
+      grant_type: "client_credentials",
+      client_id: answers.client,
+      client_secret: answers.secret,
+    },
+  });
+  if (status === 200 && typeof json?.access_token === "string") {
+    return readServiceNow(answers, `Bearer ${json.access_token}`, {
+      ok: false,
+      message:
+        "ServiceNow accepts the application, but not its user. Open the entry of the application: under **OAuth Application User** there must be an active user.",
+    });
+  }
+  // It says the same for each of these.
+  if (status === 400 || status === 401 || status === 403) {
+    return {
+      ok: false,
+      box: "secret",
+      message:
+        "ServiceNow refused the application, and doesn't say why. Check these: the **Client ID** and the **Client Secret** are copied completely. The property `glide.oauth.inbound.client.credential.grant_type.enabled` is `true`. The entry has the grant type **Client Credentials** and a user under **OAuth Application User**.",
+    };
+  }
+  if (status === 200 && !json) {
+    return asleep;
+  }
+  return status === 404 || isElsewhere(status)
+    ? noInstance
+    : unexpected("ServiceNow", status);
+};
+
 const TESTS: Record<string, (answers: Answers) => Promise<TestResult>> = {
   jira: testJira,
   azuredevops: testAzureDevOps,
   "azuredevops-app": testAzureDevOpsApp,
   "teams-send": testTeamsSend,
-  "teams-read": testTeamsRead,
+  "teams-read": testGraph,
   github: testGitHub,
   gitlab: testGitLab,
   slack: testSlack,
+  hubspot: testHubSpot,
+  salesforce: testSalesforce,
+  dynamics: testDynamics,
+  servicenow: testServiceNow,
+  "servicenow-app": testServiceNowApp,
 };
 
 /** The answers are complete and clean. Never throws because of the system. */
