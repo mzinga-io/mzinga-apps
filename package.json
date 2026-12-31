@@ -78,6 +78,8 @@
     "@prometheus-io/client": "^0.16.1",
     "@sendgrid/mail": "^8.0.0",
     "@typescript/native": "npm:typescript@7.1.2",
+    "ajv": "^8.21.0",
+    "ajv-formats": "^3.0.1",
     "assert": "^2.0.0",
     "axios": "^1.22.0",
     "body-parser": "^2.3.0",

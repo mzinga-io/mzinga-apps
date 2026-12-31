@@ -1,5 +1,5 @@
 import { loader } from "@monaco-editor/react";
-import { webpackBundler } from "@mzinga/bundler-webpack";
+import { AdminBundler } from "./admin/AdminBundler";
 import { mongooseAdapter } from "@mzinga/db-mongodb";
 import { slateEditor } from "@mzinga/richtext-slate";
 import { buildConfig, Config } from "mzinga/config";
@@ -160,7 +160,8 @@ const config = {
       !ServeModes.ServesAdmin(serveMode) ||
       EnvUtils.GetAsBoolean(process.env.PAYLOAD_DISABLE_ADMIN) ||
       false,
-    bundler: webpackBundler(),
+    // The browser's bundle has an empty module in its place.
+    bundler: typeof window === "undefined" ? AdminBundler() : undefined,
     user: Slugs.Users,
     indexHTML: path.resolve(__dirname, "./index.html"),
     // Backoffice palette (red, blue, black, grey, yellow); loaded after the admin styles.
@@ -248,6 +249,8 @@ const config = {
             // MongoDB 7 driver need Node built-ins webpack can't bundle.
             mongoose: false,
             mongodb: false,
+            // Builds and serves the admin UI: server only.
+            [path.resolve(__dirname, "admin/AdminBundler")]: false,
             // Reads custom entities from MongoDB: server only. The browser
             // asks GET /api/admin/custom-collections.
             [path.resolve(__dirname, "customizations/ServerCustomCollections")]:
