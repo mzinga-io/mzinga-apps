@@ -589,7 +589,7 @@ jobs:
             "$API_IMAGE_REF"
           docker run -d --name mzinga-ci-backoffice -p "$BO_HOST_PORT:$BO_HOST_PORT" "${common[@]}" \
             -e PORT="$BO_HOST_PORT" -e PAYLOAD_PUBLIC_SERVER_URL="http://127.0.0.1:$BO_HOST_PORT" \
-            -e OUTBOX_RELAY_ENABLED=false -e SCHEDULER_ENABLED=false \
+            -e OUTBOX_RELAY_ENABLED=false -e SCHEDULER_ENABLED=false -e KESTRA_ENABLED=true \
             "$BO_IMAGE_REF"
           for port in "$API_MODE_HOST_PORT" "$REALTIME_HOST_PORT" "$BO_HOST_PORT"; do
             for _ in $(seq 1 90); do

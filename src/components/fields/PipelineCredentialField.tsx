@@ -29,8 +29,12 @@ type Props = {
   admin?: { description?: string };
 };
 
-/** Shared by the fields of a form, and read again when the tab gets the focus. */
+/**
+ * Shared by the fields of a form. Read again when the tab gets the focus, and
+ * when somebody comes back to a form: a credential may be new in this tab.
+ */
 let shared: Promise<CredentialDoc[]> | null = null;
+let fieldsShown = 0;
 
 const load = (url: string): Promise<CredentialDoc[]> => {
   shared =
@@ -112,11 +116,16 @@ const PipelineCredentialField: React.FC<Props> = (props) => {
       shared = null;
       void read();
     };
+    fieldsShown += 1;
     void read();
     window.addEventListener("focus", readAgain);
     return () => {
       isMounted = false;
       window.removeEventListener("focus", readAgain);
+      fieldsShown -= 1;
+      if (!fieldsShown) {
+        shared = null;
+      }
     };
   }, [list]);
 
