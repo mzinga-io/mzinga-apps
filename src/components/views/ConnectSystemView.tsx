@@ -353,6 +353,13 @@ const GuideView: React.FC<{
       }}
     >
       <p>{guide.purpose}</p>
+      {guide.isUntried && (
+        <p className={classes.help}>
+          We made these steps from the documentation of the provider, and
+          haven&apos;t tried them with a real account yet. If something looks
+          different there, please tell us.
+        </p>
+      )}
       {!id && (
         <p>
           {ManualSystemOf(guide.manualSystem)?.isOwnServer

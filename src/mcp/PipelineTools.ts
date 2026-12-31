@@ -258,6 +258,12 @@ export const AddPipelineTools = (
                 guide: guide.id,
                 label: guide.label,
                 purpose: guide.purpose,
+                ...(guide.isUntried
+                  ? {
+                      untried:
+                        "Made from the documentation of the provider, not yet tried with a real account. Tell the person.",
+                    }
+                  : {}),
                 askThePerson: guide.boxes
                   .filter(({ secret }) => !secret)
                   .map(({ name, label: question, help, example, choices }) => ({

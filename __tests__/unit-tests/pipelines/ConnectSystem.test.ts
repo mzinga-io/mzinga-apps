@@ -55,6 +55,30 @@ const ANSWERS: Record<string, Record<string, string>> = {
     token: `glpat-${SECRET}`,
   },
   slack: { channel: "C0123456789", use: "both", token: `xoxb-${SECRET}` },
+  hubspot: { use: "all", access: "write", token: `pat-eu1-${SECRET}` },
+  salesforce: {
+    site: "https://example.my.salesforce.com",
+    client: "3MVG9.example_KEY_0123456789",
+    secret: SECRET,
+  },
+  dynamics: {
+    environment: "https://example.crm4.dynamics.com",
+    table: "accounts",
+    client: ID,
+    tenant: ID,
+    secret: SECRET,
+  },
+  servicenow: {
+    instance: "https://example.service-now.com",
+    table: "incident",
+    account: "mzinga.integration",
+    password: SECRET,
+  },
+  "servicenow-app": {
+    instance: "https://example.service-now.com",
+    client: "0123456789abcdef",
+    secret: SECRET,
+  },
 };
 const answer = (
   status: number,
@@ -327,7 +351,7 @@ describe("Setup guides", () => {
 
 describe("Test of the sign-in", () => {
   const good = (url: string) =>
-    url.includes("/oauth2/")
+    /\/oauth2\/|oauth_token/.test(url)
       ? answer(200, { access_token: "T" })
       : url.includes("/myself")
         ? answer(200, { accountId: "1", displayName: "Mzinga <b>" })
@@ -346,7 +370,12 @@ describe("Test of the sign-in", () => {
                         ok: true,
                         channel: { name: "general", is_member: true },
                       })
-                    : answer(200, { value: [] });
+                    : answer(200, {
+                        value: [],
+                        results: [],
+                        result: [],
+                        UserId: "1",
+                      });
 
   it("works for every guide, only on the servers of the credential", async () => {
     answerWith(good);

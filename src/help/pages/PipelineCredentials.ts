@@ -419,10 +419,10 @@ export const TOOL_GUIDES: ToolGuide[] = [
     intro:
       "You use a **service key**. The token of a private app that you already have works in the same way. Old API keys (`hapikey`) don't.",
     get: [
-      "In HubSpot, open **Settings** > **Integrations** > **Service Keys**. You need the rights of an administrator.",
-      "Create a key and give it a name.",
+      "In HubSpot, open **Development** > **Keys** > **Service keys**. You need the rights of a super admin, or access to the developer tools.",
+      "Click **Create service key** and give it a name.",
       "Add the scopes for the records that the pipelines use, for example `crm.objects.contacts.read` for reading contacts and `crm.objects.contacts.write` for changing them. Companies, deals and tickets have their own.",
-      "Copy the key.",
+      "Create it, click its name, then **Show** and **Copy**.",
     ],
     credential: {
       name: "hubspot",
@@ -841,7 +841,7 @@ export const PIPELINE_CREDENTIALS_HELP: HelpContent = {
       id: "steps",
       title: "Create a credential, step by step",
       intro:
-        "For **Jira, Azure DevOps, GitHub, GitLab, Slack, Microsoft Teams and Microsoft Graph** (email, SharePoint and more) you don't need this page: click **Connect a system step by step** above the list of credentials. It shows every click, tests the sign-in and fills in the form for you. On your own server, or with settings of your own, choose it under **System** in the form. For other systems:",
+        "For **Jira, Azure DevOps, GitHub, GitLab, Slack, Microsoft Teams, Microsoft Graph** (email, SharePoint and more), **HubSpot, Salesforce, Dynamics 365 and ServiceNow** you don't need this page: click **Connect a system step by step** above the list of credentials. It shows every click, tests the sign-in and fills in the form for you. The steps for the last four come from the documentation of the providers and weren't tried with a real account yet: if something looks different there, please tell us. On your own server, or with settings of your own, choose it under **System** in the form. For other systems:",
       steps: [
         "**Find your system** in the list of contents above and create the key or token as it says there. For another system, start with **Which type do I need?**",
         "**Click Create New,** enter a **name** such as `jira`, and choose the **type**. Neither can be changed later.",
