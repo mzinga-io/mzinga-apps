@@ -222,6 +222,41 @@ describe("utils", () => {
         expect(payload.store.get("public").adminPanel).toBe(false);
       });
 
+      it("writes the texts in every language, also of roles from before", async () => {
+        const payload: any = fakePayload();
+        await RolesRegistry.Seed(payload);
+        const texts = new Map<string, any>(
+          Object.entries(BUILT_IN_ROLES).map(([id, role]) => [
+            id,
+            {
+              label: { en: role.label },
+              description: { en: role.description },
+            },
+          ]),
+        );
+        payload.config = { localization: { localeCodes: ["en", "it"] } };
+        payload.find.mockImplementation(async ({ locale }: any) => ({
+          docs: Array.from(payload.store.values()).map((doc: any) =>
+            locale === "all" ? { ...doc, ...texts.get(doc.id) } : doc,
+          ),
+        }));
+        payload.update.mockImplementation(async ({ id, data, locale }: any) => {
+          for (const field of ["label", "description"]) {
+            texts.get(id)[field][locale] = data[field];
+          }
+        });
+        payload.update.mockClear();
+        await RolesRegistry.Seed(payload);
+        expect(payload.update).toHaveBeenCalledTimes(texts.size);
+        expect(texts.get("admin").label).toEqual({ en: "Admin", it: "Admin" });
+        for (const [{ context, locale }] of payload.update.mock.calls) {
+          expect([context, locale]).toEqual([{ rolesSeed: true }, "it"]);
+        }
+        payload.update.mockClear();
+        await RolesRegistry.Seed(payload);
+        expect(payload.update).not.toHaveBeenCalled();
+      });
+
       it("does nothing when the collection isn't configured", async () => {
         const payload = { ...fakePayload(), collections: {} };
         await RolesRegistry.Seed(payload);
