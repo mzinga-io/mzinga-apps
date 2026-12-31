@@ -532,43 +532,52 @@ const readTeam = (value: string): Read => {
       };
 };
 
-const TEAMS_PERMISSIONS =
-  "`Channel.ReadBasic.All` and `ChannelMessage.Read.All`";
-const TEAMS_READ: SetupGuide = {
+/**
+ * One application for everything in Microsoft Graph: its permissions decide
+ * what it can do. The id is from when it was only for Teams; credentials have it.
+ */
+const GRAPH: SetupGuide = {
   id: "teams-read",
-  label: "Microsoft Teams: read messages",
+  label: "Microsoft Graph: email, Teams, SharePoint and more",
   purpose:
-    "Read the messages of channels. You need an administrator of Microsoft 365.",
+    "Send and read email of Exchange Online, read the messages of Teams, and work with SharePoint, calendars and users. The permissions of the application decide what it can do. You need an administrator of Microsoft 365.",
   systems: ["teamsRead"],
   type: "oauth2",
   manualSystem: "teams-read",
-  credentialName: "teams-read",
+  credentialName: "microsoft-graph",
   boxes: [
     {
       name: "team",
-      label: "The link of the team to read",
-      help: "In Teams, click the three dots next to the name of the team, then **Get link to team**.",
+      label: "Only for Teams: the link of a team, to test with",
+      help: "Leave it empty when you don't read messages of Teams. In Teams, click the three dots next to the name of the team, then **Get link to team**.",
       example: "https://teams.microsoft.com/l/team/…",
+      optional: true,
       read: readTeam,
     },
     ...ENTRA_BOXES,
   ],
   steps: () => [
-    { text: "Choose a team to begin with.", boxes: ["team"] },
     ...ENTRA_STEPS,
     {
-      text: `On the left, open **API permissions** > **Add a permission** > **Microsoft Graph** > **Application permissions**. Don't take **Delegated permissions**. Search for ${TEAMS_PERMISSIONS}, tick both and click **Add permissions**.`,
+      text: "On the left, open **API permissions** > **Add a permission** > **Microsoft Graph** > **Application permissions**. Don't take **Delegated permissions**.",
     },
     {
-      text: "An administrator clicks **Grant admin consent** on the same page. Both lines then have a green tick. Without this, nothing works.",
+      text: "Tick only what your pipelines need, then click **Add permissions**. To send email: `Mail.Send`. To read email: `Mail.Read`. To read messages of Teams: `Channel.ReadBasic.All` and `ChannelMessage.Read.All`. For calendars: `Calendars.ReadWrite`. For SharePoint: `Sites.Selected`. The help of **Pipeline credentials** has more of them. You can add others later: the credential stays the same.",
     },
+    {
+      text: "An administrator clicks **Grant admin consent** on the same page. Every line then has a green tick. Without this, nothing works.",
+    },
+    {
+      text: "With `Mail.Send` or `Mail.Read`, the application can use **every mailbox** of your company. An administrator of Exchange can limit it to some: see the help.",
+    },
+    { text: "Do your pipelines read messages of Teams?", boxes: ["team"] },
   ],
   adminText: (_answers, page) =>
     adminText(page, [
-      "Under API permissions, add these application permissions of Microsoft Graph (not delegated ones): Channel.ReadBasic.All and ChannelMessage.Read.All. With them, the application can read the messages of all teams.",
+      "Under API permissions, add the application permissions of Microsoft Graph (not delegated ones) for what we need, and delete the others from this list: Mail.Send to send email, Mail.Read to read it, Channel.ReadBasic.All and ChannelMessage.Read.All to read messages of Teams, Calendars.ReadWrite for calendars, Sites.Selected for SharePoint. Those for email open every mailbox: to limit them to some, use role based access control for applications in Exchange Online instead.",
       "On the same page, click Grant admin consent.",
     ]),
-  test: "Reads the names of the channels and one message. It changes nothing.",
+  test: "Signs in to Microsoft. With a team, it also reads the names of its channels and one message. It sends and changes nothing.",
   credential: (answers) =>
     known({
       ...entraCredential(answers, "graph.microsoft.com", GRAPH_SCOPE),
@@ -908,7 +917,7 @@ export const SETUP_GUIDES: SetupGuide[] = [
   GITHUB,
   GITLAB,
   TEAMS_SEND,
-  TEAMS_READ,
+  GRAPH,
   SLACK,
 ];
 

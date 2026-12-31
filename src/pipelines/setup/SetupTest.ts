@@ -355,10 +355,41 @@ const testTeamsSend = async ({ workflow }: Answers): Promise<TestResult> => {
   return unexpected("Teams", status);
 };
 
-const testTeamsRead = async (answers: Answers): Promise<TestResult> => {
+/** From the token, as far as it can be read: only to show them. */
+const permissionsIn = (token: string): string[] | null => {
+  try {
+    const { roles = [] } = JSON.parse(
+      Buffer.from(token.split(".")[1], "base64url").toString("utf8"),
+    );
+    return Array.isArray(roles)
+      ? roles.map(plain).filter(Boolean).slice(0, 15)
+      : null;
+  } catch {
+    return null;
+  }
+};
+
+const signedInToGraph = (token: string): TestResult => {
+  const permissions = permissionsIn(token);
+  const start = "Microsoft accepts the application.";
+  if (!permissions) {
+    return { ok: true, message: start };
+  }
+  return {
+    ok: true,
+    message: permissions.length
+      ? `${start} It has these permissions: **${permissions.join(", ")}**.`
+      : `${start} But it has no permission in Microsoft Graph yet. Add them under **API permissions** with the type **Application**, and let an administrator click **Grant admin consent**. Only when Exchange gives it the permission for some mailboxes, this is right.`,
+  };
+};
+
+const testGraph = async (answers: Answers): Promise<TestResult> => {
   const found = await entraToken(answers, GRAPH_SCOPE);
   if (!("token" in found)) {
     return found;
+  }
+  if (!answers.team) {
+    return signedInToGraph(found.token);
   }
   const authorization = `Bearer ${found.token}`;
   const base = `https://graph.microsoft.com/v1.0/teams/${answers.team}/channels`;
@@ -618,7 +649,7 @@ const TESTS: Record<string, (answers: Answers) => Promise<TestResult>> = {
   azuredevops: testAzureDevOps,
   "azuredevops-app": testAzureDevOpsApp,
   "teams-send": testTeamsSend,
-  "teams-read": testTeamsRead,
+  "teams-read": testGraph,
   github: testGitHub,
   gitlab: testGitLab,
   slack: testSlack,
