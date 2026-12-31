@@ -1,5 +1,5 @@
 import { DefaultTemplate } from "mzinga/components/templates";
-import { Eyebrow, Gutter } from "mzinga/components/elements";
+import { Gutter } from "mzinga/components/elements";
 import { useStepNav } from "mzinga/components/hooks";
 import { useAuth, useConfig } from "mzinga/components/utilities";
 import React, { useEffect, useMemo, useState } from "react";
@@ -270,7 +270,6 @@ const PermissionsView: React.FC = () => {
 
   return (
     <DefaultTemplate>
-      <Eyebrow />
       <Gutter>
         <h1>Permissions</h1>
         <p className={classes.intro}>

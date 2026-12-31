@@ -8,6 +8,8 @@ test.describe("permissions page", () => {
     await expect(
       page.getByRole("heading", { name: "Permissions" }),
     ).toBeVisible();
+    // The template has the breadcrumbs: a second bar would cover the table.
+    await expect(page.locator(".step-nav")).toHaveCount(1);
     const headers = page.locator("thead th");
     await expect(headers.filter({ hasText: "Anonymous" })).toHaveCount(1);
     await expect(headers.filter({ hasText: /^Admin$/ })).toHaveCount(1);
