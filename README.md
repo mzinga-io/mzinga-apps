@@ -127,6 +127,8 @@ These are the official images from Mzinga 2.0 (apps 2.0) onward. Earlier version
 
 **What is inside (from 2.7).** Alpine Linux, the `node` program, the built server and the packages it needs. There is no `npm`, `npx`, `bash` or `curl`: for a look inside, use `sh` and `wget`. Run the maintenance scripts with `node`, as shown with each of them, for example `node dist/scripts/runStartupMigrations.js`.
 
+**Processors (from 2.7).** Every version is published for `linux/amd64` and `linux/arm64` under the same tag: Docker and Kubernetes pull the right one, also on Apple Silicon and on Arm servers. Older versions are for `linux/amd64` only. The tags that end in `-amd64` and `-arm64` hold one of the two each.
+
 ### Container user
 
 From 2.7 the images run as user and group `1000` (`node`), not as root. The server writes only to:

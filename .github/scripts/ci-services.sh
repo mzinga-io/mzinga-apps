@@ -38,17 +38,19 @@ for _ in $(seq 1 30); do
   fi
   sleep 2
 done
-[ "$primary" = true ] || { echo "MongoDB did not become primary"; exit 1; }
+[ "$primary" = true ] || { echo "MongoDB did not become primary"; docker logs --tail 50 mzinga-ci-mongo; exit 1; }
 
+# As the user of the server: asked as root too early, the tool creates the cookie
+# file for root, and RabbitMQ can't read it and stops.
 rabbitmq_ready=false
 for _ in $(seq 1 60); do
-  if docker exec mzinga-ci-rabbitmq rabbitmq-diagnostics -q check_port_connectivity >/dev/null 2>&1; then
+  if docker exec -u rabbitmq mzinga-ci-rabbitmq rabbitmq-diagnostics -q check_port_connectivity >/dev/null 2>&1; then
     rabbitmq_ready=true
     break
   fi
   sleep 2
 done
-[ "$rabbitmq_ready" = true ] || { echo "RabbitMQ did not start"; exit 1; }
+[ "$rabbitmq_ready" = true ] || { echo "RabbitMQ did not start"; docker logs --tail 50 mzinga-ci-rabbitmq; exit 1; }
 
 # Docker's embedded DNS isn't reliable on the Docker-in-Docker runners
 # (getaddrinfo EAI_AGAIN): containers that need these services get the
