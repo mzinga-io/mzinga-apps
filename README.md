@@ -602,6 +602,22 @@ Publishing, changing or deleting a custom entity definition (**Admin > Custom En
 - **Cache plugin:** entities added this way aren't cached by the Redis cache plugin (they're always read from the database).
 - `CUSTOM_ENTITIES_LIVE_REGISTRATION=false` turns this off: every definition is read at startup, as in 0.x, and changes need a restart.
 
+### Checks when a custom entity is saved
+
+A definition is checked as a whole before it is saved, in the backoffice, through the APIs, by an [assistant](#mcp-server-for-ai-assistants) and when definition files are imported. The rules are the ones that apply when it is loaded, also for fields inside groups, arrays, blocks and tabs: a `type` that doesn't exist, a missing or repeated name, options without a `value`, a relationship to a collection that doesn't exist, a setting that doesn't exist, a function that can't be read. The answer is `400` with every mistake, and the backoffice lists them above the editor:
+
+```
+Field "address.city": the type "txt" doesn't exist. Did you mean "text"?
+```
+
+- **Definitions saved before Mzinga 2.7** weren't checked field by field. They keep working as they did; one with a mistake has to be corrected when it is saved again. It can still be unpublished or deleted.
+- **List them before the upgrade** with the 2.7 image and the settings of the instance. The check changes nothing and exits with `1` when it finds mistakes:
+
+  ```bash
+  MZINGA_CONFIG_PATH=dist/mzinga.config.js node dist/scripts/checkCustomEntities.js   # npm run entities:check from the sources
+  ```
+- **A relationship needs its collection:** create that one first. For two entities that point to each other, add one of the two relationships at the end.
+
 ### Managing custom entities with the API
 
 The management API creates, changes and deletes definitions, for scripts, pipelines and the operator. Admins only (users or API clients with the `admin` role), on the backoffice deployment:
@@ -620,6 +636,7 @@ curl -X PUT "$MZINGA_URL/api/management/v1/entities/books?dryRun=true" \
   -d '{"name":"Books","definition":{"fields":[{"name":"title","type":"text"}]}}'
 ```
 
+- **Mistakes come back all at once:** `400` with one entry in `errors` for each, with the `message` and the `path` in the request, for example `definition.fields.1.fields.0.type`. The dry run answers the same.
 - **Try first:** `dryRun=true` runs every check and answers with what would change, without saving: each change to a field or setting, how many documents hold a value it would drop, and whether a restart is needed.
 - **Destructive changes need a confirmation.** Removing a field, changing its type, removing options that documents may use, or deleting an entity that has documents is refused with `409` (`destructive_change`) and the plan. Add `allowDestructive=true` to confirm. The backoffice and `/api/customEntities` don't ask for it.
 - **Wait for it:** a write answers with the `revision`. Poll `/status` until `converged` is `true` before creating documents. `applyStatus: "pendingRestart"` means that it needs a restart: add `restart=true` to the write, or call `POST /api/management/v1/instances/restart`.

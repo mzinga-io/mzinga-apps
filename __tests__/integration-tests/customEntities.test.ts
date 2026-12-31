@@ -241,6 +241,19 @@ describe("custom entity definitions", () => {
       });
       expect(invalid.status).toBe(400);
       expect(invalid.json.errors[0].message).toContain("no-such-role");
+      const mistakes = await call("PUT", `${url}?dryRun=true`, {
+        definition: {
+          fields: [
+            { name: "a", type: "txt" },
+            { name: "b", type: "relationship", relationTo: "no-such" },
+          ],
+        },
+      });
+      expect(mistakes.status).toBe(400);
+      expect(mistakes.json.errors.map((e: any) => e.path)).toEqual([
+        "definition.fields.0.type",
+        "definition.fields.1.relationTo",
+      ]);
       const duplicate = await call("POST", "/management/v1/entities", {
         slug: entity,
         definition: { fields: [title] },

@@ -380,7 +380,7 @@ export const CUSTOM_ENTITIES_HELP: HelpContent = {
           ["`applied`", "Every instance runs this version"],
           [
             "`pending`",
-            "On its way: this takes a few seconds. If it stays, the definition has a mistake, see **Problems** below",
+            "On its way: this takes a few seconds. If it stays, see **Problems** below",
           ],
           ["`pendingRestart`", "Waits for a restart"],
           ["`draft`", "Not published"],
@@ -564,7 +564,7 @@ export const CUSTOM_ENTITIES_HELP: HelpContent = {
       },
       points: [
         "They work in fields inside groups, arrays, rows, collapsible sections and tabs, but **not inside `blocks`**.",
-        "`admin.condition`, `validate` and `hooks` are the names in Mzinga's code. In a definition, a field with one of them isn't loaded: use the names above.",
+        "`admin.condition`, `validate` and `hooks` are the names in Mzinga's code. A definition with one of them can't be saved: use the names above.",
       ],
       examples: [{ title: "All of them", code: DEFINITION_SAMPLES.functions }],
     },
@@ -695,8 +695,12 @@ export const CUSTOM_ENTITIES_HELP: HelpContent = {
         head: ["What you see", "Reason and remedy"],
         rows: [
           [
-            "The definition can't be saved: “is not allowed”",
-            "A setting that doesn't exist, often a wrong name. The message says which one",
+            "The definition can't be saved: a list of mistakes above the editor",
+            "Each line names the field, for example `address.city`, and says what to do: a `type` that doesn't exist, a name used twice, options without a `value`, a collection that doesn't exist, a wrong setting. Correct them all, then save again",
+          ],
+          [
+            "An older definition worked, and now it can't be saved",
+            "It has a mistake that wasn't checked before Mzinga 2.7. It keeps working as it is until you save it: correct what the list says",
           ],
           [
             "“Unknown role(s) in accessByRoles”",
@@ -712,7 +716,7 @@ export const CUSTOM_ENTITIES_HELP: HelpContent = {
           ],
           [
             "It is published and stays `pending`",
-            "**A mistake in a field.** Saving checks the settings of the collection, but the fields are checked only when they are loaded: a wrong `type`, the same name twice, a missing `options` or `relationTo`. The log of Mzinga names it after “isn't loaded”. A new entity isn't there; a changed one keeps running in its previous version",
+            "It was saved before Mzinga 2.7 with a mistake in a field, which was checked only when it was loaded. Open it and save it again: the list says what to correct. If it is right, the log of Mzinga has the reason after “isn't loaded”",
           ],
           [
             "A relationship is missing in the form",
