@@ -35,7 +35,11 @@ const useStyles = createUseStyles({
     marginBottom: "1rem",
     fontSize: "0.85rem",
   },
-  wrapper: { overflowX: "auto" },
+  // Scrolls by itself, also down: a sticky header only works inside of it.
+  wrapper: {
+    overflow: "auto",
+    maxHeight: "max(20rem, calc(100vh - 8rem))",
+  },
   table: {
     borderCollapse: "collapse",
     width: "100%",
@@ -49,7 +53,10 @@ const useStyles = createUseStyles({
     "& thead th": {
       position: "sticky",
       top: 0,
+      zIndex: 1,
       background: "var(--theme-elevation-50)",
+      // The collapsed borders scroll away with the rows.
+      boxShadow: "inset 0 -1px 0 var(--theme-elevation-150)",
       whiteSpace: "nowrap",
     },
   },
@@ -318,7 +325,13 @@ const PermissionsView: React.FC = () => {
                 </span>
               ))}
             </div>
-            <div className={classes.wrapper}>
+            <div
+              aria-label="Permissions"
+              className={classes.wrapper}
+              role="region"
+              // To scroll it with the keyboard too.
+              tabIndex={0}
+            >
               <table className={classes.table}>
                 <thead>
                   <tr>

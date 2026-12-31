@@ -14,6 +14,20 @@ test.describe("permissions page", () => {
     await expect(headers.filter({ hasText: "Anonymous" })).toHaveCount(1);
     await expect(headers.filter({ hasText: /^Admin$/ })).toHaveCount(1);
 
+    // The names of the roles stay in sight further down.
+    const table = page.getByRole("region", {
+      name: "Permissions",
+    });
+    await table.evaluate((element) => element.scrollTo(0, 2000));
+    const top = async (part: typeof table) =>
+      Math.round((await part.boundingBox())!.y);
+    expect(
+      await table.evaluate((element) => element.scrollTop),
+    ).toBeGreaterThan(500);
+    expect(
+      Math.abs((await top(headers.first())) - (await top(table))),
+    ).toBeLessThan(3);
+
     // One collection, one role: admins manage custom entities, others don't.
     await page.getByPlaceholder("Filter collections").fill("customEntities");
     const read = page
