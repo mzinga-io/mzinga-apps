@@ -19,7 +19,7 @@ services:
         condition: no
 
   mzinga:
-    image: ${MZINGA_IMAGE:-ghcr.io/mzinga-io/mzinga-backoffice:2.4.0}
+    image: ${MZINGA_IMAGE:-ghcr.io/mzinga-io/mzinga-backoffice:2.6.1}
     # Images before 2.7 are linux/amd64 only: Apple Silicon runs them emulated.
     # From 2.7, MZINGA_PLATFORM=linux/arm64 runs them natively.
     platform: ${MZINGA_PLATFORM:-linux/amd64}
