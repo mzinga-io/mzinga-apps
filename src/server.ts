@@ -20,6 +20,7 @@ import vm from "vm";
 import { RegisterConfigRoutes } from "./endpoints/configRoutes";
 import type { OutboxRelay } from "./events/outbox/OutboxRelay";
 import type { TaskScheduler } from "./scheduler/TaskScheduler";
+import { NameRemovedFieldsAtStartup } from "./removedFields/FindRemovedFields";
 import { StartScheduler } from "./scheduler/StartScheduler";
 import {
   StartPipelines,
@@ -403,6 +404,8 @@ const start = async () => {
     },
   });
   if (!realtimeMode) {
+    // In the background: names the fields that the API leaves out. Never throws.
+    void NameRemovedFieldsAtStartup(payload);
     DBUtils.createUpdatedAtDescIndexes(payload);
     GraphQLUtils.generateSchema(payload);
   }

@@ -653,7 +653,7 @@ export const CUSTOM_ENTITIES_HELP: HelpContent = {
           ["`fields`", "Fields to add, at the end of the form"],
           [
             "`hiddenFields`",
-            "Names of fields to leave out of the forms. **This isn't protection:** the API still returns the values that are in the database",
+            "Names of fields to leave out, from the forms and from the answers of the API. The values stay in the database",
           ],
           [
             "`accessByRoles`, `access`",
@@ -677,7 +677,7 @@ export const CUSTOM_ENTITIES_HELP: HelpContent = {
       title: "Change an entity that has documents",
       points: [
         "**Mzinga doesn't change the documents.** It changes only what it reads and writes from then on.",
-        "**A field that you rename** looks empty: the values are still there under the old name. With the old name back, they show again.",
+        "**A field that you rename or remove** looks empty: the API no longer returns its values. They are still in the database under the old name, and show again when the field with that name is back.",
         "**A field that you remove** is gone from the form, but the API still returns its old values, to everybody who may read the document. If nobody should see them any more, empty them before you remove the field.",
         "**A field with another type** can make old documents hard to open or save. Better add a new field, copy the values, then remove the old one.",
         "**A new required field:** old documents stay as they are, but need a value at their next save.",
