@@ -618,6 +618,22 @@ Field "address.city": the type "txt" doesn't exist. Did you mean "text"?
   ```
 - **A relationship needs its collection:** create that one first. For two entities that point to each other, add one of the two relationships at the end.
 
+### Removed and hidden fields
+
+From Mzinga 2.7, a value in the database without a field isn't in the answers any more: the field of a custom entity was removed or renamed, or an extension lists it in `hiddenFields`. This goes for REST, GraphQL, MCP, exports, real-time messages, events (`doc`, `originalDoc` and `previousDoc`) and versions, also for fields inside groups, arrays, blocks and tabs. Up to 2.6 these values were still returned.
+
+- **Asking doesn't help either:** a filter on such a field is refused with `400`, and `sort` by it is ignored.
+- **Nothing is deleted.** The values come back when the field with that name does. Inside a group, an array or a block they last until the record is saved again, as before: Mzinga writes these as a whole.
+- **Hooks in definitions** (`safeHooksBeforeChange`) still get the whole record as it was in `originalDoc`, for example to move a value to its new name.
+- **List them before the upgrade** with the 2.7 image and the settings of the instance, and check that no site or integration reads one of them. The list changes nothing and exits with `1` when there are any:
+
+  ```bash
+  MZINGA_CONFIG_PATH=dist/mzinga.config.js node dist/scripts/listRemovedFields.js   # npm run entities:removed-fields from the sources
+  ```
+
+  The log also names them (`[ENTITIES]`), at startup from the newest records and then when a record with one is read.
+- **To keep the old answers for a while,** set `CUSTOM_ENTITIES_RETURN_REMOVED_FIELDS=true` on every deployment of the instance.
+
 ### Managing custom entities with the API
 
 The management API creates, changes and deletes definitions, for scripts, pipelines and the operator. Admins only (users or API clients with the `admin` role), on the backoffice deployment:

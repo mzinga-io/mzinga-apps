@@ -53,6 +53,8 @@ import { AttachAuditHooks } from "./audit/AuditHooks";
 import { AdminConfigState } from "./customizations/AdminConfigState";
 import { PublishByLanguage } from "./publishing/PublishingCollections";
 import { WithPublishByLanguage } from "./publishing/PublishingDatabase";
+import { LeaveOutRemovedFields } from "./removedFields/RemovedFields";
+import { WithoutRemovedFieldsInQueries } from "./removedFields/RemovedFieldsInQueries";
 import { LoadCustomCollections } from "./customizations/ServerCustomCollections";
 import {
   CUSTOM_COLLECTIONS_PATH,
@@ -97,19 +99,22 @@ if (POSTGRES_URI && !MONGODB_URI) {
   );
 }
 const dbConfig = {
-  db: WithPublishByLanguage(
-    mongooseAdapter({
-      url: MONGODB_URI,
-      ...(isReadPreferenceSecondary()
-        ? {
-            connectOptions: {
-              autoIndex:
-                EnvUtils.GetAsBoolean(Env.MONGOOSE_ENABLE_AUTO_INDEX) || false,
-              autoCreate: false,
-            },
-          }
-        : {}),
-    }),
+  db: WithoutRemovedFieldsInQueries(
+    WithPublishByLanguage(
+      mongooseAdapter({
+        url: MONGODB_URI,
+        ...(isReadPreferenceSecondary()
+          ? {
+              connectOptions: {
+                autoIndex:
+                  EnvUtils.GetAsBoolean(Env.MONGOOSE_ENABLE_AUTO_INDEX) ||
+                  false,
+                autoCreate: false,
+              },
+            }
+          : {}),
+      }),
+    ),
   ),
 };
 
@@ -406,6 +411,8 @@ const buildConfigAsync = async () => {
     .filter(Boolean) as SanitizedCollectionConfig[];
   // After buildConfig, so plugin collections and custom entities are included.
   utils.AttachWebHooks(builtConfig.collections);
+  // Before every other hook that sees a record that was read.
+  LeaveOutRemovedFields(builtConfig.collections);
   utils.HideFromPipelinesAdmins(builtConfig.collections);
   // Only collections with custom.externalIdField get POST /api/<slug>/upsert.
   utils.AttachIngestionEndpoints(builtConfig.collections);
@@ -423,6 +430,7 @@ const buildConfigAsync = async () => {
       ])[0],
     attach: (collection) => {
       utils.AttachWebHooks([collection]);
+      LeaveOutRemovedFields([collection]);
       utils.HideFromPipelinesAdmins([collection]);
       AttachAuditHooks([collection]);
     },

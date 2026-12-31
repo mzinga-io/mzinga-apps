@@ -24,6 +24,7 @@ import {
   IsEnabled,
 } from "../events/subscriptions/SubscriptionModel";
 import type { EventSubscriptionDoc } from "../events/subscriptions/SubscriptionModel";
+import { ForOthers } from "../removedFields/RemovedFields";
 import { messageBusService } from "../messageBusService";
 import type { Pipeline } from "../pipelines/PipelineModel";
 import { MZingaLogger } from "../utils/MZingaLogger";
@@ -392,6 +393,8 @@ export const webHookRegistry = new WebHookRegistry();
 type Marked = { [DISPATCHER_MARKER]?: string };
 type Dispatcher = ((args?: HookArgs) => Promise<undefined>) & Marked;
 type HookArgs = {
+  /** Core passes it to the hooks of collections and of fields. */
+  collection?: Pick<CollectionConfig, "fields" | "slug"> | null;
   data?: unknown;
   doc?: unknown;
   originalDoc?: unknown;
@@ -526,10 +529,11 @@ export class WebHooks {
       const eventData: V1EventData = {
         hook: { envKey: key, key: eventKey, type: hookType },
         data: args.data,
-        doc: args.doc,
-        originalDoc: args.originalDoc,
+        // `data` is what the caller sent; the others come from the database.
+        doc: ForOthers(args.doc, args),
+        originalDoc: ForOthers(args.originalDoc, args),
         findMany: args.findMany,
-        previousDoc: args.previousDoc,
+        previousDoc: ForOthers(args.previousDoc, args),
         operation: args.operation,
       };
       const v1 = subscriptions.filter((s) => s.envelopeVersion !== 2);
