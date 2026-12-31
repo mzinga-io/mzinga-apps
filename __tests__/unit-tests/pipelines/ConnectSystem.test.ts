@@ -615,6 +615,19 @@ describe("Connect", () => {
     expect(result.context).toEqual({});
   });
 
+  it("takes a name of your own in every guide", async () => {
+    for (const { id, credentialName } of SETUP_GUIDES) {
+      const own = `${credentialName}-sales`;
+      const { code, writes } = await send({
+        guide: id,
+        name: own,
+        answers: ANSWERS[id],
+        withoutTest: true,
+      });
+      expect([id, code, writes[0]?.data.name]).toEqual([id, 200, own]);
+    }
+  });
+
   it("takes a name of your own, for a second account", async () => {
     answerWith(works);
     const own = await send({ ...body, name: " jira-sales " });
