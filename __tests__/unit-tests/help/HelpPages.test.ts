@@ -33,6 +33,7 @@ import {
   OTHER_CREDENTIALS,
   TOOL_GUIDES,
 } from "../../../src/help/pages/PipelineCredentials";
+import { FindDefinitionProblems } from "../../../src/customizations/ValidateDefinition";
 import { PIPELINE_SAMPLES } from "../../../src/help/pages/Pipelines";
 import {
   CONNECTORS,
@@ -217,7 +218,17 @@ describe("samples in the help", () => {
     );
   });
 
-  it("what the page says about mistakes is so", () => {
+  it("what the page says about mistakes is so", async () => {
+    const mistakes = (fields: any[]) =>
+      FindDefinitionProblems(
+        {
+          config: config(),
+          collections: {},
+          find: async () => ({ docs: [] }),
+        } as any,
+        { fields },
+        { slug: "sample" },
+      );
     const fields = [{ name: "title", type: "text" }];
     // Settings without effect, and settings that don't exist.
     expect(saveError({ timestamps: false, defaultSort: "x", fields })).toBe(
@@ -227,7 +238,8 @@ describe("samples in the help", () => {
       true,
     );
     expect(saveError({ colour: "red", fields })).toContain("is not allowed");
-    // Fields are checked when they are loaded, not when they are saved.
+    // Fields that can't be loaded can't be saved.
+    expect(await mistakes(fields)).toEqual([]);
     for (const field of [
       { name: "a", type: "txt" },
       { name: "a", type: "select" },
@@ -247,9 +259,10 @@ describe("samples in the help", () => {
         ],
       },
     ]) {
-      expect(saveError({ fields: [field] })).toBeUndefined();
+      expect(await mistakes([field])).toHaveLength(1);
       expect(load({ fields: [field] }).errors).not.toEqual([]);
     }
+    expect(await mistakes([...fields, ...fields])).toHaveLength(1);
     expect(() => load({ fields: [...fields, ...fields] })).toThrow("title");
   });
 

@@ -63,6 +63,61 @@ test.describe("custom entities", () => {
     await Api(page, "DELETE", `/customEntities/${definitions.docs[0].id}`);
   });
 
+  test("the form lists every mistake of a definition, and takes the corrected one", async ({
+    page,
+  }) => {
+    const slug = UniqueSlug("wrong");
+    await Login(page);
+    const created = await Api(page, "POST", "/customEntities", {
+      name: slug,
+      slug,
+      _status: "published",
+      jsonDefinition: { json: { fields: [{ name: "title", type: "text" }] } },
+    });
+    expect(created.status).toBe(201);
+    const { id } = created.body.doc;
+
+    await page.goto(`/admin/collections/customEntities/${id}`);
+    const editor = page.locator(".monaco-editor").first();
+    await expect(editor).toContainText("title");
+    const write = (fields: object[]) =>
+      page.evaluate((text) => {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const [model] = (window as any).monaco.editor.getModels();
+        model.setValue(text);
+      }, JSON.stringify({ fields }));
+    await write([
+      { name: "title", type: "txt" },
+      { name: "status", type: "select" },
+    ]);
+    await page.locator("#action-save").click();
+    const list = page.getByRole("alert").filter({ hasText: "Not saved" });
+    await expect(list.getByRole("listitem")).toHaveCount(2);
+    await expect(list).toContainText('Did you mean "text"?');
+    await expect(list).toContainText('Field "status"');
+
+    if (process.env.SHOTS) {
+      await page.screenshot({ path: `${process.env.SHOTS}/mistakes.png` });
+    }
+
+    // Another mistake is listed again; without one, it is saved.
+    await write([{ name: "title", type: "tex" }]);
+    await expect(list).toHaveCount(0);
+    await page.locator("#action-save").click();
+    await expect(list.getByRole("listitem")).toHaveCount(1);
+    await write([{ name: "title", type: "textarea" }]);
+    await expect(list).toHaveCount(0);
+    await page.locator("#action-save").click();
+    await expect
+      .poll(
+        async () =>
+          (await Api(page, "GET", `/customEntities/${id}`)).body.jsonDefinition
+            .json.fields[0].type,
+      )
+      .toBe("textarea");
+    await Api(page, "DELETE", `/customEntities/${id}`);
+  });
+
   test("a definition from the API, without a kind, is shown and stays as it is", async ({
     page,
   }) => {

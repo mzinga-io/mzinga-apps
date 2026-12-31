@@ -11,6 +11,7 @@ export type CollectionKind = "built-in" | "custom-entity" | "plugin";
 class Catalog {
   private builtIn = new Set<string>();
   private customEntities = new Set<string>();
+  private extended = new Map<string, unknown[]>();
 
   SetBuiltIn(slugs: string[]): void {
     this.builtIn = new Set(slugs.filter(Boolean));
@@ -29,6 +30,18 @@ class Catalog {
 
   RemoveCustomEntity(slug: string): void {
     this.customEntities.delete(slug);
+  }
+
+  /** The fields of a collection before the first extension adds or hides some. */
+  RememberFields(slug: string, fields: unknown[] | undefined): void {
+    if (!this.extended.has(slug)) {
+      this.extended.set(slug, [...(fields || [])]);
+    }
+  }
+
+  /** Undefined when no extension changed the collection. */
+  FieldsBeforeExtensions(slug: string): unknown[] | undefined {
+    return this.extended.get(slug);
   }
 
   IsBuiltIn(slug: string): boolean {

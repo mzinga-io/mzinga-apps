@@ -94,6 +94,7 @@ export const CheckIfMatch = (
 type PayloadError = Error & {
   status?: number;
   data?: { field?: string; message?: string }[] | { errors?: unknown };
+  problems?: { path: string; message: string }[];
 };
 
 /** Maps errors from the Local API to the management API error shape. */
@@ -108,6 +109,17 @@ export const SendError = (
   const e = error as PayloadError;
   const status =
     e?.status && e.status >= 400 && e.status < 600 ? e.status : 500;
+  if (Array.isArray(e?.problems)) {
+    // A custom entity definition: every mistake with its place in it.
+    res.status(status).json({
+      errors: e.problems.map(({ path, message }) => ({
+        code: "invalid",
+        message,
+        path: path ? `definition.${path}` : "definition",
+      })),
+    });
+    return;
+  }
   if (status === 400 && Array.isArray(e.data)) {
     res.status(400).json({
       errors: e.data.map((d) => ({
