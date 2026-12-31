@@ -20,11 +20,13 @@ RUN node docker/prune-modules.js .
 # Alpine with the node program, without npm: nothing installs packages at run time.
 FROM docker.io/alpine:3.25 AS run
 RUN apk upgrade --no-cache && \
-    apk add --no-cache libstdc++ && \
+    apk add --no-cache libatomic libstdc++ && \
     addgroup -g 1000 node && \
     adduser -u 1000 -G node -s /bin/sh -D node && \
     install -d -o node -g node /app
 COPY --from=node /usr/local/bin/node /usr/local/bin/
+# Fails here when a library of Node is missing: they differ between amd64 and arm64.
+RUN node --version
 
 WORKDIR /app
 COPY --from=build /build/node_modules/ ./node_modules/
